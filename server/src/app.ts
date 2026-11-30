@@ -1,0 +1,80 @@
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import cors from "cors"
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express"
+import helmet from "helmet"
+import { env } from "./config/env.js"
+import { checkDatabaseHealth } from "./lib/prisma.js"
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url))
+const clientDistDir = path.resolve(currentDir, "../../client/dist")
+
+export function createApp() {
+  const app = express()
+
+  app.set("trust proxy", 1)
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: env.NODE_ENV === "production" ? undefined : false,
+    }),
+  )
+
+  app.use(
+    cors({
+      origin: env.CLIENT_ORIGIN,
+      credentials: true,
+    }),
+  )
+
+  app.use(express.json({ limit: "1mb" }))
+
+  app.get("/api/health", async (_req: Request, res: Response) => {
+    const database = await checkDatabaseHealth()
+    const isHealthy = database.status === "connected"
+
+    res.status(isHealthy ? 200 : 503).json({
+      status: isHealthy ? "ok" : "degraded",
+      service: "algonauts-os-server",
+      environment: env.NODE_ENV,
+      timestamp: new Date().toISOString(),
+      database,
+    })
+  })
+
+  if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {
+    const indexHtmlPath = path.join(clientDistDir, "index.html")
+    app.use(express.static(clientDistDir))
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== "GET" || req.path.startsWith("/api")) {
+        next()
+        return
+      }
+      res.sendFile(indexHtmlPath)
+    })
+  }
+
+  app.use("/api", (_req: Request, res: Response) => {
+    res.status(404).json({ error: "Not found" })
+  })
+
+  app.use(
+    (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      void _next
+      const message =
+        env.NODE_ENV === "production"
+          ? "Internal server error"
+          : err instanceof Error
+            ? err.message
+            : "Internal server error"
+      res.status(500).json({ error: message })
+    },
+  )
+
+  return app
+}
