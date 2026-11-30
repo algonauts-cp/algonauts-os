@@ -2,6 +2,7 @@ import crypto from "node:crypto"
 import { OAuth2Client } from "google-auth-library"
 import { env } from "../../config/env.js"
 import { BaseRole, type User } from "../../generated/prisma/client.js"
+import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 
 export const SESSION_COOKIE_NAME = "algonauts_session"
@@ -16,18 +17,18 @@ export interface AuthUser {
   baseRole: BaseRole
   isAdmin: boolean
   allowPersonalEmail: boolean
+  isActive: boolean
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  leetcodeHandle: string | null
+  codechefHandle: string | null
+  githubHandle: string | null
+  linkedinUrl: string | null
   lastLoginAt: string | null
 }
 
-export class AuthHttpError extends Error {
-  readonly statusCode: number
-
-  constructor(statusCode: number, message: string) {
-    super(message)
-    this.name = "AuthHttpError"
-    this.statusCode = statusCode
-  }
-}
+export const AuthHttpError = HttpError
 
 export function isAdminRole(role: BaseRole): boolean {
   return (
@@ -46,6 +47,14 @@ export function serializeAuthUser(user: User): AuthUser {
     baseRole: user.baseRole,
     isAdmin: isAdminRole(user.baseRole),
     allowPersonalEmail: user.allowPersonalEmail,
+    isActive: user.isActive,
+    graduationYear: user.graduationYear,
+    batch: user.batch,
+    cfHandle: user.cfHandle,
+    leetcodeHandle: user.leetcodeHandle,
+    codechefHandle: user.codechefHandle,
+    githubHandle: user.githubHandle,
+    linkedinUrl: user.linkedinUrl,
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
   }
 }
@@ -88,7 +97,7 @@ export async function verifyGoogleLogin(params: {
   ipAddress?: string
 }): Promise<{ rawToken: string; expiresAt: Date; user: AuthUser }> {
   if (!env.GOOGLE_CLIENT_ID) {
-    throw new AuthHttpError(
+    throw new HttpError(
       503,
       "Google OAuth is not configured on the server yet.",
     )
@@ -102,11 +111,11 @@ export async function verifyGoogleLogin(params: {
     })
     payload = ticket.getPayload()
   } catch {
-    throw new AuthHttpError(401, "Invalid or expired Google credential.")
+    throw new HttpError(401, "Invalid or expired Google credential.")
   }
 
   if (!payload?.sub || !payload.email || payload.email_verified !== true) {
-    throw new AuthHttpError(
+    throw new HttpError(
       401,
       "Google account must have a verified email address.",
     )
@@ -120,7 +129,7 @@ export async function verifyGoogleLogin(params: {
 
   if (!user) {
     await logDeniedLogin({ email, reason: "NOT_PROVISIONED" })
-    throw new AuthHttpError(
+    throw new HttpError(
       403,
       "This account has not been provisioned by an Algonauts administrator.",
     )
@@ -132,7 +141,7 @@ export async function verifyGoogleLogin(params: {
       email,
       reason: "DEACTIVATED",
     })
-    throw new AuthHttpError(
+    throw new HttpError(
       403,
       "This account is currently deactivated. Contact a Coordinator.",
     )
@@ -146,7 +155,7 @@ export async function verifyGoogleLogin(params: {
       email,
       reason: "DOMAIN_NOT_ALLOWED",
     })
-    throw new AuthHttpError(
+    throw new HttpError(
       403,
       `Sign-in is restricted to @${env.ALLOWED_GOOGLE_DOMAIN} accounts.`,
     )
@@ -158,7 +167,7 @@ export async function verifyGoogleLogin(params: {
       email,
       reason: "SUB_MISMATCH",
     })
-    throw new AuthHttpError(
+    throw new HttpError(
       403,
       "Google identity mismatch for this provisioned account.",
     )

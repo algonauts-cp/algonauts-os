@@ -7,6 +7,7 @@ import {
   getAuthConfig,
   getCurrentUser,
   logout,
+  type MemberRecord,
 } from "@/lib/api"
 
 type SessionState =
@@ -61,6 +62,32 @@ function App() {
     setSession({ kind: "unauthenticated", config })
   }, [])
 
+  const handleUserSynced = useCallback((member: MemberRecord) => {
+    setSession((prev) => {
+      if (prev.kind !== "authenticated") {
+        return prev
+      }
+      return {
+        kind: "authenticated",
+        user: {
+          ...prev.user,
+          name: member.name,
+          baseRole: member.baseRole,
+          isAdmin: member.isAdmin,
+          allowPersonalEmail: member.allowPersonalEmail,
+          isActive: member.isActive,
+          graduationYear: member.graduationYear,
+          batch: member.batch,
+          cfHandle: member.cfHandle,
+          leetcodeHandle: member.leetcodeHandle,
+          codechefHandle: member.codechefHandle,
+          githubHandle: member.githubHandle,
+          linkedinUrl: member.linkedinUrl,
+        },
+      }
+    })
+  }, [])
+
   if (session.kind === "loading") {
     return (
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-6">
@@ -91,7 +118,13 @@ function App() {
     )
   }
 
-  return <WorkspaceShell user={session.user} onLogout={handleLogout} />
+  return (
+    <WorkspaceShell
+      user={session.user}
+      onUserSynced={handleUserSynced}
+      onLogout={handleLogout}
+    />
+  )
 }
 
 export default App

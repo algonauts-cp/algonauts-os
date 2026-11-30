@@ -43,3 +43,19 @@ export async function requireAuth(
     next(error)
   }
 }
+
+export function requireAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  if (!req.authUser) {
+    res.status(401).json({ error: "Authentication required." })
+    return
+  }
+  if (!req.authUser.isAdmin) {
+    res.status(403).json({ error: "Administrator access required." })
+    return
+  }
+  next()
+}

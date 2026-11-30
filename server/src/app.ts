@@ -12,6 +12,7 @@ import helmet from "helmet"
 import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
+import { membersRouter } from "./modules/members/members.routes.js"
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const clientDistDir = path.resolve(currentDir, "../../client/dist")
@@ -72,6 +73,7 @@ export function createApp() {
   })
 
   app.use("/api/auth", authRouter)
+  app.use("/api/members", membersRouter)
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {
     const indexHtmlPath = path.join(clientDistDir, "index.html")

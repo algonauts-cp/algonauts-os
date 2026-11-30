@@ -1,0 +1,449 @@
+import { useCallback, useEffect, useState } from "react"
+import {
+  AlertCircle,
+  ExternalLink,
+  Pencil,
+  Search,
+  Upload,
+  UserCheck,
+  UserPlus,
+  UserX,
+} from "lucide-react"
+import {
+  CsvImportDialog,
+  MemberFormDialog,
+} from "@/components/member-dialogs"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  ApiError,
+  type AuthUser,
+  type DirectoryResponse,
+  listMembers,
+  type MemberRecord,
+  updateMemberStatus,
+} from "@/lib/api"
+import { formatRoleLabel, getInitials } from "@/lib/roles"
+
+export function MembersView({
+  actor,
+  onActorSynced,
+}: {
+  actor: AuthUser
+  onActorSynced: (member: MemberRecord) => void
+}) {
+  const [search, setSearch] = useState("")
+  const [graduationYear, setGraduationYear] = useState("all")
+  const [baseRole, setBaseRole] = useState("all")
+  const [status, setStatus] = useState("active")
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  const [data, setData] = useState<DirectoryResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null)
+
+  const [formOpen, setFormOpen] = useState(false)
+  const [editingMember, setEditingMember] = useState<MemberRecord | null>(null)
+  const [csvOpen, setCsvOpen] = useState(false)
+
+  const reload = useCallback(() => {
+    setRefreshTick((tick) => tick + 1)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    listMembers(
+      {
+        search,
+        graduationYear,
+        baseRole,
+        status: actor.isAdmin ? status : "active",
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setData(res)
+          setError(null)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return
+        }
+        setError(
+          err instanceof ApiError ? err.message : "Failed to load members.",
+        )
+        setLoading(false)
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [actor.isAdmin, baseRole, graduationYear, refreshTick, search, status])
+
+  const handleToggleStatus = async (member: MemberRecord) => {
+    setBusyMemberId(member.id)
+    setError(null)
+    try {
+      const updated = await updateMemberStatus(member.id, !member.isActive)
+      if (updated.id === actor.id) {
+        onActorSynced(updated)
+      }
+      reload()
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not update status.",
+      )
+    } finally {
+      setBusyMemberId(null)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+            Club Roster
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            Members
+          </h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="font-mono text-xs">
+              {data?.stats.activeCount ?? "—"} active
+            </Badge>
+            <Badge variant="outline" className="font-mono text-xs">
+              {data?.stats.adminCount ?? "—"} admins
+            </Badge>
+            {actor.isAdmin && (data?.stats.inactiveCount ?? 0) > 0 && (
+              <Badge variant="secondary" className="font-mono text-xs">
+                {data?.stats.inactiveCount} deactivated
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        {actor.isAdmin && (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCsvOpen(true)}
+              className="gap-1.5"
+            >
+              <Upload className="size-4" />
+              <span>Import CSV</span>
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setEditingMember(null)
+                setFormOpen(true)
+              }}
+              className="gap-1.5"
+            >
+              <UserPlus className="size-4" />
+              <span>Add Member</span>
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <Card>
+        <CardHeader className="border-b border-border/70 pb-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <CardTitle className="text-sm font-medium">Directory</CardTitle>
+              <CardDescription className="text-xs">
+                Provisioned club accounts, graduation batches, and Codeforces
+                handles.
+              </CardDescription>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, email, CF..."
+                  className="pl-8 text-xs"
+                />
+              </div>
+
+              <Select value={graduationYear} onValueChange={setGraduationYear}>
+                <SelectTrigger className="w-32 text-xs">
+                  <SelectValue placeholder="All years" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All years</SelectItem>
+                  {(data?.filters.graduationYears ?? []).map((year) => (
+                    <SelectItem key={year} value={String(year)}>
+                      Class of {year}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={baseRole} onValueChange={setBaseRole}>
+                <SelectTrigger className="w-36 text-xs">
+                  <SelectValue placeholder="All roles" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All roles</SelectItem>
+                  <SelectItem value="MEMBER">Member</SelectItem>
+                  <SelectItem value="COORDINATOR">Coordinator</SelectItem>
+                  <SelectItem value="PRESIDENT">President</SelectItem>
+                  <SelectItem value="SUPER_ADMIN">Super Admin</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {actor.isAdmin && (
+                <Select value={status} onValueChange={setStatus}>
+                  <SelectTrigger className="w-32 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Deactivated</SelectItem>
+                    <SelectItem value="all">All</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {error && (
+            <div
+              role="alert"
+              className="m-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="p-8 text-center font-mono text-xs text-muted-foreground">
+              Loading directory...
+            </div>
+          ) : !data || data.members.length === 0 ? (
+            <div className="p-10 text-center space-y-1">
+              <p className="text-sm font-medium">No matching members</p>
+              <p className="text-xs text-muted-foreground">
+                Try clearing your filters or provision new members above.
+              </p>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="px-4">Member</TableHead>
+                  <TableHead>Year / Batch</TableHead>
+                  <TableHead>Codeforces & Links</TableHead>
+                  <TableHead>Role</TableHead>
+                  {actor.isAdmin && <TableHead>Status</TableHead>}
+                  {actor.isAdmin && (
+                    <TableHead className="px-4 text-right">Actions</TableHead>
+                  )}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.members.map((member) => {
+                  const canManageTarget =
+                    actor.isAdmin &&
+                    (member.baseRole !== "SUPER_ADMIN" ||
+                      actor.baseRole === "SUPER_ADMIN")
+                  const canToggleActive =
+                    canManageTarget &&
+                    !(member.id === actor.id && member.isActive)
+
+                  return (
+                    <TableRow key={member.id}>
+                      <TableCell className="px-4">
+                        <div className="flex items-center gap-3">
+                          {member.avatarUrl ? (
+                            <img
+                              src={member.avatarUrl}
+                              alt={member.name}
+                              referrerPolicy="no-referrer"
+                              className="size-8 shrink-0 rounded-full border border-border object-cover"
+                            />
+                          ) : (
+                            <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium">
+                              {getInitials(member.name)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium">
+                              {member.name}
+                            </p>
+                            <p className="truncate font-mono text-xs text-muted-foreground">
+                              {member.email}
+                            </p>
+                          </div>
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {member.graduationYear || member.batch
+                          ? [member.graduationYear, member.batch]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : "—"}
+                      </TableCell>
+
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {member.cfHandle ? (
+                            <a
+                              href={`https://codeforces.com/profile/${encodeURIComponent(member.cfHandle)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 font-mono text-xs hover:bg-muted"
+                            >
+                              <span>CF: {member.cfHandle}</span>
+                              <ExternalLink className="size-3 text-muted-foreground" />
+                            </a>
+                          ) : (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              —
+                            </span>
+                          )}
+                          {member.githubHandle && (
+                            <a
+                              href={`https://github.com/${encodeURIComponent(member.githubHandle)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                              GH
+                            </a>
+                          )}
+                        </div>
+                      </TableCell>
+
+                      <TableCell>
+                        <Badge
+                          variant={member.isAdmin ? "default" : "outline"}
+                          className="font-mono"
+                        >
+                          {formatRoleLabel(member.baseRole)}
+                        </Badge>
+                      </TableCell>
+
+                      {actor.isAdmin && (
+                        <TableCell>
+                          <Badge
+                            variant={member.isActive ? "outline" : "secondary"}
+                            className="font-mono"
+                          >
+                            {member.isActive ? "Active" : "Deactivated"}
+                          </Badge>
+                        </TableCell>
+                      )}
+
+                      {actor.isAdmin && (
+                        <TableCell className="px-4 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              disabled={!canManageTarget}
+                              title="Edit member"
+                              onClick={() => {
+                                setEditingMember(member)
+                                setFormOpen(true)
+                              }}
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              disabled={
+                                !canToggleActive || busyMemberId === member.id
+                              }
+                              title={
+                                member.isActive
+                                  ? "Deactivate member"
+                                  : "Reactivate member"
+                              }
+                              onClick={() => void handleToggleStatus(member)}
+                            >
+                              {member.isActive ? (
+                                <UserX className="size-3.5" />
+                              ) : (
+                                <UserCheck className="size-3.5" />
+                              )}
+                            </Button>
+                          </div>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      {formOpen && (
+        <MemberFormDialog
+          key={editingMember?.id ?? "new"}
+          open={formOpen}
+          onOpenChange={setFormOpen}
+          actor={actor}
+          editingMember={editingMember}
+          onSaved={(saved) => {
+            reload()
+            if (saved.id === actor.id) {
+              onActorSynced(saved)
+            }
+          }}
+        />
+      )}
+
+      {csvOpen && (
+        <CsvImportDialog
+          open={csvOpen}
+          onOpenChange={setCsvOpen}
+          onImported={reload}
+        />
+      )}
+    </div>
+  )
+}
