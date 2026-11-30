@@ -7,8 +7,12 @@ import {
   PanelLeftOpen,
   ShieldCheck,
   UserCheck,
+  UserCog,
+  Users,
   X,
 } from "lucide-react"
+import { MembersView } from "@/components/members-view"
+import { ProfileView } from "@/components/profile-view"
 import { SystemHealthCard } from "@/components/system-health-card"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -20,31 +24,20 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { type AuthUser, type BaseRole } from "@/lib/api"
+import { type AuthUser, type MemberRecord } from "@/lib/api"
+import { formatRoleLabel, getInitials } from "@/lib/roles"
 
-function formatRoleLabel(role: BaseRole): string {
-  switch (role) {
-    case "SUPER_ADMIN":
-      return "Super Admin"
-    case "PRESIDENT":
-      return "President"
-    case "COORDINATOR":
-      return "Coordinator"
-    case "MEMBER":
-      return "Member"
-  }
-}
+type WorkspaceTab = "overview" | "members" | "profile"
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) {
-    return "A"
-  }
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase()
-  }
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
-}
+const NAV_ITEMS: {
+  id: WorkspaceTab
+  label: string
+  icon: typeof LayoutDashboard
+}[] = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "members", label: "Members", icon: Users },
+  { id: "profile", label: "My Profile", icon: UserCog },
+]
 
 function formatDateTime(iso: string | null): string {
   if (!iso) {
@@ -62,11 +55,14 @@ function formatDateTime(iso: string | null): string {
 
 export function WorkspaceShell({
   user,
+  onUserSynced,
   onLogout,
 }: {
   user: AuthUser
+  onUserSynced: (member: MemberRecord) => void
   onLogout: () => Promise<void>
 }) {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview")
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
@@ -82,6 +78,8 @@ export function WorkspaceShell({
 
   const firstName = user.name.trim().split(/\s+/)[0] || user.name
   const roleLabel = formatRoleLabel(user.baseRole)
+  const activeNavLabel =
+    NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? "Overview"
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground">
@@ -122,15 +120,29 @@ export function WorkspaceShell({
               Workspace
             </p>
           )}
-          <button
-            type="button"
-            className={`flex w-full items-center gap-2.5 rounded-lg bg-sidebar-accent px-2.5 py-2 text-sm font-medium text-sidebar-accent-foreground ${
-              sidebarCollapsed ? "justify-center" : ""
-            }`}
-          >
-            <LayoutDashboard className="size-4 shrink-0" />
-            {!sidebarCollapsed && <span>Overview</span>}
-          </button>
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon
+            const isActive = activeTab === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id)
+                  setMobileMenuOpen(false)
+                }}
+                title={sidebarCollapsed ? item.label : undefined}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                  isActive
+                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                    : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                } ${sidebarCollapsed ? "justify-center" : ""}`}
+              >
+                <Icon className="size-4 shrink-0" />
+                {!sidebarCollapsed && <span>{item.label}</span>}
+              </button>
+            )
+          })}
         </nav>
       </div>
 
@@ -229,11 +241,14 @@ export function WorkspaceShell({
                 Algonauts OS
               </span>
               <span className="text-border">/</span>
-              <span className="text-sm font-medium">Overview</span>
+              <span className="text-sm font-medium">{activeNavLabel}</span>
             </div>
 
             <div className="flex items-center gap-2.5">
-              <Badge variant="outline" className="hidden sm:inline-flex font-mono">
+              <Badge
+                variant="outline"
+                className="hidden sm:inline-flex font-mono"
+              >
                 {roleLabel}
               </Badge>
               <ThemeToggle />
@@ -242,86 +257,107 @@ export function WorkspaceShell({
         </header>
 
         <main className="flex-1 p-6 sm:p-8">
-          <div className="mx-auto max-w-5xl space-y-6">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-                  Authenticated Session
-                </p>
-                <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-                  Welcome back, {firstName}
-                </h1>
+          <div className="mx-auto max-w-6xl">
+            {activeTab === "overview" && (
+              <div className="space-y-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+                      Authenticated Session
+                    </p>
+                    <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+                      Welcome back, {firstName}
+                    </h1>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab("members")}
+                    >
+                      Open Directory
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab("profile")}
+                    >
+                      Edit Handles
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <Card>
+                    <CardHeader className="border-b border-border/70 pb-4">
+                      <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                        <UserCheck className="size-4 text-muted-foreground" />
+                        Account & Access
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        Verified Google identity bound to your provisioned club
+                        record.
+                      </CardDescription>
+                    </CardHeader>
+
+                    <CardContent className="divide-y divide-border/70 px-0">
+                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">Name</span>
+                        <span className="font-medium">{user.name}</span>
+                      </div>
+                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">Email</span>
+                        <span className="font-mono text-xs">{user.email}</span>
+                      </div>
+                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">Base Role</span>
+                        <Badge variant="outline" className="font-mono">
+                          {roleLabel}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">
+                          Privileges
+                        </span>
+                        <span className="flex items-center gap-1.5 font-mono text-xs">
+                          <ShieldCheck className="size-3.5 text-muted-foreground" />
+                          {user.isAdmin ? "Full club admin" : "Standard member"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">
+                          Codeforces
+                        </span>
+                        <span className="font-mono text-xs">
+                          {user.cfHandle ?? "Not set"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">
+                          Last Sign-In
+                        </span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {formatDateTime(user.lastLoginAt)}
+                        </span>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <SystemHealthCard />
+                </div>
               </div>
+            )}
 
-              <div className="flex items-center gap-2">
-                <Badge
-                  variant={user.isAdmin ? "default" : "secondary"}
-                  className="font-mono"
-                >
-                  {user.isAdmin ? "Admin Access" : "Member Access"}
-                </Badge>
-                <Badge variant="outline" className="font-mono">
-                  {roleLabel}
-                </Badge>
-              </div>
-            </div>
+            {activeTab === "members" && (
+              <MembersView actor={user} onActorSynced={onUserSynced} />
+            )}
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <Card>
-                <CardHeader className="border-b border-border/70 pb-4">
-                  <CardTitle className="flex items-center gap-2 text-sm font-medium">
-                    <UserCheck className="size-4 text-muted-foreground" />
-                    Account & Access
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Verified Google identity bound to your provisioned club
-                    record.
-                  </CardDescription>
-                </CardHeader>
-
-                <CardContent className="divide-y divide-border/70 px-0">
-                  <div className="flex items-center justify-between px-4 py-3 text-sm">
-                    <span className="text-muted-foreground">Name</span>
-                    <span className="font-medium">{user.name}</span>
-                  </div>
-                  <div className="flex items-center justify-between px-4 py-3 text-sm">
-                    <span className="text-muted-foreground">Email</span>
-                    <span className="font-mono text-xs">{user.email}</span>
-                  </div>
-                  <div className="flex items-center justify-between px-4 py-3 text-sm">
-                    <span className="text-muted-foreground">Base Role</span>
-                    <Badge variant="outline" className="font-mono">
-                      {roleLabel}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center justify-between px-4 py-3 text-sm">
-                    <span className="text-muted-foreground">Privileges</span>
-                    <span className="flex items-center gap-1.5 font-mono text-xs">
-                      <ShieldCheck className="size-3.5 text-muted-foreground" />
-                      {user.isAdmin ? "Full club admin" : "Standard member"}
-                    </span>
-                  </div>
-                  {user.allowPersonalEmail && (
-                    <div className="flex items-center justify-between px-4 py-3 text-sm">
-                      <span className="text-muted-foreground">
-                        Domain Policy
-                      </span>
-                      <Badge variant="secondary" className="font-mono text-xs">
-                        Creator override
-                      </Badge>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between px-4 py-3 text-sm">
-                    <span className="text-muted-foreground">Last Sign-In</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {formatDateTime(user.lastLoginAt)}
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <SystemHealthCard />
-            </div>
+            {activeTab === "profile" && (
+              <ProfileView user={user} onProfileUpdated={onUserSynced} />
+            )}
           </div>
         </main>
       </div>

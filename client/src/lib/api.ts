@@ -8,6 +8,14 @@ export interface AuthUser {
   baseRole: BaseRole
   isAdmin: boolean
   allowPersonalEmail: boolean
+  isActive: boolean
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  leetcodeHandle: string | null
+  codechefHandle: string | null
+  githubHandle: string | null
+  linkedinUrl: string | null
   lastLoginAt: string | null
 }
 
@@ -26,6 +34,68 @@ export interface HealthResponse {
     latencyMs?: number
     message?: string
   }
+}
+
+export interface MemberRecord {
+  id: string
+  name: string
+  email: string
+  avatarUrl: string | null
+  baseRole: BaseRole
+  isAdmin: boolean
+  isActive: boolean
+  allowPersonalEmail: boolean
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  leetcodeHandle: string | null
+  codechefHandle: string | null
+  githubHandle: string | null
+  linkedinUrl: string | null
+  lastLoginAt: string | null
+  createdAt: string
+}
+
+export interface DirectoryResponse {
+  members: MemberRecord[]
+  stats: {
+    activeCount: number
+    inactiveCount: number
+    adminCount: number
+  }
+  filters: {
+    graduationYears: number[]
+    batches: string[]
+  }
+}
+
+export interface CsvPreviewRow {
+  rowNumber: number
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  baseRole: BaseRole
+  status: "valid" | "duplicate_existing" | "invalid"
+  reason?: string
+}
+
+export interface CsvPreviewResult {
+  rows: CsvPreviewRow[]
+  summary: {
+    total: number
+    valid: number
+    duplicateExisting: number
+    invalid: number
+  }
+}
+
+export interface CsvCommitResult {
+  createdCount: number
+  skippedCount: number
+  invalidCount: number
+  createdMembers: MemberRecord[]
 }
 
 export class ApiError extends Error {
@@ -121,4 +191,116 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
     )
   }
   return payload
+}
+
+export async function listMembers(
+  params: {
+    search?: string
+    graduationYear?: string
+    baseRole?: string
+    status?: string
+  },
+  signal?: AbortSignal,
+): Promise<DirectoryResponse> {
+  const query = new URLSearchParams()
+  if (params.search?.trim()) {
+    query.set("search", params.search.trim())
+  }
+  if (params.graduationYear && params.graduationYear !== "all") {
+    query.set("graduationYear", params.graduationYear)
+  }
+  if (params.baseRole && params.baseRole !== "all") {
+    query.set("baseRole", params.baseRole)
+  }
+  if (params.status && params.status !== "active") {
+    query.set("status", params.status)
+  }
+  const qs = query.toString()
+  return apiFetch<DirectoryResponse>(`/api/members${qs ? `?${qs}` : ""}`, {
+    signal,
+  })
+}
+
+export async function updateSelfProfile(input: {
+  cfHandle: string | null
+  leetcodeHandle: string | null
+  codechefHandle: string | null
+  githubHandle: string | null
+  linkedinUrl: string | null
+}): Promise<MemberRecord> {
+  const data = await apiFetch<{ member: MemberRecord }>("/api/members/me", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+  return data.member
+}
+
+export async function createMember(input: {
+  name: string
+  email: string
+  baseRole: BaseRole
+  allowPersonalEmail?: boolean
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+}): Promise<MemberRecord> {
+  const data = await apiFetch<{ member: MemberRecord }>("/api/members", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+  return data.member
+}
+
+export async function updateMember(
+  id: string,
+  input: {
+    name?: string
+    baseRole?: BaseRole
+    allowPersonalEmail?: boolean
+    graduationYear?: number | null
+    batch?: string | null
+    cfHandle?: string | null
+    leetcodeHandle?: string | null
+    codechefHandle?: string | null
+    githubHandle?: string | null
+    linkedinUrl?: string | null
+  },
+): Promise<MemberRecord> {
+  const data = await apiFetch<{ member: MemberRecord }>(`/api/members/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+  return data.member
+}
+
+export async function updateMemberStatus(
+  id: string,
+  isActive: boolean,
+): Promise<MemberRecord> {
+  const data = await apiFetch<{ member: MemberRecord }>(
+    `/api/members/${id}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    },
+  )
+  return data.member
+}
+
+export async function previewMemberCsvImport(
+  csvText: string,
+): Promise<CsvPreviewResult> {
+  return apiFetch<CsvPreviewResult>("/api/members/import/preview", {
+    method: "POST",
+    body: JSON.stringify({ csvText }),
+  })
+}
+
+export async function commitMemberCsvImport(
+  csvText: string,
+): Promise<CsvCommitResult> {
+  return apiFetch<CsvCommitResult>("/api/members/import/commit", {
+    method: "POST",
+    body: JSON.stringify({ csvText }),
+  })
 }
