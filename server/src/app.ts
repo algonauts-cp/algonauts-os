@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import cookieParser from "cookie-parser"
 import cors from "cors"
 import express, {
   type NextFunction,
@@ -10,6 +11,7 @@ import express, {
 import helmet from "helmet"
 import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
+import { authRouter } from "./modules/auth/auth.routes.js"
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const clientDistDir = path.resolve(currentDir, "../../client/dist")
@@ -21,7 +23,28 @@ export function createApp() {
 
   app.use(
     helmet({
-      contentSecurityPolicy: env.NODE_ENV === "production" ? undefined : false,
+      crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+      contentSecurityPolicy:
+        env.NODE_ENV === "production"
+          ? {
+              directives: {
+                defaultSrc: ["'self'"],
+                scriptSrc: ["'self'", "https://accounts.google.com/gsi/client"],
+                styleSrc: [
+                  "'self'",
+                  "'unsafe-inline'",
+                  "https://accounts.google.com/gsi/style",
+                ],
+                frameSrc: ["'self'", "https://accounts.google.com/gsi/"],
+                connectSrc: ["'self'", "https://accounts.google.com/gsi/"],
+                imgSrc: [
+                  "'self'",
+                  "data:",
+                  "https://lh3.googleusercontent.com",
+                ],
+              },
+            }
+          : false,
     }),
   )
 
@@ -32,6 +55,7 @@ export function createApp() {
     }),
   )
 
+  app.use(cookieParser())
   app.use(express.json({ limit: "1mb" }))
 
   app.get("/api/health", async (_req: Request, res: Response) => {
@@ -46,6 +70,8 @@ export function createApp() {
       database,
     })
   })
+
+  app.use("/api/auth", authRouter)
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {
     const indexHtmlPath = path.join(clientDistDir, "index.html")

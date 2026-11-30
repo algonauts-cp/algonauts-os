@@ -18,7 +18,8 @@
     "typecheck": "npm run typecheck --workspace=client && npm run typecheck --workspace=server",
     "db:generate": "npm run db:generate --workspace=server",
     "db:migrate": "npm run db:migrate --workspace=server",
-    "db:deploy": "npm run db:deploy --workspace=server"
+    "db:deploy": "npm run db:deploy --workspace=server",
+    "admin:bootstrap": "npm run admin:bootstrap --workspace=server"
   },
   "devDependencies": {
     "concurrently": "^10.0.7"
