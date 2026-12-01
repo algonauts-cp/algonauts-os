@@ -7,6 +7,7 @@ import {
   type AssignedRoleSummary,
   type AuthUser,
   isAdminRole,
+  type UserDepartmentSummary,
   type UserWithRoles,
   userWithRolesInclude,
 } from "../auth/auth.service.js"
@@ -143,6 +144,7 @@ export interface MemberRecord {
   lastLoginAt: string | null
   createdAt: string
   roles: AssignedRoleSummary[]
+  departments: UserDepartmentSummary[]
 }
 
 export interface DirectoryResponse {
@@ -220,6 +222,14 @@ export function serializeMember(user: UserWithRoles): MemberRecord {
       slug: entry.role.slug,
       name: entry.role.name,
     })),
+    departments: user.departmentMemberships
+      .filter((entry) => entry.department.isActive)
+      .map((entry) => ({
+        id: entry.department.id,
+        slug: entry.department.slug,
+        name: entry.department.name,
+        role: entry.role,
+      })),
   }
 }
 

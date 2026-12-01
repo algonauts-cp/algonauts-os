@@ -94,6 +94,7 @@ function App() {
           githubHandle: member.githubHandle,
           linkedinUrl: member.linkedinUrl,
           roles: member.roles,
+          departments: member.departments,
         },
       }
     })

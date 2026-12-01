@@ -1,7 +1,11 @@
 import crypto from "node:crypto"
 import { OAuth2Client } from "google-auth-library"
 import { env } from "../../config/env.js"
-import { BaseRole, type Prisma } from "../../generated/prisma/client.js"
+import {
+  BaseRole,
+  type DepartmentMemberRole,
+  type Prisma,
+} from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import {
@@ -18,6 +22,13 @@ export interface AssignedRoleSummary {
   id: string
   slug: string
   name: string
+}
+
+export interface UserDepartmentSummary {
+  id: string
+  slug: string
+  name: string
+  role: DepartmentMemberRole
 }
 
 export interface AuthUser {
@@ -39,6 +50,7 @@ export interface AuthUser {
   lastLoginAt: string | null
   roles: AssignedRoleSummary[]
   permissions: PermissionKey[]
+  departments: UserDepartmentSummary[]
 }
 
 export const userWithRolesInclude = {
@@ -54,6 +66,21 @@ export const userWithRolesInclude = {
     },
     orderBy: {
       role: { name: "asc" as const },
+    },
+  },
+  departmentMemberships: {
+    include: {
+      department: {
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          isActive: true,
+        },
+      },
+    },
+    orderBy: {
+      department: { name: "asc" as const },
     },
   },
 } satisfies Prisma.UserInclude
@@ -77,6 +104,14 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
   const rawPermissions = user.userRoles.flatMap((entry) =>
     entry.role.permissions.map((perm) => perm.permissionKey),
   )
+  const departments: UserDepartmentSummary[] = user.departmentMemberships
+    .filter((entry) => entry.department.isActive)
+    .map((entry) => ({
+      id: entry.department.id,
+      slug: entry.department.slug,
+      name: entry.department.name,
+      role: entry.role,
+    }))
 
   return {
     id: user.id,
@@ -97,6 +132,7 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     roles,
     permissions: resolveEffectivePermissions(user.baseRole, rawPermissions),
+    departments,
   }
 }
 

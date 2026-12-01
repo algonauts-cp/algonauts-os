@@ -386,6 +386,16 @@ export function MembersView({
                               {role.name}
                             </Badge>
                           ))}
+                          {member.departments.map((dept) => (
+                            <Badge
+                              key={dept.id}
+                              variant="outline"
+                              className="font-mono text-[11px] text-muted-foreground"
+                            >
+                              {dept.name} ·{" "}
+                              {dept.role === "IN_CHARGE" ? "In-charge" : "Jr"}
+                            </Badge>
+                          ))}
                         </div>
                       </TableCell>
 

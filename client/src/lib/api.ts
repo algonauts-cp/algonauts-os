@@ -1,9 +1,17 @@
 export type BaseRole = "SUPER_ADMIN" | "PRESIDENT" | "COORDINATOR" | "MEMBER"
+export type DepartmentMemberRole = "IN_CHARGE" | "JUNIOR"
 
 export interface AssignedRoleSummary {
   id: string
   slug: string
   name: string
+}
+
+export interface UserDepartmentSummary {
+  id: string
+  slug: string
+  name: string
+  role: DepartmentMemberRole
 }
 
 export interface PermissionDefinition {
@@ -45,6 +53,7 @@ export interface AuthUser {
   lastLoginAt: string | null
   roles: AssignedRoleSummary[]
   permissions: string[]
+  departments: UserDepartmentSummary[]
 }
 
 export interface AuthConfig {
@@ -83,6 +92,7 @@ export interface MemberRecord {
   lastLoginAt: string | null
   createdAt: string
   roles: AssignedRoleSummary[]
+  departments: UserDepartmentSummary[]
 }
 
 export interface DirectoryResponse {
@@ -139,6 +149,43 @@ export interface AuditLogRecord {
   target: { id: string; name: string; email: string } | null
   metadata: Record<string, unknown> | null
   createdAt: string
+}
+
+export interface DepartmentMemberRecord {
+  id: string
+  userId: string
+  name: string
+  email: string
+  avatarUrl: string | null
+  baseRole: BaseRole
+  graduationYear: number | null
+  batch: string | null
+  role: DepartmentMemberRole
+  addedAt: string
+}
+
+export interface DepartmentRecord {
+  id: string
+  slug: string
+  name: string
+  description: string | null
+  slackChannelHint: string | null
+  isActive: boolean
+  canManageMembers: boolean
+  inChargeCount: number
+  juniorCount: number
+  members: DepartmentMemberRecord[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DepartmentCandidate {
+  id: string
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+  baseRole: BaseRole
 }
 
 export class ApiError extends Error {
@@ -418,4 +465,98 @@ export async function listAuditLogs(
     `/api/audit-logs${qs ? `?${qs}` : ""}`,
     { signal },
   )
+}
+
+export async function listDepartments(
+  signal?: AbortSignal,
+): Promise<{ departments: DepartmentRecord[] }> {
+  return apiFetch<{ departments: DepartmentRecord[] }>("/api/departments", {
+    signal,
+  })
+}
+
+export async function listDepartmentCandidates(
+  departmentId: string,
+  signal?: AbortSignal,
+): Promise<{ candidates: DepartmentCandidate[] }> {
+  return apiFetch<{ candidates: DepartmentCandidate[] }>(
+    `/api/departments/${departmentId}/candidates`,
+    { signal },
+  )
+}
+
+export async function createDepartment(input: {
+  name: string
+  description: string | null
+  slackChannelHint: string | null
+}): Promise<DepartmentRecord> {
+  const data = await apiFetch<{ department: DepartmentRecord }>(
+    "/api/departments",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+  return data.department
+}
+
+export async function updateDepartment(
+  id: string,
+  input: {
+    name?: string
+    description?: string | null
+    slackChannelHint?: string | null
+    isActive?: boolean
+  },
+): Promise<DepartmentRecord> {
+  const data = await apiFetch<{ department: DepartmentRecord }>(
+    `/api/departments/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+  return data.department
+}
+
+export async function addDepartmentMember(
+  departmentId: string,
+  input: { userId: string; role: DepartmentMemberRole },
+): Promise<DepartmentRecord> {
+  const data = await apiFetch<{ department: DepartmentRecord }>(
+    `/api/departments/${departmentId}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+  return data.department
+}
+
+export async function updateDepartmentMemberRole(
+  departmentId: string,
+  userId: string,
+  role: DepartmentMemberRole,
+): Promise<DepartmentRecord> {
+  const data = await apiFetch<{ department: DepartmentRecord }>(
+    `/api/departments/${departmentId}/members/${userId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+  )
+  return data.department
+}
+
+export async function removeDepartmentMember(
+  departmentId: string,
+  userId: string,
+): Promise<DepartmentRecord> {
+  const data = await apiFetch<{ department: DepartmentRecord }>(
+    `/api/departments/${departmentId}/members/${userId}`,
+    {
+      method: "DELETE",
+    },
+  )
+  return data.department
 }

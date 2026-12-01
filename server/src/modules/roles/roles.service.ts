@@ -2,6 +2,7 @@ import { z } from "zod"
 import { BaseRole, type Prisma } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
+import { slugifyLabel } from "../../lib/slug.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import {
   isAssignablePermission,
@@ -98,12 +99,7 @@ function serializeRole(role: RoleWithCounts): RoleRecord {
 }
 
 export function slugifyRoleName(name: string): string {
-  const slug = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-  return slug
+  return slugifyLabel(name)
 }
 
 function normalizeDescription(value: string | null | undefined): string | null {

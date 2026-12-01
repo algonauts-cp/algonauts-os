@@ -37,6 +37,42 @@ const STARTER_ROLES: {
   },
 ]
 
+const STARTER_DEPARTMENTS: {
+  name: string
+  slug: string
+  description: string
+  slackChannelHint: string
+}[] = [
+  {
+    name: "Logistics",
+    slug: "logistics",
+    description:
+      "Store room inventory, designated vendor procurement, printing, and venue setup.",
+    slackChannelHint: "#ops-logistics",
+  },
+  {
+    name: "Writing",
+    slug: "writing",
+    description:
+      "Event scripts, rules, problem statements, and pre-print proofreading.",
+    slackChannelHint: "#ops-writing",
+  },
+  {
+    name: "Design",
+    slug: "design",
+    description:
+      "Event posters, stickers, clue cards, standees, and visual branding.",
+    slackChannelHint: "#ops-design",
+  },
+  {
+    name: "Tech",
+    slug: "tech",
+    description:
+      "Technical setup, contest platforms, labs, AV, and internal tooling.",
+    slackChannelHint: "#ops-tech",
+  },
+]
+
 async function main() {
   const prisma = requirePrismaClient()
 
@@ -46,7 +82,7 @@ async function main() {
     })
 
     if (existing) {
-      console.log(`[seed-roles] already exists: ${starter.name}`)
+      console.log(`[seed] role already exists: ${starter.name}`)
       continue
     }
 
@@ -62,14 +98,36 @@ async function main() {
         },
       },
     })
-    console.log(`[seed-roles] created: ${starter.name}`)
+    console.log(`[seed] created role: ${starter.name}`)
+  }
+
+  for (const dept of STARTER_DEPARTMENTS) {
+    const existing = await prisma.department.findUnique({
+      where: { slug: dept.slug },
+    })
+
+    if (existing) {
+      console.log(`[seed] department already exists: ${dept.name}`)
+      continue
+    }
+
+    await prisma.department.create({
+      data: {
+        name: dept.name,
+        slug: dept.slug,
+        description: dept.description,
+        slackChannelHint: dept.slackChannelHint,
+        isActive: true,
+      },
+    })
+    console.log(`[seed] created department: ${dept.name}`)
   }
 }
 
 main()
   .catch((error) => {
     const message = error instanceof Error ? error.message : String(error)
-    console.error(`[seed-roles] failed: ${message}`)
+    console.error(`[seed] failed: ${message}`)
     process.exitCode = 1
   })
   .finally(async () => {

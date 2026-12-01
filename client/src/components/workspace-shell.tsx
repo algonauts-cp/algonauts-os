@@ -1,5 +1,6 @@
 import { useState } from "react"
 import {
+  Building2,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -13,6 +14,7 @@ import {
   X,
 } from "lucide-react"
 import { AuditLogsView } from "@/components/audit-logs-view"
+import { DepartmentsView } from "@/components/departments-view"
 import { MembersView } from "@/components/members-view"
 import { ProfileView } from "@/components/profile-view"
 import { RolesView } from "@/components/roles-view"
@@ -30,7 +32,13 @@ import {
 import { type AuthUser, type MemberRecord } from "@/lib/api"
 import { formatRoleLabel, getInitials } from "@/lib/roles"
 
-type WorkspaceTab = "overview" | "members" | "roles" | "audit" | "profile"
+type WorkspaceTab =
+  | "overview"
+  | "members"
+  | "departments"
+  | "roles"
+  | "audit"
+  | "profile"
 
 interface NavItem {
   id: WorkspaceTab
@@ -70,6 +78,7 @@ export function WorkspaceShell({
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
   const canViewAudit = user.isAdmin || user.permissions.includes("audit:view")
+  const canViewDepartments = user.isAdmin || user.departments.length > 0
 
   const navItems: NavItem[] = [
     {
@@ -79,6 +88,12 @@ export function WorkspaceShell({
       visible: true,
     },
     { id: "members", label: "Members", icon: Users, visible: true },
+    {
+      id: "departments",
+      label: "Departments",
+      icon: Building2,
+      visible: canViewDepartments,
+    },
     {
       id: "roles",
       label: "Roles & Permissions",
@@ -379,6 +394,31 @@ export function WorkspaceShell({
                           )}
                         </div>
                       </div>
+                      <div className="flex items-start justify-between gap-2 px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">
+                          Departments
+                        </span>
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {user.departments.length === 0 ? (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              None assigned
+                            </span>
+                          ) : (
+                            user.departments.map((dept) => (
+                              <Badge
+                                key={dept.id}
+                                variant="outline"
+                                className="font-mono text-[11px]"
+                              >
+                                {dept.name} ·{" "}
+                                {dept.role === "IN_CHARGE"
+                                  ? "In-charge"
+                                  : "Junior"}
+                              </Badge>
+                            ))
+                          )}
+                        </div>
+                      </div>
                       <div className="flex items-center justify-between px-4 py-3 text-sm">
                         <span className="text-muted-foreground">
                           Privileges
@@ -411,6 +451,13 @@ export function WorkspaceShell({
                 actor={user}
                 onActorSynced={onUserSynced}
                 onActorRolesUpdated={onRefreshCurrentUser}
+              />
+            )}
+
+            {activeTab === "departments" && canViewDepartments && (
+              <DepartmentsView
+                actor={user}
+                onDepartmentsChanged={onRefreshCurrentUser}
               />
             )}
 

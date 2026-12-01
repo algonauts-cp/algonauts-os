@@ -13,6 +13,7 @@ import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
 import { auditRouter } from "./modules/audit/audit.routes.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
+import { departmentsRouter } from "./modules/departments/departments.routes.js"
 import { membersRouter } from "./modules/members/members.routes.js"
 import { rolesRouter } from "./modules/roles/roles.routes.js"
 
@@ -77,6 +78,7 @@ export function createApp() {
   app.use("/api/auth", authRouter)
   app.use("/api/members", membersRouter)
   app.use("/api/roles", rolesRouter)
+  app.use("/api/departments", departmentsRouter)
   app.use("/api/audit-logs", auditRouter)
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {
