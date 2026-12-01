@@ -2,6 +2,96 @@ import { BaseRole } from "../../generated/prisma/enums.js"
 
 export const PERMISSION_CATALOG = [
   {
+    key: "view:members",
+    label: "Members Directory",
+    category: "Workspace Access",
+    description:
+      "Show the Members Directory tab to browse active club rosters.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:departments",
+    label: "Departments",
+    category: "Workspace Access",
+    description:
+      "Show the Departments tab to inspect department teams and structures.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:events",
+    label: "Events & Floor Ops",
+    category: "Workspace Access",
+    description:
+      "Show Events, Floor Maps, Workflow DAGs, and Run Sheet tabs.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:forms",
+    label: "Forms Builder",
+    category: "Workspace Access",
+    description:
+      "Show Forms Builder and inspect registration form responses.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:logistics",
+    label: "Store & Vendors",
+    category: "Workspace Access",
+    description:
+      "Show Storeroom inventory, checkouts, custody, vendors, and procurement.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:finance",
+    label: "Finance & Claims",
+    category: "Workspace Access",
+    description:
+      "Show the Finance workspace for budget tracking and reimbursement claims.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:slack",
+    label: "Slack Hub",
+    category: "Workspace Access",
+    description:
+      "Show the Slack Hub workspace for channel alerts and member pings.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:meetings",
+    label: "Meetings",
+    category: "Workspace Access",
+    description:
+      "Show the Meetings tab to view club meetings, Meet links, and RSVPs.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:insights",
+    label: "AI Insights",
+    category: "Workspace Access",
+    description:
+      "Show the AI Insights & Briefings workspace.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
+    key: "view:mail",
+    label: "Club Mailer",
+    category: "Workspace Access",
+    description:
+      "Show the Club Mailer workspace, templates, and email dispatch logs.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
     key: "members:manage",
     label: "Manage Members",
     category: "Administration",
@@ -149,10 +239,54 @@ export const ASSIGNABLE_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG
   .filter((item) => !item.adminOnly)
   .map((item) => item.key)
 
+export const WORKSPACE_PERMISSIONS = {
+  members: ["view:members", "members:manage"],
+  departments: ["view:departments", "team:manage_members"],
+  meetings: ["view:meetings", "meetings:schedule"],
+  events: [
+    "view:events",
+    "events:create",
+    "events:manage_roles",
+    "tasks:manage",
+    "docs:approve_lock",
+  ],
+  forms: ["view:forms", "forms:manage", "events:create"],
+  logistics: ["view:logistics", "logistics:manage"],
+  finance: ["view:finance", "finance:manage"],
+  slack: ["view:slack", "slack:broadcast"],
+  mail: ["view:mail", "mail:send"],
+  insights: ["view:insights"],
+} as const satisfies Record<string, readonly PermissionKey[]>
+
+export type RestrictedWorkspaceKey = keyof typeof WORKSPACE_PERMISSIONS
+
+export function actorCanAccessWorkspace(
+  actor: { isAdmin: boolean; permissions: readonly string[] },
+  workspace: RestrictedWorkspaceKey,
+): boolean {
+  if (actor.isAdmin) {
+    return true
+  }
+  const allowed: readonly string[] = WORKSPACE_PERMISSIONS[workspace]
+  return allowed.some((perm) => actor.permissions.includes(perm))
+}
+
+const ALL_SET = new Set<string>(ALL_PERMISSION_KEYS)
 const ASSIGNABLE_SET = new Set<string>(ASSIGNABLE_PERMISSION_KEYS)
+const ADMIN_ONLY_SET = new Set<string>(
+  PERMISSION_CATALOG.filter((item) => item.adminOnly).map((item) => item.key),
+)
+
+export function isValidPermissionKey(key: string): key is PermissionKey {
+  return ALL_SET.has(key)
+}
 
 export function isAssignablePermission(key: string): key is PermissionKey {
   return ASSIGNABLE_SET.has(key)
+}
+
+export function isAdminOnlyPermission(key: string): boolean {
+  return ADMIN_ONLY_SET.has(key)
 }
 
 export function isTopAdminRole(role: BaseRole): boolean {
@@ -173,7 +307,7 @@ export function resolveEffectivePermissions(
 
   const unique = new Set<PermissionKey>()
   for (const key of rolePermissionKeys) {
-    if (isAssignablePermission(key)) {
+    if (isValidPermissionKey(key)) {
       unique.add(key)
     }
   }

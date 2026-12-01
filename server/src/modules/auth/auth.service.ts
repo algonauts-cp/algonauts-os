@@ -399,3 +399,13 @@ export async function revokeSessionToken(rawToken: string): Promise<void> {
     })
   })
 }
+
+export async function purgeExpiredSessions(): Promise<number> {
+  const prisma = requirePrismaClient()
+  const result = await prisma.session.deleteMany({
+    where: {
+      expiresAt: { lt: new Date() },
+    },
+  })
+  return result.count
+}

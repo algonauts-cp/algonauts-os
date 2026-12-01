@@ -1,6 +1,11 @@
 import { type Request, type Response, Router } from "express"
 import { HttpError } from "../../lib/http-error.js"
-import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
+import {
+  requireAdmin,
+  requireAnyPermission,
+  requireAuth,
+} from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   addDepartmentMember,
   addDepartmentMemberSchema,
@@ -35,6 +40,12 @@ function getParam(req: Request, key: string): string {
 export const departmentsRouter = Router()
 
 departmentsRouter.use(requireAuth)
+departmentsRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.departments,
+    "Departments workspace access required.",
+  ),
+)
 
 departmentsRouter.get("/", async (req: Request, res: Response, next) => {
   try {

@@ -273,6 +273,13 @@ function assertDomainPolicy(params: {
 }
 
 function assertRoleAssignmentAllowed(actor: AuthUser, targetRole: BaseRole) {
+  if (!actor.isAdmin && isAdminRole(targetRole)) {
+    throw new HttpError(
+      403,
+      "Only President, Coordinators, or Super Admin can assign leadership base roles.",
+    )
+  }
+
   if (
     targetRole === BaseRole.SUPER_ADMIN &&
     actor.baseRole !== BaseRole.SUPER_ADMIN
@@ -280,6 +287,22 @@ function assertRoleAssignmentAllowed(actor: AuthUser, targetRole: BaseRole) {
     throw new HttpError(
       403,
       "Only a Super Admin can assign the Super Admin role.",
+    )
+  }
+}
+
+function assertCanManageTargetMember(actor: AuthUser, targetRole: BaseRole) {
+  if (
+    targetRole === BaseRole.SUPER_ADMIN &&
+    actor.baseRole !== BaseRole.SUPER_ADMIN
+  ) {
+    throw new HttpError(403, "Only a Super Admin can modify a Super Admin.")
+  }
+
+  if (!actor.isAdmin && isAdminRole(targetRole)) {
+    throw new HttpError(
+      403,
+      "Only President, Coordinators, or Super Admin can modify leadership accounts.",
     )
   }
 }
@@ -306,8 +329,10 @@ export async function listMembers(params: {
   status?: "active" | "inactive" | "all"
 }): Promise<DirectoryResponse> {
   const prisma = requirePrismaClient()
+  const canManageRoster =
+    params.actor.isAdmin || params.actor.permissions.includes("members:manage")
 
-  const effectiveStatus = params.actor.isAdmin
+  const effectiveStatus = canManageRoster
     ? (params.status ?? "active")
     : "active"
 
@@ -350,14 +375,14 @@ export async function listMembers(params: {
         orderBy: [{ isActive: "desc" }, { name: "asc" }],
       }),
       prisma.user.count({ where: { isActive: true } }),
-      params.actor.isAdmin
+      canManageRoster
         ? prisma.user.count({ where: { isActive: false } })
         : Promise.resolve(0),
       prisma.user.count({
         where: { isActive: true, baseRole: { in: ADMIN_ROLES } },
       }),
       prisma.user.findMany({
-        where: params.actor.isAdmin ? {} : { isActive: true },
+        where: canManageRoster ? {} : { isActive: true },
         select: { graduationYear: true, batch: true },
       }),
     ])
@@ -501,12 +526,7 @@ export async function updateMember(params: {
       throw new HttpError(404, "Member not found.")
     }
 
-    if (
-      target.baseRole === BaseRole.SUPER_ADMIN &&
-      params.actor.baseRole !== BaseRole.SUPER_ADMIN
-    ) {
-      throw new HttpError(403, "Only a Super Admin can modify a Super Admin.")
-    }
+    assertCanManageTargetMember(params.actor, target.baseRole)
 
     if (params.input.baseRole !== undefined) {
       assertRoleAssignmentAllowed(params.actor, params.input.baseRole)
@@ -610,15 +630,7 @@ export async function updateMemberStatus(params: {
       throw new HttpError(400, "You cannot deactivate your own account.")
     }
 
-    if (
-      target.baseRole === BaseRole.SUPER_ADMIN &&
-      params.actor.baseRole !== BaseRole.SUPER_ADMIN
-    ) {
-      throw new HttpError(
-        403,
-        "Only a Super Admin can deactivate or reactivate a Super Admin.",
-      )
-    }
+    assertCanManageTargetMember(params.actor, target.baseRole)
 
     if (!params.isActive && isAdminRole(target.baseRole)) {
       const remainingAdmins = await countOtherActiveAdmins(tx, target.id)

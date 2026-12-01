@@ -183,8 +183,12 @@ export function MemberFormDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="MEMBER">Member</SelectItem>
-                  <SelectItem value="COORDINATOR">Coordinator</SelectItem>
-                  <SelectItem value="PRESIDENT">President</SelectItem>
+                  {actor.isAdmin && (
+                    <>
+                      <SelectItem value="COORDINATOR">Coordinator</SelectItem>
+                      <SelectItem value="PRESIDENT">President</SelectItem>
+                    </>
+                  )}
                   {actor.baseRole === "SUPER_ADMIN" && (
                     <SelectItem value="SUPER_ADMIN">Super Admin</SelectItem>
                   )}

@@ -54,7 +54,7 @@ import {
   type AuthUser,
   type MemberRecord,
 } from "@/lib/api"
-import { canSendSlackPing, formatRoleLabel, getInitials } from "@/lib/roles"
+import { canAccessWorkspace, formatRoleLabel, getInitials } from "@/lib/roles"
 
 type WorkspaceTab =
   | "overview"
@@ -303,13 +303,20 @@ export function WorkspaceShell({
     navigateToTab(route.tab)
   }
 
+  const isSuperAdmin = user.baseRole === "SUPER_ADMIN"
+  const canViewMembers = canAccessWorkspace(user, "members")
+  const canViewDepartments = canAccessWorkspace(user, "departments")
+  const canViewMeetings = canAccessWorkspace(user, "meetings")
+  const canViewEvents = canAccessWorkspace(user, "events")
+  const canViewForms = canAccessWorkspace(user, "forms")
+  const canViewLogistics = canAccessWorkspace(user, "logistics")
+  const canViewFinance = canAccessWorkspace(user, "finance")
+  const canViewSlack = canAccessWorkspace(user, "slack")
+  const canAccessMailer = canAccessWorkspace(user, "mail")
+  const canViewInsights = canAccessWorkspace(user, "insights")
+  const canManageRoles =
+    user.isAdmin || user.permissions.includes("roles:manage")
   const canViewAudit = user.isAdmin || user.permissions.includes("audit:view")
-  const canViewDepartments = user.isAdmin || user.departments.length > 0
-  const canViewSlack =
-    user.isAdmin ||
-    user.permissions.includes("slack:broadcast") ||
-    canSendSlackPing(user)
-  const canAccessMailer = user.isAdmin || user.permissions.includes("mail:send")
 
   const navItems: NavItem[] = [
     {
@@ -318,7 +325,12 @@ export function WorkspaceShell({
       icon: LayoutDashboard,
       visible: true,
     },
-    { id: "members", label: "Members", icon: Users, visible: true },
+    {
+      id: "members",
+      label: "Members",
+      icon: Users,
+      visible: canViewMembers,
+    },
     {
       id: "departments",
       label: "Departments",
@@ -329,7 +341,7 @@ export function WorkspaceShell({
       id: "meetings",
       label: "Meetings",
       icon: Calendar,
-      visible: true,
+      visible: canViewMeetings,
     },
     {
       id: "academy",
@@ -341,25 +353,25 @@ export function WorkspaceShell({
       id: "events",
       label: "Events",
       icon: Layers,
-      visible: true,
+      visible: canViewEvents,
     },
     {
       id: "forms",
       label: "Forms",
       icon: ClipboardList,
-      visible: true,
+      visible: canViewForms,
     },
     {
       id: "logistics",
       label: "Store & Vendors",
       icon: Package,
-      visible: true,
+      visible: canViewLogistics,
     },
     {
       id: "finance",
       label: "Finance",
       icon: IndianRupee,
-      visible: true,
+      visible: canViewFinance,
     },
     {
       id: "slack",
@@ -377,13 +389,13 @@ export function WorkspaceShell({
       id: "insights",
       label: "AI Insights",
       icon: Sparkles,
-      visible: true,
+      visible: canViewInsights,
     },
     {
       id: "roles",
       label: "Roles & Permissions",
       icon: ShieldCheck,
-      visible: user.isAdmin,
+      visible: canManageRoles,
     },
     {
       id: "audit",
@@ -395,6 +407,11 @@ export function WorkspaceShell({
   ]
 
   const visibleNavItems = navItems.filter((item) => item.visible)
+  const effectiveTab: WorkspaceTab = visibleNavItems.some(
+    (item) => item.id === activeTab,
+  )
+    ? activeTab
+    : "overview"
 
   const handleSignOut = async () => {
     setIsLoggingOut(true)
@@ -408,7 +425,7 @@ export function WorkspaceShell({
   const firstName = user.name.trim().split(/\s+/)[0] || user.name
   const roleLabel = formatRoleLabel(user.baseRole)
   const activeNavLabel =
-    visibleNavItems.find((item) => item.id === activeTab)?.label ?? "Overview"
+    visibleNavItems.find((item) => item.id === effectiveTab)?.label ?? "Overview"
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground">
@@ -451,7 +468,7 @@ export function WorkspaceShell({
           )}
           {visibleNavItems.map((item) => {
             const Icon = item.icon
-            const isActive = activeTab === item.id
+            const isActive = effectiveTab === item.id
             return (
               <button
                 key={item.id}
@@ -588,7 +605,7 @@ export function WorkspaceShell({
 
         <main className="flex-1 p-6 sm:p-8">
           <div className="mx-auto max-w-6xl">
-            {activeTab === "overview" && (
+            {effectiveTab === "overview" && (
               <div className="space-y-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -601,36 +618,40 @@ export function WorkspaceShell({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setActiveTab("members")}
-                    >
-                      Open Directory
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setActiveTab("meetings")}
-                    >
-                      Meetings
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setActiveTab("academy")}
-                    >
-                      Academy
-                    </Button>
-                    {user.isAdmin && (
+                    {canViewMembers && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setActiveTab("roles")}
+                        onClick={() => navigateToTab("members")}
+                      >
+                        Open Directory
+                      </Button>
+                    )}
+                    {canViewMeetings && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigateToTab("meetings")}
+                      >
+                        Meetings
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => navigateToTab("academy")}
+                    >
+                      Academy
+                    </Button>
+                    {canManageRoles && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigateToTab("roles")}
                       >
                         Manage Roles
                       </Button>
@@ -639,14 +660,20 @@ export function WorkspaceShell({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setActiveTab("profile")}
+                      onClick={() => navigateToTab("profile")}
                     >
                       Edit Handles
                     </Button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div
+                  className={
+                    isSuperAdmin
+                      ? "grid grid-cols-1 gap-6 lg:grid-cols-2"
+                      : "grid grid-cols-1 gap-6"
+                  }
+                >
                   <Card>
                     <CardHeader className="border-b border-border/70 pb-4">
                       <CardTitle className="flex items-center gap-2 text-sm font-medium">
@@ -743,16 +770,18 @@ export function WorkspaceShell({
                     </CardContent>
                   </Card>
 
-                  <SystemHealthCard />
+                  {isSuperAdmin && <SystemHealthCard />}
                 </div>
 
-                <MyWorkflowTasksCard
-                  onOpenEvents={() => navigateToTab("events")}
-                />
+                {canViewEvents && (
+                  <MyWorkflowTasksCard
+                    onOpenEvents={() => navigateToTab("events")}
+                  />
+                )}
               </div>
             )}
 
-            {activeTab === "members" && (
+            {effectiveTab === "members" && canViewMembers && (
               <MembersView
                 actor={user}
                 onActorSynced={onUserSynced}
@@ -760,23 +789,23 @@ export function WorkspaceShell({
               />
             )}
 
-            {activeTab === "departments" && canViewDepartments && (
+            {effectiveTab === "departments" && canViewDepartments && (
               <DepartmentsView
                 actor={user}
                 onDepartmentsChanged={onRefreshCurrentUser}
               />
             )}
 
-            {activeTab === "meetings" && (
+            {effectiveTab === "meetings" && canViewMeetings && (
               <MeetingsView
                 actor={user}
                 initialBanner={initialRoute.banner}
               />
             )}
 
-            {activeTab === "academy" && <AcademyView actor={user} />}
+            {effectiveTab === "academy" && <AcademyView actor={user} />}
 
-            {activeTab === "events" && (
+            {effectiveTab === "events" && canViewEvents && (
               <EventsView
                 key={`events-${eventsRoute.seq}`}
                 actor={user}
@@ -803,32 +832,38 @@ export function WorkspaceShell({
               />
             )}
 
-            {activeTab === "forms" && <FormsView actor={user} />}
+            {effectiveTab === "forms" && canViewForms && (
+              <FormsView actor={user} />
+            )}
 
-            {activeTab === "logistics" && <LogisticsView actor={user} />}
+            {effectiveTab === "logistics" && canViewLogistics && (
+              <LogisticsView actor={user} />
+            )}
 
-            {activeTab === "finance" && <FinanceView actor={user} />}
+            {effectiveTab === "finance" && canViewFinance && (
+              <FinanceView actor={user} />
+            )}
 
-            {activeTab === "slack" && canViewSlack && (
+            {effectiveTab === "slack" && canViewSlack && (
               <SlackView actor={user} />
             )}
 
-            {activeTab === "mail" && canAccessMailer && (
+            {effectiveTab === "mail" && canAccessMailer && (
               <MailerView actor={user} initialBanner={initialRoute.banner} />
             )}
 
-            {activeTab === "insights" && <InsightsView />}
+            {effectiveTab === "insights" && canViewInsights && <InsightsView />}
 
-            {activeTab === "roles" && user.isAdmin && (
+            {effectiveTab === "roles" && canManageRoles && (
               <RolesView
                 actor={user}
                 onRolesChanged={onRefreshCurrentUser}
               />
             )}
 
-            {activeTab === "audit" && canViewAudit && <AuditLogsView />}
+            {effectiveTab === "audit" && canViewAudit && <AuditLogsView />}
 
-            {activeTab === "profile" && (
+            {effectiveTab === "profile" && (
               <ProfileView user={user} onProfileUpdated={onUserSynced} />
             )}
           </div>

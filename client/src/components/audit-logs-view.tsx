@@ -66,15 +66,27 @@ function summarizeMetadata(metadata: Record<string, unknown> | null): string {
 export function AuditLogsView() {
   const [category, setCategory] = useState("all")
   const [search, setSearch] = useState("")
-  const [refreshTick, setRefreshTick] = useState(0)
   const [logs, setLogs] = useState<AuditLogRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const reload = useCallback(() => {
-    setRefreshTick((t) => t + 1)
-  }, [])
+  const reload = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      const res = await listAuditLogs({ category, search, limit: 80 })
+      setLogs(res.logs)
+      setError(null)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to load audit logs.",
+      )
+    } finally {
+      setLoading(false)
+      setIsRefreshing(false)
+    }
+  }, [category, search])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -99,7 +111,7 @@ export function AuditLogsView() {
     return () => {
       controller.abort()
     }
-  }, [category, refreshTick, search])
+  }, [category, search])
 
   return (
     <div className="space-y-6">
@@ -140,11 +152,14 @@ export function AuditLogsView() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={reload}
+            disabled={isRefreshing}
+            onClick={() => void reload()}
             className="gap-1.5 font-mono text-xs"
           >
-            <RefreshCw className="size-3.5" />
-            <span>Refresh</span>
+            <RefreshCw
+              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+            />
+            <span>{isRefreshing ? "Refreshing" : "Refresh"}</span>
           </Button>
         </div>
       </div>

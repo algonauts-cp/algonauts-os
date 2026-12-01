@@ -40,7 +40,7 @@ async function fetchHealthState(signal?: AbortSignal): Promise<HealthState> {
     }
     return {
       kind: "unreachable",
-      error: "Backend server did not respond on /api/health.",
+      error: "Backend server did not respond on /api/health/system.",
     }
   }
 }
@@ -143,7 +143,7 @@ export function SystemHealthCard() {
               <p className="mt-1 font-mono text-xs text-muted-foreground">
                 {health.kind === "ready"
                   ? `env: ${health.data.environment}`
-                  : "endpoint: /api/health"}
+                  : "endpoint: /api/health/system"}
               </p>
             </div>
           </div>
@@ -182,7 +182,7 @@ export function SystemHealthCard() {
             ? `checked ${formatTimestamp(health.data.timestamp)}`
             : health.kind === "unreachable"
               ? health.error
-              : "contacting /api/health..."}
+              : "contacting /api/health/system..."}
         </span>
         <span>v0.2 · auth</span>
       </CardFooter>

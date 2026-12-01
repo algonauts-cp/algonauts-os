@@ -1,7 +1,12 @@
 import { type Request, type Response, Router } from "express"
 import { BaseRole } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
-import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
+import {
+  requireAnyPermission,
+  requireAuth,
+  requirePermission,
+} from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   assignMemberRolesSchema,
   assignRolesToMember,
@@ -42,7 +47,13 @@ export const membersRouter = Router()
 
 membersRouter.use(requireAuth)
 
-membersRouter.get("/", async (req: Request, res: Response, next) => {
+membersRouter.get(
+  "/",
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.members,
+    "Members Directory access required.",
+  ),
+  async (req: Request, res: Response, next) => {
   try {
     const search =
       typeof req.query["search"] === "string" ? req.query["search"] : undefined
@@ -108,7 +119,10 @@ membersRouter.patch("/me", async (req: Request, res: Response, next) => {
   }
 })
 
-membersRouter.post("/", requireAdmin, async (req: Request, res: Response, next) => {
+membersRouter.post(
+  "/",
+  requirePermission("members:manage"),
+  async (req: Request, res: Response, next) => {
   const parsed = createMemberSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({
@@ -130,7 +144,7 @@ membersRouter.post("/", requireAdmin, async (req: Request, res: Response, next) 
 
 membersRouter.post(
   "/import/preview",
-  requireAdmin,
+  requirePermission("members:manage"),
   async (req: Request, res: Response, next) => {
     const parsed = csvImportSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -154,7 +168,7 @@ membersRouter.post(
 
 membersRouter.post(
   "/import/commit",
-  requireAdmin,
+  requirePermission("members:manage"),
   async (req: Request, res: Response, next) => {
     const parsed = csvImportSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -176,7 +190,10 @@ membersRouter.post(
   },
 )
 
-membersRouter.patch("/:id", requireAdmin, async (req: Request, res: Response, next) => {
+membersRouter.patch(
+  "/:id",
+  requirePermission("members:manage"),
+  async (req: Request, res: Response, next) => {
   const parsed = updateMemberSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({
@@ -199,7 +216,7 @@ membersRouter.patch("/:id", requireAdmin, async (req: Request, res: Response, ne
 
 membersRouter.patch(
   "/:id/status",
-  requireAdmin,
+  requirePermission("members:manage"),
   async (req: Request, res: Response, next) => {
     const parsed = updateMemberStatusSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -224,7 +241,7 @@ membersRouter.patch(
 
 membersRouter.put(
   "/:id/roles",
-  requireAdmin,
+  requirePermission("roles:manage"),
   async (req: Request, res: Response, next) => {
     const parsed = assignMemberRolesSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -249,7 +266,7 @@ membersRouter.put(
 
 membersRouter.put(
   "/:id/slack-identity",
-  requireAdmin,
+  requirePermission("members:manage"),
   async (req: Request, res: Response, next) => {
     const parsed = manualIdentitySchema.safeParse(req.body)
     if (!parsed.success) {

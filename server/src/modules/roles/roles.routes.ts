@@ -1,6 +1,9 @@
 import { type Request, type Response, Router } from "express"
 import { HttpError } from "../../lib/http-error.js"
-import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
+import {
+  requireAuth,
+  requirePermission,
+} from "../../middleware/require-auth.js"
 import {
   createRole,
   createRoleSchema,
@@ -40,7 +43,10 @@ rolesRouter.get("/", async (_req: Request, res: Response, next) => {
   }
 })
 
-rolesRouter.post("/", requireAdmin, async (req: Request, res: Response, next) => {
+rolesRouter.post(
+  "/",
+  requirePermission("roles:manage"),
+  async (req: Request, res: Response, next) => {
   const parsed = createRoleSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({
@@ -62,7 +68,7 @@ rolesRouter.post("/", requireAdmin, async (req: Request, res: Response, next) =>
 
 rolesRouter.patch(
   "/:id",
-  requireAdmin,
+  requirePermission("roles:manage"),
   async (req: Request, res: Response, next) => {
     const parsed = updateRoleSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -87,7 +93,7 @@ rolesRouter.patch(
 
 rolesRouter.delete(
   "/:id",
-  requireAdmin,
+  requirePermission("roles:manage"),
   async (req: Request, res: Response, next) => {
     try {
       await deleteRole({

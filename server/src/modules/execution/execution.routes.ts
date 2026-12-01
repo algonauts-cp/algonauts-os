@@ -5,7 +5,11 @@ import {
   handleRouteError,
   sendCsvDownload,
 } from "../../lib/route-helpers.js"
-import { requireAuth } from "../../middleware/require-auth.js"
+import {
+  requireAnyPermission,
+  requireAuth,
+} from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   createRunsheetItem,
   createRunsheetItemSchema,
@@ -49,6 +53,12 @@ function parseOr400<T>(
 export const executionRouter = Router()
 
 executionRouter.use(requireAuth)
+executionRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.events,
+    "Events execution console access required.",
+  ),
+)
 
 executionRouter.get(
   "/events/:eventId",

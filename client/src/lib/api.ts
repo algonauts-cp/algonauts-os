@@ -367,6 +367,7 @@ async function apiFetch<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const response = await fetch(path, {
+    cache: "no-store",
     credentials: "include",
     headers: {
       Accept: "application/json",
@@ -432,7 +433,8 @@ export async function logout(): Promise<void> {
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  const response = await fetch("/api/health", {
+  const response = await fetch("/api/health/system", {
+    cache: "no-store",
     signal,
     credentials: "include",
     headers: { Accept: "application/json" },
@@ -2776,6 +2778,8 @@ export interface AiProviderConfig {
   updatedAt: string | null
   canConfigure: boolean
   canGenerate: boolean
+  canDeleteReports: boolean
+  allowedScopes: InsightScope[]
 }
 
 export interface AiInsightRisk {

@@ -4,7 +4,11 @@ import {
   handleRouteError,
   sendCsvDownload,
 } from "../../lib/route-helpers.js"
-import { requireAuth } from "../../middleware/require-auth.js"
+import {
+  requireAnyPermission,
+  requireAuth,
+} from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   approveReimbursementClaim,
   createFinanceTransaction,
@@ -23,6 +27,12 @@ import {
 export const financeRouter = Router()
 
 financeRouter.use(requireAuth)
+financeRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.finance,
+    "Finance workspace access required.",
+  ),
+)
 
 financeRouter.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {

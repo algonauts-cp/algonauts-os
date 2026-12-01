@@ -124,7 +124,7 @@ function ProviderSettingsForm({
       const next = await updateAiProviderSettings({ clearStoredKey: true })
       onSaved(
         next,
-        "Cleared stored Gemini API key; local synthesis engine remains active.",
+        "Cleared stored override key; server fallback / local synthesis remains active.",
       )
     } catch (err) {
       setError(
@@ -154,9 +154,7 @@ function ProviderSettingsForm({
           onChange={(e) => setEnabled(e.target.checked)}
           className="size-3.5 accent-foreground"
         />
-        <span>
-          Enable optional Gemini synthesis when API key is present
-        </span>
+        <span>Enable Gemini enhancement when an API key is configured</span>
       </label>
 
       <div className="space-y-1.5">
@@ -172,7 +170,7 @@ function ProviderSettingsForm({
 
       <div className="space-y-1.5">
         <Label htmlFor="ai-key">
-          Optional Gemini API Key (AES-256 Encrypted in Neon)
+          Optional Gemini API Key Override (AES-256 Encrypted)
         </Label>
         <Input
           id="ai-key"
@@ -181,16 +179,16 @@ function ProviderSettingsForm({
           onChange={(e) => setApiKey(e.target.value)}
           placeholder={
             config.hasStoredKey
-              ? "Stored key set — paste new key to replace"
-              : "AIza... (leave empty for $0 local synthesis)"
+              ? "Stored key active — paste new key to replace"
+              : "AIza... (leave empty to use server .env fallback key)"
           }
           className="font-mono text-xs"
         />
         <p className="text-[11px] text-muted-foreground">
-          Environment key status:{" "}
+          Server fallback key:{" "}
           {config.hasEnvKey
-            ? "GEMINI_API_KEY present in server env"
-            : "Unset (deterministic local synthesis works out of the box)"}
+            ? "GEMINI_API_KEY configured in server environment"
+            : "Not set in server .env (falls back to local synthesis if no override key is saved)"}
           .
         </p>
       </div>
@@ -223,6 +221,7 @@ function ProviderSettingsForm({
 export function InsightsView() {
   const [workspace, setWorkspace] = useState<AiInsightsWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [banner, setBanner] = useState<{
@@ -238,7 +237,7 @@ export function InsightsView() {
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   const reload = useCallback(async () => {
-    setLoading(true)
+    setIsRefreshing(true)
     try {
       const data = await getInsightsWorkspace()
       setWorkspace(data)
@@ -252,6 +251,7 @@ export function InsightsView() {
       })
     } finally {
       setLoading(false)
+      setIsRefreshing(false)
     }
   }, [])
 
@@ -290,6 +290,18 @@ export function InsightsView() {
     )
   }, [selectedReportId, workspace])
 
+  const allowedScopes = useMemo(
+    () =>
+      workspace?.providerConfig.allowedScopes ?? [
+        "ACADEMY_COACHING" as InsightScope,
+      ],
+    [workspace],
+  )
+
+  const effectiveScope: InsightScope = allowedScopes.includes(scope)
+    ? scope
+    : (allowedScopes[0] ?? "ACADEMY_COACHING")
+
   const effectiveEventId = useMemo(() => {
     if (selectedEventId !== "none") return selectedEventId
     return workspace?.eventsForSelection[0]?.id ?? "none"
@@ -301,9 +313,9 @@ export function InsightsView() {
     setGenerating(true)
     try {
       const next = await generateInsightReport({
-        scope,
+        scope: effectiveScope,
         eventId:
-          scope === "EVENT_RETROSPECTIVE" && effectiveEventId !== "none"
+          effectiveScope === "EVENT_RETROSPECTIVE" && effectiveEventId !== "none"
             ? effectiveEventId
             : null,
         focusQuestion: focusQuestion.trim() || null,
@@ -315,7 +327,7 @@ export function InsightsView() {
       }
       setBanner({
         type: "success",
-        message: `Generated ${SCOPE_LABELS[scope]} report (${next.reports[0]?.engineMode === "GEMINI_ENHANCED" ? "Gemini enhanced" : "local synthesis"}).`,
+        message: `Generated ${SCOPE_LABELS[effectiveScope]} report (${next.reports[0]?.engineMode === "GEMINI_ENHANCED" ? "Gemini enhanced" : "local synthesis"}).`,
       })
     } catch (err) {
       setBanner({
@@ -406,7 +418,7 @@ export function InsightsView() {
             )}
             {geminiReady
               ? `Gemini Active (${cfg.modelName})`
-              : "Local Synthesis Mode ($0 / No API Key Needed)"}
+              : "Standard Briefings Mode"}
           </Badge>
 
           {cfg.canConfigure && (
@@ -426,11 +438,14 @@ export function InsightsView() {
             type="button"
             size="sm"
             variant="outline"
+            disabled={isRefreshing}
             onClick={() => void reload()}
             className="gap-1.5 font-mono text-xs"
           >
-            <RefreshCw className="size-3.5" />
-            Refresh
+            <RefreshCw
+              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+            />
+            {isRefreshing ? "Refreshing" : "Refresh"}
           </Button>
         </div>
       </div>
@@ -470,7 +485,7 @@ export function InsightsView() {
               Generate Operational Briefing
             </CardTitle>
             <CardDescription className="text-xs">
-              Synthesizes verified club telemetry from Neon Postgres using{" "}
+              Synthesizes live club metrics using{" "}
               {geminiReady
                 ? "Google Gemini with automatic local fallback"
                 : "the built-in deterministic heuristic engine"}
@@ -487,30 +502,23 @@ export function InsightsView() {
                 <div className="space-y-1.5">
                   <Label>Insight Scope</Label>
                   <Select
-                    value={scope}
+                    value={effectiveScope}
                     onValueChange={(v) => setScope(v as InsightScope)}
                   >
                     <SelectTrigger className="text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="CLUB_PULSE">
-                        Club Operational Pulse
-                      </SelectItem>
-                      <SelectItem value="EVENT_RETROSPECTIVE">
-                        Event Brief & Retrospective
-                      </SelectItem>
-                      <SelectItem value="ACADEMY_COACHING">
-                        Academy CP Coaching
-                      </SelectItem>
-                      <SelectItem value="STORE_FORECAST">
-                        Store & Procurement Forecast
-                      </SelectItem>
+                      {allowedScopes.map((itemScope) => (
+                        <SelectItem key={itemScope} value={itemScope}>
+                          {SCOPE_LABELS[itemScope]}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
 
-                {scope === "EVENT_RETROSPECTIVE" && (
+                {effectiveScope === "EVENT_RETROSPECTIVE" && (
                   <div className="space-y-1.5">
                     <Label>Target Event Workspace</Label>
                     <Select
@@ -539,17 +547,19 @@ export function InsightsView() {
 
                 <div
                   className={`space-y-1.5 ${
-                    scope === "EVENT_RETROSPECTIVE" ? "" : "md:col-span-2"
+                    effectiveScope === "EVENT_RETROSPECTIVE"
+                      ? ""
+                      : "md:col-span-2"
                   }`}
                 >
                   <Label htmlFor="insight-focus">
-                    Organizer Focus Prompt (Optional)
+                    Focus Prompt (Optional)
                   </Label>
                   <Input
                     id="insight-focus"
                     value={focusQuestion}
                     onChange={(e) => setFocusQuestion(e.target.value)}
-                    placeholder="e.g. Highlight day-before bottlenecks or room overflow risks"
+                    placeholder="e.g. Highlight contest prep focus areas or next priorities"
                     className="text-xs"
                   />
                 </div>
@@ -564,7 +574,7 @@ export function InsightsView() {
                     className="size-3.5 accent-foreground"
                   />
                   <span>
-                    Force offline deterministic local synthesis (skip API call)
+                    Force offline deterministic local synthesis
                   </span>
                 </label>
 
@@ -573,7 +583,7 @@ export function InsightsView() {
                   size="sm"
                   disabled={
                     generating ||
-                    (scope === "EVENT_RETROSPECTIVE" &&
+                    (effectiveScope === "EVENT_RETROSPECTIVE" &&
                       effectiveEventId === "none")
                   }
                   className="gap-1.5 text-xs"
@@ -697,7 +707,7 @@ export function InsightsView() {
                       <Copy className="size-3.5" />
                       Copy Markdown
                     </Button>
-                    {cfg.canConfigure && (
+                    {cfg.canDeleteReports && (
                       <Button
                         type="button"
                         size="sm"
@@ -835,8 +845,8 @@ export function InsightsView() {
               Optional Gemini AI Configuration
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Configure an encrypted Gemini API key to enrich insights, or keep
-              blank to run zero-cost local synthesis.
+              Configure an encrypted Gemini API key override or keep blank to use
+              the configured server fallback key.
             </DialogDescription>
           </DialogHeader>
           {settingsOpen && (

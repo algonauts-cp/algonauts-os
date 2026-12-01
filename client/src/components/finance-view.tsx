@@ -219,7 +219,7 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
     message: string
   } | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [refreshTick, setRefreshTick] = useState(0)
+  const [isRefreshing, setIsRefreshing] = useState(false)
 
   const [claimDialogOpen, setClaimDialogOpen] = useState(false)
   const [claimTitle, setClaimTitle] = useState("")
@@ -247,8 +247,24 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
     mode: "reimburse" | "reject"
   } | null>(null)
 
-  const reload = useCallback(() => {
-    setRefreshTick((t) => t + 1)
+  const reload = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      const res = await getFinanceWorkspace()
+      setWorkspace(res)
+      setBanner((prev) => (prev?.type === "error" ? null : prev))
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Failed to refresh Finance workspace.",
+      })
+    } finally {
+      setLoading(false)
+      setIsRefreshing(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -273,7 +289,7 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
         }
       })
     return () => controller.abort()
-  }, [refreshTick])
+  }, [])
 
   const handleSubmitClaim = async (e: FormEvent) => {
     e.preventDefault()
@@ -456,10 +472,14 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
             type="button"
             variant="outline"
             size="icon-sm"
-            onClick={reload}
+            disabled={isRefreshing}
+            onClick={() => void reload()}
             title="Refresh finance workspace"
+            aria-label="Refresh finance workspace"
           >
-            <RefreshCw className="size-3.5" />
+            <RefreshCw
+              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+            />
           </Button>
         </div>
       </div>

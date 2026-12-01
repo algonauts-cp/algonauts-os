@@ -4,7 +4,12 @@ import {
   handleRouteError,
   sendCsvDownload,
 } from "../../lib/route-helpers.js"
-import { optionalAuth, requireAuth } from "../../middleware/require-auth.js"
+import {
+  optionalAuth,
+  requireAnyPermission,
+  requireAuth,
+} from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   buildFormSubmissionsCsv,
   createForm,
@@ -65,6 +70,12 @@ formsRouter.post(
 )
 
 formsRouter.use(requireAuth)
+formsRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.forms,
+    "Forms workspace access required.",
+  ),
+)
 
 formsRouter.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {

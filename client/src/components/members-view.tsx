@@ -58,7 +58,12 @@ import {
   type SlackWorkspaceRecord,
   updateMemberStatus,
 } from "@/lib/api"
-import { canSendSlackPing, formatRoleLabel, getInitials } from "@/lib/roles"
+import {
+  canAccessWorkspace,
+  canSendSlackPing,
+  formatRoleLabel,
+  getInitials,
+} from "@/lib/roles"
 
 export function MembersView({
   actor,
@@ -95,6 +100,11 @@ export function MembersView({
   )
   const [csvOpen, setCsvOpen] = useState(false)
   const actorCanPing = canSendSlackPing(actor)
+  const canManageMembers =
+    actor.isAdmin || actor.permissions.includes("members:manage")
+  const canAssignRoles =
+    actor.isAdmin || actor.permissions.includes("roles:manage")
+  const canViewSlack = canAccessWorkspace(actor, "slack")
 
   const reload = useCallback(() => {
     setRefreshTick((tick) => tick + 1)
@@ -109,12 +119,12 @@ export function MembersView({
           search,
           graduationYear,
           baseRole,
-          status: actor.isAdmin ? status : "active",
+          status: canManageMembers ? status : "active",
         },
         controller.signal,
       ),
-      actor.isAdmin ? listRoles(controller.signal) : Promise.resolve(null),
-      actor.isAdmin
+      canAssignRoles ? listRoles(controller.signal) : Promise.resolve(null),
+      canManageMembers && canViewSlack
         ? listSlackWorkspaces(controller.signal)
         : Promise.resolve(null),
     ])
@@ -144,7 +154,16 @@ export function MembersView({
     return () => {
       controller.abort()
     }
-  }, [actor.isAdmin, baseRole, graduationYear, refreshTick, search, status])
+  }, [
+    baseRole,
+    canAssignRoles,
+    canManageMembers,
+    canViewSlack,
+    graduationYear,
+    refreshTick,
+    search,
+    status,
+  ])
 
   const handleToggleStatus = async (member: MemberRecord) => {
     setBusyMemberId(member.id)
@@ -181,7 +200,7 @@ export function MembersView({
             <Badge variant="outline" className="font-mono text-xs">
               {data?.stats.adminCount ?? "—"} admins
             </Badge>
-            {actor.isAdmin && (data?.stats.inactiveCount ?? 0) > 0 && (
+            {canManageMembers && (data?.stats.inactiveCount ?? 0) > 0 && (
               <Badge variant="secondary" className="font-mono text-xs">
                 {data?.stats.inactiveCount} deactivated
               </Badge>
@@ -189,7 +208,7 @@ export function MembersView({
           </div>
         </div>
 
-        {actor.isAdmin && (
+        {canManageMembers && (
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -264,7 +283,7 @@ export function MembersView({
                 </SelectContent>
               </Select>
 
-              {actor.isAdmin && (
+              {canManageMembers && (
                 <Select value={status} onValueChange={setStatus}>
                   <SelectTrigger className="w-32 text-xs">
                     <SelectValue />
@@ -310,18 +329,22 @@ export function MembersView({
                   <TableHead>Year / Batch</TableHead>
                   <TableHead>Codeforces & Links</TableHead>
                   <TableHead>Roles</TableHead>
-                  {actor.isAdmin && <TableHead>Status</TableHead>}
-                  {(actor.isAdmin || actorCanPing) && (
+                  {canManageMembers && <TableHead>Status</TableHead>}
+                  {(canManageMembers || canAssignRoles || actorCanPing) && (
                     <TableHead className="px-4 text-right">Actions</TableHead>
                   )}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.members.map((member) => {
+                  const isTargetProtected =
+                    member.baseRole === "SUPER_ADMIN"
+                      ? actor.baseRole !== "SUPER_ADMIN"
+                      : member.isAdmin && !actor.isAdmin
                   const canManageTarget =
-                    actor.isAdmin &&
-                    (member.baseRole !== "SUPER_ADMIN" ||
-                      actor.baseRole === "SUPER_ADMIN")
+                    canManageMembers && !isTargetProtected
+                  const canAssignTargetRoles =
+                    canAssignRoles && !isTargetProtected
                   const canToggleActive =
                     canManageTarget &&
                     !(member.id === actor.id && member.isActive)
@@ -421,7 +444,7 @@ export function MembersView({
                         </div>
                       </TableCell>
 
-                      {actor.isAdmin && (
+                      {canManageMembers && (
                         <TableCell>
                           <Badge
                             variant={member.isActive ? "outline" : "secondary"}
@@ -432,7 +455,7 @@ export function MembersView({
                         </TableCell>
                       )}
 
-                      {(actor.isAdmin || actorCanPing) && (
+                      {(canManageMembers || canAssignRoles || actorCanPing) && (
                         <TableCell className="px-4 text-right">
                           <div className="inline-flex items-center gap-1">
                             {actorCanPing &&
@@ -448,27 +471,31 @@ export function MembersView({
                                   <Send className="size-3.5" />
                                 </Button>
                               )}
-                            {actor.isAdmin && (
+                            {canManageMembers && canViewSlack && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                title="Link Slack ID"
+                                onClick={() => setLinkSlackMember(member)}
+                              >
+                                <Link2 className="size-3.5" />
+                              </Button>
+                            )}
+                            {canAssignRoles && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                disabled={!canAssignTargetRoles}
+                                title="Assign custom roles"
+                                onClick={() => setRoleDialogMember(member)}
+                              >
+                                <Shield className="size-3.5" />
+                              </Button>
+                            )}
+                            {canManageMembers && (
                               <>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  title="Link Slack ID"
-                                  onClick={() => setLinkSlackMember(member)}
-                                >
-                                  <Link2 className="size-3.5" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  disabled={!canManageTarget}
-                                  title="Assign custom roles"
-                                  onClick={() => setRoleDialogMember(member)}
-                                >
-                                  <Shield className="size-3.5" />
-                                </Button>
                                 <Button
                                   type="button"
                                   variant="ghost"

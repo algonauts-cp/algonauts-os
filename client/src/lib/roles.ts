@@ -1,5 +1,37 @@
 import { type AuthUser, type BaseRole } from "@/lib/api"
 
+export const WORKSPACE_PERMISSIONS = {
+  members: ["view:members", "members:manage"],
+  departments: ["view:departments", "team:manage_members"],
+  meetings: ["view:meetings", "meetings:schedule"],
+  events: [
+    "view:events",
+    "events:create",
+    "events:manage_roles",
+    "tasks:manage",
+    "docs:approve_lock",
+  ],
+  forms: ["view:forms", "forms:manage", "events:create"],
+  logistics: ["view:logistics", "logistics:manage"],
+  finance: ["view:finance", "finance:manage"],
+  slack: ["view:slack", "slack:broadcast"],
+  mail: ["view:mail", "mail:send"],
+  insights: ["view:insights"],
+} as const
+
+export type RestrictedWorkspaceKey = keyof typeof WORKSPACE_PERMISSIONS
+
+export function canAccessWorkspace(
+  user: AuthUser,
+  workspace: RestrictedWorkspaceKey,
+): boolean {
+  if (user.isAdmin) {
+    return true
+  }
+  const allowed: readonly string[] = WORKSPACE_PERMISSIONS[workspace]
+  return allowed.some((perm) => user.permissions.includes(perm))
+}
+
 const PING_PERMISSIONS = [
   "team:manage_members",
   "academy:manage_contests",

@@ -201,12 +201,14 @@ export async function listDepartments(
 
   const where: Prisma.DepartmentWhereInput = actor.isAdmin
     ? {}
-    : {
-        isActive: true,
-        members: {
-          some: { userId: actor.id },
-        },
-      }
+    : actor.permissions.includes("view:departments")
+      ? { isActive: true }
+      : {
+          isActive: true,
+          members: {
+            some: { userId: actor.id },
+          },
+        }
 
   const rows = await prisma.department.findMany({
     where,

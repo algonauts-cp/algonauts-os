@@ -386,6 +386,7 @@ export async function listEvents(params: {
   const prisma = requirePrismaClient()
   const hasGlobalView =
     params.actor.isAdmin ||
+    params.actor.permissions.includes("view:events") ||
     params.actor.permissions.includes("events:create") ||
     params.actor.permissions.includes("tasks:manage") ||
     params.actor.permissions.includes("docs:approve_lock")

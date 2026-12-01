@@ -8,9 +8,11 @@ import express, {
   type Request,
   type Response,
 } from "express"
+import rateLimit from "express-rate-limit"
 import helmet from "helmet"
 import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
+import { requireAuth, requireSuperAdmin } from "./middleware/require-auth.js"
 import { academyRouter } from "./modules/academy/academy.routes.js"
 import { auditRouter } from "./modules/audit/audit.routes.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
@@ -74,18 +76,63 @@ export function createApp() {
   app.use(cookieParser())
   app.use(express.json({ limit: "1mb" }))
 
+  const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 600,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skip: () => env.NODE_ENV === "test",
+    message: { error: "Too many requests. Please wait a moment and try again." },
+  })
+
+  const authSignInLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 40,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skip: () => env.NODE_ENV === "test",
+    message: { error: "Too many sign-in attempts. Please wait and retry." },
+  })
+
+  const publicFormLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 80,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skip: () => env.NODE_ENV === "test",
+    message: { error: "Too many form requests. Please try again shortly." },
+  })
+
+  app.use("/api", apiLimiter)
+  app.use("/api/auth/google", authSignInLimiter)
+  app.use("/api/forms/public", publicFormLimiter)
+
   app.get("/api/health", async (_req: Request, res: Response) => {
     const database = await checkDatabaseHealth()
     const isHealthy = database.status === "connected"
 
     res.status(isHealthy ? 200 : 503).json({
       status: isHealthy ? "ok" : "degraded",
-      service: "algonauts-os-server",
-      environment: env.NODE_ENV,
-      timestamp: new Date().toISOString(),
-      database,
     })
   })
+
+  app.get(
+    "/api/health/system",
+    requireAuth,
+    requireSuperAdmin,
+    async (_req: Request, res: Response) => {
+      const database = await checkDatabaseHealth()
+      const isHealthy = database.status === "connected"
+
+      res.status(isHealthy ? 200 : 503).json({
+        status: isHealthy ? "ok" : "degraded",
+        service: "algonauts-os-server",
+        environment: env.NODE_ENV,
+        timestamp: new Date().toISOString(),
+        database,
+      })
+    },
+  )
 
   app.use("/api/auth", authRouter)
   app.use("/api/members", membersRouter)

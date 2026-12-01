@@ -323,7 +323,7 @@ export function MailerView({
     type: "success" | "error"
     message: string
   } | null>(initialBanner)
-  const [refreshTick, setRefreshTick] = useState(0)
+  const [isRefreshing, setIsRefreshing] = useState(false)
 
   const [scope, setScope] = useState<MailAudienceScope>("ALL_ACTIVE_MEMBERS")
   const [graduationYear, setGraduationYear] = useState("ALL")
@@ -353,8 +353,24 @@ export function MailerView({
   const [tplBody, setTplBody] = useState("")
   const [creatingTpl, setCreatingTpl] = useState(false)
 
-  const reload = useCallback(() => {
-    setRefreshTick((t) => t + 1)
+  const reload = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      const res = await getMailWorkspace()
+      setWorkspace(res)
+      setBanner((prev) => (prev?.type === "error" ? null : prev))
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Failed to refresh Club Mailer workspace.",
+      })
+    } finally {
+      setLoading(false)
+      setIsRefreshing(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -379,7 +395,7 @@ export function MailerView({
         }
       })
     return () => controller.abort()
-  }, [refreshTick])
+  }, [])
 
   const buildAudiencePayload = (): MailAudienceFilterInput => ({
     scope,
@@ -596,10 +612,14 @@ export function MailerView({
             type="button"
             variant="outline"
             size="icon-sm"
-            onClick={reload}
+            disabled={isRefreshing}
+            onClick={() => void reload()}
             title="Refresh mailer workspace"
+            aria-label="Refresh mailer workspace"
           >
-            <RefreshCw className="size-3.5" />
+            <RefreshCw
+              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+            />
           </Button>
         </div>
       </div>

@@ -1165,11 +1165,39 @@ export function FormsView({ actor }: { actor: AuthUser }) {
     type: "success" | "error"
     message: string
   } | null>(null)
-  const [refreshTick, setRefreshTick] = useState(0)
+  const [isRefreshing, setIsRefreshing] = useState(false)
 
-  const reloadList = useCallback(() => {
-    setRefreshTick((t) => t + 1)
-  }, [])
+  const reloadList = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      const res = await listFormsWorkspace()
+      setCanManage(res.canManage)
+      setForms(res.forms)
+      setEvents(res.events)
+      const nextSelectedId =
+        selectedFormId && res.forms.some((f) => f.id === selectedFormId)
+          ? selectedFormId
+          : (res.forms[0]?.id ?? null)
+      setSelectedFormId(nextSelectedId)
+      if (res.canManage && nextSelectedId) {
+        const detailRes = await getFormDetail(nextSelectedId)
+        setDetail(detailRes.form)
+      } else {
+        setDetail(null)
+      }
+      setBanner((prev) => (prev?.type === "error" ? null : prev))
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError ? err.message : "Failed to refresh forms.",
+      })
+    } finally {
+      setLoading(false)
+      setLoadingDetail(false)
+      setIsRefreshing(false)
+    }
+  }, [selectedFormId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1196,7 +1224,7 @@ export function FormsView({ actor }: { actor: AuthUser }) {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [refreshTick])
+  }, [])
 
   useEffect(() => {
     if (!canManage || !selectedFormId) {
@@ -1366,10 +1394,14 @@ export function FormsView({ actor }: { actor: AuthUser }) {
             type="button"
             variant="outline"
             size="icon-sm"
-            onClick={reloadList}
-            title="Refresh forms"
+            disabled={isRefreshing}
+            onClick={() => void reloadList()}
+            title="Refresh forms and responses"
+            aria-label="Refresh forms and responses"
           >
-            <RefreshCw className="size-3.5" />
+            <RefreshCw
+              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+            />
           </Button>
         </div>
       </div>

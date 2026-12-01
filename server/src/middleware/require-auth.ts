@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express"
+import { BaseRole } from "../generated/prisma/client.js"
 import {
   type AuthUser,
   getSessionCookieOptions,
@@ -88,6 +89,22 @@ export function requireAdmin(
   next()
 }
 
+export function requireSuperAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  if (!req.authUser) {
+    res.status(401).json({ error: "Authentication required." })
+    return
+  }
+  if (req.authUser.baseRole !== BaseRole.SUPER_ADMIN) {
+    res.status(403).json({ error: "Super Admin access required." })
+    return
+  }
+  next()
+}
+
 export function requirePermission(permission: PermissionKey) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.authUser) {
@@ -100,6 +117,32 @@ export function requirePermission(permission: PermissionKey) {
     ) {
       res.status(403).json({
         error: `Missing required permission: ${permission}`,
+      })
+      return
+    }
+    next()
+  }
+}
+
+export function requireAnyPermission(
+  permissions: readonly PermissionKey[],
+  errorMessage?: string,
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: "Authentication required." })
+      return
+    }
+    if (
+      !req.authUser.isAdmin &&
+      !permissions.some((permission) =>
+        req.authUser!.permissions.includes(permission),
+      )
+    ) {
+      res.status(403).json({
+        error:
+          errorMessage ??
+          `Missing required workspace permission (${permissions.join(" or ")}).`,
       })
       return
     }

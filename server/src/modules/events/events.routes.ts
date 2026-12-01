@@ -2,9 +2,11 @@ import { type Request, type Response, Router } from "express"
 import { getParam, handleRouteError } from "../../lib/route-helpers.js"
 import {
   requireAdmin,
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   addEventRosterMember,
   addRosterMemberSchema,
@@ -29,6 +31,12 @@ import {
 export const eventsRouter = Router()
 
 eventsRouter.use(requireAuth)
+eventsRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.events,
+    "Events workspace access required.",
+  ),
+)
 
 eventsRouter.get("/", async (req: Request, res: Response, next) => {
   try {

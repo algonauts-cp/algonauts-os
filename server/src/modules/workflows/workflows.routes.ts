@@ -1,7 +1,11 @@
 import { type Request, type Response, Router } from "express"
 import type { z } from "zod"
 import { getParam, handleRouteError } from "../../lib/route-helpers.js"
-import { requireAuth } from "../../middleware/require-auth.js"
+import {
+  requireAnyPermission,
+  requireAuth,
+} from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   addWorkflowDependency,
   createAssetSchema,
@@ -40,6 +44,12 @@ function parseOr400<T>(
 export const workflowsRouter = Router()
 
 workflowsRouter.use(requireAuth)
+workflowsRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.events,
+    "Events workflow access required.",
+  ),
+)
 
 workflowsRouter.get("/my-tasks", async (req: Request, res: Response, next) => {
   try {

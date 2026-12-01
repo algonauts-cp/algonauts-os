@@ -8,9 +8,11 @@ import {
 } from "../../lib/route-helpers.js"
 import {
   requireAdmin,
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import { completeGmailOAuth } from "../mail/mail.service.js"
 import {
   announceMeetingOnSlack,
@@ -152,6 +154,12 @@ meetingsRouter.post(
 )
 
 meetingsRouter.use(requireAuth)
+meetingsRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.meetings,
+    "Meetings workspace access required.",
+  ),
+)
 
 meetingsRouter.get(
   "/google/status",
