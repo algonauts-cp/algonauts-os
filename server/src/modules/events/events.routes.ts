@@ -1,6 +1,7 @@
 import { type Request, type Response, Router } from "express"
 import { getParam, handleRouteError } from "../../lib/route-helpers.js"
 import {
+  requireAdmin,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
@@ -10,6 +11,7 @@ import {
   createEvent,
   createEventRoom,
   createEventSchema,
+  deleteEvent,
   deleteEventRoom,
   listEventCandidates,
   listEvents,
@@ -103,6 +105,22 @@ eventsRouter.patch(
         actor: req.authUser!,
         eventId: getParam(req, "id"),
         input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.delete(
+  "/:id",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await deleteEvent({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
       })
       res.json(result)
     } catch (error) {

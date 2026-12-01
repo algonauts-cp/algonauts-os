@@ -5,6 +5,7 @@ import {
   Check,
   MapPin,
   Search,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -36,6 +37,7 @@ import {
   ApiError,
   createEvent,
   createEventRoom,
+  deleteEvent,
   type EventCandidateMember,
   type EventCategory,
   type EventRecord,
@@ -1299,6 +1301,104 @@ export function EventRosterRoleDialog({
             event={event}
             member={member}
             onSaved={onSaved}
+            onClose={() => onOpenChange(false)}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function EventDeleteForm({
+  event,
+  onDeleted,
+  onClose,
+}: {
+  event: EventRecord
+  onDeleted: (deletedId: string, title: string) => void
+  onClose: () => void
+}) {
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const handleConfirm = async () => {
+    setError(null)
+    setSubmitting(true)
+    try {
+      const res = await deleteEvent(event.id)
+      onDeleted(res.deletedId, res.title)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to delete event.",
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          disabled={submitting}
+          onClick={() => void handleConfirm()}
+        >
+          {submitting ? "Deleting..." : "Delete Event"}
+        </Button>
+      </DialogFooter>
+    </div>
+  )
+}
+
+export function EventDeleteDialog({
+  event,
+  onOpenChange,
+  onDeleted,
+}: {
+  event: EventRecord | null
+  onOpenChange: (open: boolean) => void
+  onDeleted: (deletedId: string, title: string) => void
+}) {
+  return (
+    <Dialog open={Boolean(event)} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <Trash2 className="size-4 text-destructive" />
+            Delete Event Workspace
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            Permanently delete{" "}
+            <strong className="text-foreground">{event?.title}</strong>? This
+            also removes{" "}
+            <span className="font-mono">{event?.stats.roomCount ?? 0}</span>{" "}
+            mapped room{event?.stats.roomCount === 1 ? "" : "s"} and{" "}
+            <span className="font-mono">{event?.stats.rosterCount ?? 0}</span>{" "}
+            event roster assignment
+            {event?.stats.rosterCount === 1 ? "" : "s"}. This action cannot be
+            undone.
+          </DialogDescription>
+        </DialogHeader>
+        {event && (
+          <EventDeleteForm
+            key={event.id}
+            event={event}
+            onDeleted={onDeleted}
             onClose={() => onOpenChange(false)}
           />
         )}

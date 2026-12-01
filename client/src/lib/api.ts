@@ -1979,6 +1979,14 @@ export async function updateEvent(
   })
 }
 
+export async function deleteEvent(
+  eventId: string,
+): Promise<{ deletedId: string; title: string }> {
+  return apiFetch(`/api/events/${eventId}`, {
+    method: "DELETE",
+  })
+}
+
 export async function createEventRoom(
   eventId: string,
   input: {

@@ -606,6 +606,59 @@ export async function updateEvent(params: {
   return { event: formatEventRecord(updated, params.actor) }
 }
 
+export async function deleteEvent(params: {
+  actor: AuthUser
+  eventId: string
+}) {
+  if (!params.actor.isAdmin) {
+    throw new HttpError(403, "Administrator access required.")
+  }
+
+  const prisma = requirePrismaClient()
+  const existing = await prisma.event.findUnique({
+    where: { id: params.eventId },
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      status: true,
+      _count: {
+        select: {
+          rooms: true,
+          roster: true,
+        },
+      },
+    },
+  })
+
+  if (!existing) {
+    throw new HttpError(404, "Event not found.")
+  }
+
+  await prisma.$transaction([
+    prisma.event.delete({ where: { id: existing.id } }),
+    prisma.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "EVENT_DELETED",
+        metadata: {
+          eventId: existing.id,
+          slug: existing.slug,
+          title: existing.title,
+          status: existing.status,
+          deletedRooms: existing._count.rooms,
+          deletedRosterCount: existing._count.roster,
+        },
+      },
+    }),
+  ])
+
+  return {
+    deletedId: existing.id,
+    title: existing.title,
+  }
+}
+
 export async function createEventRoom(params: {
   actor: AuthUser
   eventId: string

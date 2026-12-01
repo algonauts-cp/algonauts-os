@@ -20,6 +20,7 @@ import {
   type CampusSlotTemplate,
 } from "@/components/campus-blueprint-map"
 import {
+  EventDeleteDialog,
   EventEditorDialog,
   EventRoomDialog,
   EventRosterAddDialog,
@@ -132,6 +133,7 @@ export function EventsView({ actor }: { actor: AuthUser }) {
 
   const [eventDialogOpen, setEventDialogOpen] = useState(false)
   const [editingEvent, setEditingEvent] = useState<EventRecord | null>(null)
+  const [deletingEvent, setDeletingEvent] = useState<EventRecord | null>(null)
   const [roomDialogOpen, setRoomDialogOpen] = useState(false)
   const [editingRoom, setEditingRoom] = useState<EventRoomRecord | null>(null)
   const [presetSlot, setPresetSlot] = useState<CampusSlotTemplate | null>(null)
@@ -623,6 +625,19 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                           <Pencil className="size-3.5" />
                           Edit
                         </Button>
+
+                        {actor.isAdmin && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1 border-destructive/40 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => setDeletingEvent(selectedEvent)}
+                          >
+                            <Trash2 className="size-3.5" />
+                            Delete
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1194,6 +1209,24 @@ export function EventsView({ actor }: { actor: AuthUser }) {
           setEventDialogOpen(false)
           setEditingEvent(null)
           replaceEventInState(updated, msg)
+        }}
+      />
+
+      <EventDeleteDialog
+        event={deletingEvent}
+        onOpenChange={(open) => {
+          if (!open) setDeletingEvent(null)
+        }}
+        onDeleted={(deletedId, deletedTitle) => {
+          setDeletingEvent(null)
+          setEvents((prev) => prev.filter((e) => e.id !== deletedId))
+          if (selectedEventId === deletedId) {
+            setSelectedEventId(null)
+          }
+          setBanner({
+            type: "success",
+            message: `Permanently deleted event "${deletedTitle}".`,
+          })
         }}
       />
 
