@@ -11,6 +11,7 @@ import {
   MapPin,
   Ticket,
 } from "lucide-react"
+import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { PassQrCodeGraphic } from "@/components/event-qr-dialogs"
 import { GoogleSignInButton } from "@/components/google-signin-button"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -528,9 +529,7 @@ export function PublicFormView({ slug }: { slug: string }) {
       <header className="relative z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
           <a href="/" className="flex items-center gap-2.5">
-            <div className="flex size-7 items-center justify-center rounded-md bg-foreground text-background text-xs font-semibold tracking-tight">
-              A
-            </div>
+            <AlgonautsLogo size="sm" />
             <div>
               <p className="text-xs font-semibold tracking-tight">
                 Algonauts OS

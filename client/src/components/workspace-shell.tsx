@@ -26,6 +26,7 @@ import {
 } from "lucide-react"
 import { ActionInboxMenu } from "@/components/action-inbox-menu"
 import { AcademyView } from "@/components/academy-view"
+import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import {
   CommandPalette,
@@ -566,9 +567,7 @@ export function WorkspaceShell({
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-xs font-semibold tracking-tight text-background shadow-xs">
-              A
-            </div>
+            <AlgonautsLogo size="sm" />
             {!collapsed && (
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold tracking-tight">
@@ -713,6 +712,7 @@ export function WorkspaceShell({
               >
                 <Menu className="size-4" />
               </Button>
+              <AlgonautsLogo size="xs" className="md:hidden" />
               <span className="truncate font-mono text-xs text-muted-foreground">
                 Algonauts OS
               </span>

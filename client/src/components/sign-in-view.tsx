@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Trophy,
 } from "lucide-react"
+import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { GoogleSignInButton } from "@/components/google-signin-button"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -69,9 +70,7 @@ export function SignInView({
       <header className="relative z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-7 items-center justify-center rounded-md bg-foreground text-xs font-semibold tracking-tight text-background shadow-xs">
-              A
-            </div>
+            <AlgonautsLogo size="sm" />
             <span className="text-sm font-semibold tracking-tight">
               Algonauts OS
             </span>
@@ -89,6 +88,7 @@ export function SignInView({
       <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-12 sm:px-6">
         <div className="w-full max-w-md space-y-6">
           <div className="space-y-3 text-center">
+            <AlgonautsLogo size="lg" className="mx-auto shadow-lg" />
             <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-border/80 bg-card/80 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground shadow-xs">
               <LivePulseDot />
               <span>NST-ADYPU · Internal Gateway</span>
