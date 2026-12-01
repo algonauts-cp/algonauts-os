@@ -56,3 +56,37 @@ export function parseCsvRows(rawText: string): string[][] {
 
   return rows
 }
+
+/** Formats a single cell for CSV output while neutralizing spreadsheet formulas. */
+export function formatCsvCell(value: unknown): string {
+  if (value === null || value === undefined) {
+    return ""
+  }
+  const raw = Array.isArray(value)
+    ? value.map((item) => String(item)).join("; ")
+    : typeof value === "boolean"
+      ? value
+        ? "Yes"
+        : "No"
+      : String(value)
+
+  const trimmed = raw.trim()
+  const needsFormulaGuard =
+    trimmed.length > 0 &&
+    /^[=+\-@\t\r]/.test(trimmed) &&
+    !/^-?\d+(\.\d+)?$/.test(trimmed)
+  const neutralized = needsFormulaGuard ? `'${raw}` : raw
+
+  if (/[",\r\n]/.test(neutralized)) {
+    return `"${neutralized.replaceAll('"', '""')}"`
+  }
+  return neutralized
+}
+
+export function buildCsvDocument(headers: string[], rows: unknown[][]): string {
+  const lines = [
+    headers.map((header) => formatCsvCell(header)).join(","),
+    ...rows.map((row) => row.map((cell) => formatCsvCell(cell)).join(",")),
+  ]
+  return `\uFEFF${lines.join("\r\n")}`
+}

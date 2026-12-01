@@ -269,6 +269,30 @@ enum InsightEngineMode {
   GEMINI_ENHANCED
 }
 
+enum FormStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  ARCHIVED
+}
+
+enum FormFieldType {
+  SHORT_TEXT
+  LONG_TEXT
+  EMAIL
+  PHONE
+  NUMBER
+  SELECT
+  MULTI_SELECT
+  CHECKBOX
+  URL
+}
+
+enum FormVisibility {
+  PUBLIC
+  CLUB_ONLY
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -334,6 +358,8 @@ model User {
   resolvedEventIncidents    EventIncident[]            @relation("EventIncidentResolver")
   updatedAiSettings         AiProviderSetting[]        @relation("AiSettingUpdatedBy")
   createdAiInsightReports   AiInsightReport[]          @relation("AiInsightCreatedBy")
+  createdForms              ClubForm[]                 @relation("ClubFormCreatedBy")
+  formSubmissions           ClubFormSubmission[]       @relation("ClubFormSubmittedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -775,6 +801,7 @@ model Event {
   runsheetItems    EventRunsheetItem[]
   incidents        EventIncident[]
   insightReports   AiInsightReport[]
+  forms            ClubForm[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -932,6 +959,8 @@ model EventCheckin {
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
+  formSubmissions ClubFormSubmission[]
+
   @@unique([eventId, participantEmail])
   @@unique([eventId, passCode])
   @@index([eventId, status])
@@ -1045,4 +1074,67 @@ model AiInsightReport {
 
   @@index([scope, createdAt])
   @@index([eventId, createdAt])
+}
+
+model ClubForm {
+  id                  String         @id @default(cuid())
+  slug                String         @unique
+  title               String
+  description         String?
+  status              FormStatus     @default(DRAFT)
+  visibility          FormVisibility @default(PUBLIC)
+  eventId             String?
+  event               Event?         @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  autoSyncCheckin     Boolean        @default(false)
+  allowMultiple       Boolean        @default(false)
+  closesAt            DateTime?
+  confirmationMessage String?
+  createdByUserId     String?
+  createdBy           User?          @relation("ClubFormCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  fields      ClubFormField[]
+  submissions ClubFormSubmission[]
+
+  @@index([status, updatedAt])
+  @@index([eventId])
+}
+
+model ClubFormField {
+  id             String        @id @default(cuid())
+  formId         String
+  form           ClubForm      @relation(fields: [formId], references: [id], onDelete: Cascade)
+  key            String
+  label          String
+  helpText       String?
+  fieldType      FormFieldType @default(SHORT_TEXT)
+  required       Boolean       @default(false)
+  placeholder    String?
+  options        String[]      @default([])
+  checkinMapping String?
+  sortOrder      Int           @default(0)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([formId, key])
+  @@index([formId, sortOrder])
+}
+
+model ClubFormSubmission {
+  id                String        @id @default(cuid())
+  formId            String
+  form              ClubForm      @relation(fields: [formId], references: [id], onDelete: Cascade)
+  submittedByUserId String?
+  submittedBy       User?         @relation("ClubFormSubmittedBy", fields: [submittedByUserId], references: [id], onDelete: SetNull)
+  submitterName     String?
+  submitterEmail    String?
+  answers           Json
+  syncedCheckinId   String?
+  syncedCheckin     EventCheckin? @relation(fields: [syncedCheckinId], references: [id], onDelete: SetNull)
+  passCode          String?
+  createdAt         DateTime      @default(now())
+
+  @@index([formId, createdAt])
+  @@index([formId, submitterEmail])
 }

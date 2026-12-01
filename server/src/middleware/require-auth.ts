@@ -14,31 +14,58 @@ declare module "express-serve-static-core" {
   }
 }
 
-export async function requireAuth(
+async function resolveRequestSession(
   req: Request,
   res: Response,
-  next: NextFunction,
-) {
+): Promise<{ status: "authenticated" | "missing" | "invalid" }> {
   const rawToken =
     typeof req.cookies?.[SESSION_COOKIE_NAME] === "string"
       ? req.cookies[SESSION_COOKIE_NAME]
       : ""
 
   if (!rawToken) {
-    res.status(401).json({ error: "Authentication required." })
-    return
+    return { status: "missing" }
   }
 
+  const context = await getSessionContext(rawToken)
+  if (!context) {
+    res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions())
+    return { status: "invalid" }
+  }
+
+  req.authUser = context.user
+  req.authSessionId = context.sessionId
+  return { status: "authenticated" }
+}
+
+export async function optionalAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   try {
-    const context = await getSessionContext(rawToken)
-    if (!context) {
-      res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions())
+    await resolveRequestSession(req, res)
+    next()
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const outcome = await resolveRequestSession(req, res)
+    if (outcome.status === "missing") {
+      res.status(401).json({ error: "Authentication required." })
+      return
+    }
+    if (outcome.status === "invalid") {
       res.status(401).json({ error: "Session expired or invalid." })
       return
     }
-
-    req.authUser = context.user
-    req.authSessionId = context.sessionId
     next()
   } catch (error) {
     next(error)

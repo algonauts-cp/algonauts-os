@@ -5,6 +5,7 @@ const PING_PERMISSIONS = [
   "academy:manage_contests",
   "events:create",
   "events:manage_roles",
+  "forms:manage",
   "tasks:manage",
   "docs:approve_lock",
   "logistics:manage",

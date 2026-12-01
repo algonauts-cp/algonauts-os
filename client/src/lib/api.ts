@@ -2895,3 +2895,259 @@ export async function getActionInbox(
 ): Promise<ActionInboxResponse> {
   return apiFetch<ActionInboxResponse>("/api/inbox", { signal })
 }
+
+export type FormStatus = "DRAFT" | "PUBLISHED" | "CLOSED" | "ARCHIVED"
+export type FormVisibility = "PUBLIC" | "CLUB_ONLY"
+export type FormFieldType =
+  | "SHORT_TEXT"
+  | "LONG_TEXT"
+  | "EMAIL"
+  | "PHONE"
+  | "NUMBER"
+  | "SELECT"
+  | "MULTI_SELECT"
+  | "CHECKBOX"
+  | "URL"
+
+export type CheckinFieldMapping =
+  | "PARTICIPANT_NAME"
+  | "PARTICIPANT_EMAIL"
+  | "ROLL_NUMBER"
+  | "BATCH"
+  | "TEAM_OR_HANDLE"
+  | "NOTES"
+
+export interface FormFieldInput {
+  key?: string
+  label: string
+  helpText?: string | null
+  fieldType: FormFieldType
+  required: boolean
+  placeholder?: string | null
+  options: string[]
+  checkinMapping?: CheckinFieldMapping | null
+}
+
+export interface FormFieldRecord {
+  id: string
+  key: string
+  label: string
+  helpText: string | null
+  fieldType: FormFieldType
+  required: boolean
+  placeholder: string | null
+  options: string[]
+  checkinMapping: CheckinFieldMapping | null
+  sortOrder: number
+}
+
+export interface FormSummaryRecord {
+  id: string
+  slug: string
+  title: string
+  description: string | null
+  status: FormStatus
+  visibility: FormVisibility
+  eventId: string | null
+  event: {
+    id: string
+    title: string
+    startsAt: string
+    venueSummary: string | null
+    status: EventStatus
+  } | null
+  autoSyncCheckin: boolean
+  allowMultiple: boolean
+  closesAt: string | null
+  confirmationMessage: string | null
+  createdBy: { id: string; name: string; email: string } | null
+  fieldCount: number
+  submissionCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface FormSubmissionRecord {
+  id: string
+  submitterName: string | null
+  submitterEmail: string | null
+  submittedBy: { id: string; name: string; email: string } | null
+  answers: Record<string, unknown>
+  syncedCheckinId: string | null
+  passCode: string | null
+  createdAt: string
+}
+
+export interface FormDetailRecord extends FormSummaryRecord {
+  fields: FormFieldRecord[]
+  submissions: FormSubmissionRecord[]
+}
+
+export interface FormsWorkspaceResponse {
+  canManage: boolean
+  forms: FormSummaryRecord[]
+  events: Array<{
+    id: string
+    title: string
+    startsAt: string
+    status: EventStatus
+  }>
+}
+
+export interface PublicFormResponse {
+  form: {
+    id: string
+    slug: string
+    title: string
+    description: string | null
+    visibility: FormVisibility
+    autoSyncCheckin: boolean
+    allowMultiple: boolean
+    closesAt: string | null
+    event: {
+      id: string
+      title: string
+      startsAt: string
+      venueSummary: string | null
+    } | null
+    fields: Array<Omit<FormFieldRecord, "sortOrder">>
+  }
+  viewer: {
+    name: string
+    email: string
+    batch: string | null
+  } | null
+}
+
+export interface PublicFormSubmitResponse {
+  submission: {
+    id: string
+    passCode: string | null
+    syncedCheckinId: string | null
+    confirmationMessage: string
+    createdAt: string
+  }
+}
+
+export async function listFormsWorkspace(
+  signal?: AbortSignal,
+): Promise<FormsWorkspaceResponse> {
+  return apiFetch<FormsWorkspaceResponse>("/api/forms", { signal })
+}
+
+export async function getFormDetail(
+  formId: string,
+  signal?: AbortSignal,
+): Promise<{ form: FormDetailRecord }> {
+  return apiFetch<{ form: FormDetailRecord }>(`/api/forms/${formId}`, {
+    signal,
+  })
+}
+
+export async function createForm(input: {
+  title: string
+  slug?: string | null
+  description?: string | null
+  status: FormStatus
+  visibility: FormVisibility
+  eventId?: string | null
+  autoSyncCheckin: boolean
+  allowMultiple: boolean
+  closesAt?: string | null
+  confirmationMessage?: string | null
+  fields: FormFieldInput[]
+}): Promise<{ form: FormDetailRecord }> {
+  return apiFetch<{ form: FormDetailRecord }>("/api/forms", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateForm(
+  formId: string,
+  input: {
+    title?: string
+    slug?: string | null
+    description?: string | null
+    status?: FormStatus
+    visibility?: FormVisibility
+    eventId?: string | null
+    autoSyncCheckin?: boolean
+    allowMultiple?: boolean
+    closesAt?: string | null
+    confirmationMessage?: string | null
+    fields?: FormFieldInput[]
+  },
+): Promise<{ form: FormDetailRecord }> {
+  return apiFetch<{ form: FormDetailRecord }>(`/api/forms/${formId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteForm(
+  formId: string,
+): Promise<{ deletedId: string }> {
+  return apiFetch<{ deletedId: string }>(`/api/forms/${formId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function syncFormCheckins(formId: string): Promise<{
+  syncedCount: number
+  alreadyLinkedCount: number
+  skippedMissingIdentityCount: number
+}> {
+  return apiFetch(`/api/forms/${formId}/sync-checkins`, {
+    method: "POST",
+  })
+}
+
+export async function downloadFormSubmissionsCsv(
+  formId: string,
+  filenameHint: string,
+): Promise<void> {
+  const response = await fetch(`/api/forms/${formId}/export.csv`, {
+    credentials: "include",
+  })
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null)
+    const message =
+      payload &&
+      typeof payload === "object" &&
+      "error" in payload &&
+      typeof payload.error === "string"
+        ? payload.error
+        : `CSV export failed (${response.status})`
+    throw new ApiError(response.status, message)
+  }
+
+  const blob = await response.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = objectUrl
+  link.download = filenameHint.endsWith(".csv")
+    ? filenameHint
+    : `${filenameHint}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(objectUrl)
+}
+
+export async function getPublicForm(
+  slug: string,
+  signal?: AbortSignal,
+): Promise<PublicFormResponse> {
+  return apiFetch<PublicFormResponse>(`/api/forms/public/${slug}`, { signal })
+}
+
+export async function submitPublicForm(
+  slug: string,
+  answers: Record<string, unknown>,
+): Promise<PublicFormSubmitResponse> {
+  return apiFetch<PublicFormSubmitResponse>(`/api/forms/public/${slug}/submit`, {
+    method: "POST",
+    body: JSON.stringify({ answers }),
+  })
+}
