@@ -12,6 +12,7 @@ import {
   PanelLeftOpen,
   ScrollText,
   ShieldCheck,
+  Sparkles,
   Trophy,
   UserCheck,
   UserCog,
@@ -22,6 +23,7 @@ import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
 import { EventsView } from "@/components/events-view"
+import { InsightsView } from "@/components/insights-view"
 import { LogisticsView } from "@/components/logistics-view"
 import { MeetingsView } from "@/components/meetings-view"
 import { MembersView } from "@/components/members-view"
@@ -52,6 +54,7 @@ type WorkspaceTab =
   | "events"
   | "logistics"
   | "slack"
+  | "insights"
   | "roles"
   | "audit"
   | "profile"
@@ -189,6 +192,12 @@ export function WorkspaceShell({
       label: "Slack Hub",
       icon: Hash,
       visible: canViewSlack,
+    },
+    {
+      id: "insights",
+      label: "AI Insights",
+      icon: Sparkles,
+      visible: true,
     },
     {
       id: "roles",
@@ -593,6 +602,8 @@ export function WorkspaceShell({
             {activeTab === "slack" && canViewSlack && (
               <SlackView actor={user} />
             )}
+
+            {activeTab === "insights" && <InsightsView />}
 
             {activeTab === "roles" && user.isAdmin && (
               <RolesView

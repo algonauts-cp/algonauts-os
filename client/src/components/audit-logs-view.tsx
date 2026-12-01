@@ -161,6 +161,7 @@ export function AuditLogsView() {
                   <SelectItem value="workflows">Workflow DAG</SelectItem>
                   <SelectItem value="assets">Event Assets</SelectItem>
                   <SelectItem value="execution">Live Execution</SelectItem>
+                  <SelectItem value="insights">AI Insights</SelectItem>
                   <SelectItem value="slack">Slack</SelectItem>
                 </SelectContent>
               </Select>

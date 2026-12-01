@@ -1,0 +1,857 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Cpu,
+  KeyRound,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Trash2,
+} from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  type AiInsightReportRecord,
+  type AiInsightsWorkspace,
+  type AiProviderConfig,
+  ApiError,
+  deleteInsightReport,
+  generateInsightReport,
+  getInsightsWorkspace,
+  type InsightScope,
+  updateAiProviderSettings,
+} from "@/lib/api"
+
+const SCOPE_LABELS: Record<InsightScope, string> = {
+  CLUB_PULSE: "Club Operational Pulse",
+  EVENT_RETROSPECTIVE: "Event Brief & Retrospective",
+  ACADEMY_COACHING: "Academy CP Coaching & Activity",
+  STORE_FORECAST: "Store Inventory & Procurement",
+}
+
+function formatReportAsMarkdown(report: AiInsightReportRecord): string {
+  const lines = [
+    `# ${report.title}`,
+    `Scope: ${SCOPE_LABELS[report.scope]} | Engine: ${report.engineMode} (${report.modelUsed ?? "local"})`,
+    "",
+    report.summary,
+    "",
+    "## Key Highlights",
+    ...report.highlights.map((h) => `- ${h}`),
+  ]
+  if (report.risks.length > 0) {
+    lines.push("", "## Operational Risks")
+    for (const r of report.risks) {
+      lines.push(`- [${r.severity}] (${r.area}) ${r.message}`)
+    }
+  }
+  if (report.recommendations.length > 0) {
+    lines.push("", "## Recommended Actions")
+    for (const rec of report.recommendations) {
+      lines.push(`- **${rec.ownerHint}:** ${rec.action} _(${rec.impact})_`)
+    }
+  }
+  return lines.join("\n")
+}
+
+function ProviderSettingsForm({
+  config,
+  onSaved,
+  onClose,
+}: {
+  config: AiProviderConfig
+  onSaved: (next: AiInsightsWorkspace, message: string) => void
+  onClose: () => void
+}) {
+  const [enabled, setEnabled] = useState(config.enabled)
+  const [modelName, setModelName] = useState(config.modelName)
+  const [apiKey, setApiKey] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    setSubmitting(true)
+    try {
+      const next = await updateAiProviderSettings({
+        enabled,
+        modelName: modelName.trim() || "gemini-2.5-flash",
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      })
+      onSaved(next, "Updated optional Gemini AI configuration.")
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to save AI configuration.",
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleClearKey = async () => {
+    setError(null)
+    setSubmitting(true)
+    try {
+      const next = await updateAiProviderSettings({ clearStoredKey: true })
+      onSaved(
+        next,
+        "Cleared stored Gemini API key; local synthesis engine remains active.",
+      )
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to clear stored key.",
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/20 p-3 text-xs">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)}
+          className="size-3.5 accent-foreground"
+        />
+        <span>
+          Enable optional Gemini synthesis when API key is present
+        </span>
+      </label>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="ai-model">Gemini Model ID</Label>
+        <Input
+          id="ai-model"
+          value={modelName}
+          onChange={(e) => setModelName(e.target.value)}
+          placeholder="gemini-2.5-flash"
+          className="font-mono text-xs"
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="ai-key">
+          Optional Gemini API Key (AES-256 Encrypted in Neon)
+        </Label>
+        <Input
+          id="ai-key"
+          type="password"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder={
+            config.hasStoredKey
+              ? "Stored key set — paste new key to replace"
+              : "AIza... (leave empty for $0 local synthesis)"
+          }
+          className="font-mono text-xs"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          Environment key status:{" "}
+          {config.hasEnvKey
+            ? "GEMINI_API_KEY present in server env"
+            : "Unset (deterministic local synthesis works out of the box)"}
+          .
+        </p>
+      </div>
+
+      <DialogFooter className="flex-wrap justify-between gap-2">
+        {config.hasStoredKey && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={submitting}
+            onClick={() => void handleClearKey()}
+            className="text-xs text-destructive"
+          >
+            Clear Stored Key
+          </Button>
+        )}
+        <div className="flex items-center gap-2 ml-auto">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={submitting}>
+            {submitting ? "Saving..." : "Save AI Settings"}
+          </Button>
+        </div>
+      </DialogFooter>
+    </form>
+  )
+}
+
+export function InsightsView() {
+  const [workspace, setWorkspace] = useState<AiInsightsWorkspace | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [generating, setGenerating] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [banner, setBanner] = useState<{
+    type: "success" | "error"
+    message: string
+  } | null>(null)
+
+  const [scope, setScope] = useState<InsightScope>("CLUB_PULSE")
+  const [selectedEventId, setSelectedEventId] = useState<string>("none")
+  const [focusQuestion, setFocusQuestion] = useState("")
+  const [preferLocalOnly, setPreferLocalOnly] = useState(false)
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await getInsightsWorkspace()
+      setWorkspace(data)
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Failed to load insights workspace.",
+      })
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getInsightsWorkspace(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setWorkspace(data)
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setBanner({
+            type: "error",
+            message:
+              err instanceof ApiError
+                ? err.message
+                : "Failed to load insights workspace.",
+          })
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false)
+        }
+      })
+    return () => controller.abort()
+  }, [])
+
+  const activeReport = useMemo(() => {
+    if (!workspace || workspace.reports.length === 0) return null
+    return (
+      workspace.reports.find((r) => r.id === selectedReportId) ??
+      workspace.reports[0]
+    )
+  }, [selectedReportId, workspace])
+
+  const effectiveEventId = useMemo(() => {
+    if (selectedEventId !== "none") return selectedEventId
+    return workspace?.eventsForSelection[0]?.id ?? "none"
+  }, [selectedEventId, workspace])
+
+  const handleGenerate = async (e: FormEvent) => {
+    e.preventDefault()
+    setBanner(null)
+    setGenerating(true)
+    try {
+      const next = await generateInsightReport({
+        scope,
+        eventId:
+          scope === "EVENT_RETROSPECTIVE" && effectiveEventId !== "none"
+            ? effectiveEventId
+            : null,
+        focusQuestion: focusQuestion.trim() || null,
+        preferLocalOnly,
+      })
+      setWorkspace(next)
+      if (next.reports[0]) {
+        setSelectedReportId(next.reports[0].id)
+      }
+      setBanner({
+        type: "success",
+        message: `Generated ${SCOPE_LABELS[scope]} report (${next.reports[0]?.engineMode === "GEMINI_ENHANCED" ? "Gemini enhanced" : "local synthesis"}).`,
+      })
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Failed to generate insight briefing.",
+      })
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const handleDeleteReport = async (report: AiInsightReportRecord) => {
+    setDeletingId(report.id)
+    setBanner(null)
+    try {
+      const next = await deleteInsightReport(report.id)
+      setWorkspace(next)
+      if (selectedReportId === report.id) {
+        setSelectedReportId(null)
+      }
+      setBanner({
+        type: "success",
+        message: `Deleted report "${report.title}".`,
+      })
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError ? err.message : "Failed to delete report.",
+      })
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  const handleCopyMarkdown = async (report: AiInsightReportRecord) => {
+    try {
+      await navigator.clipboard.writeText(formatReportAsMarkdown(report))
+      setBanner({
+        type: "success",
+        message: "Copied formatted insight briefing as Markdown.",
+      })
+    } catch {
+      setBanner({
+        type: "error",
+        message: "Unable to copy to clipboard in this browser.",
+      })
+    }
+  }
+
+  if (loading || !workspace) {
+    return (
+      <Card>
+        <CardContent className="p-8 text-center font-mono text-xs text-muted-foreground">
+          Loading AI Insights & Retrospective workspace...
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const cfg = workspace.providerConfig
+  const geminiReady = cfg.enabled && cfg.activeSource !== "none"
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+            Intelligence
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            AI Insights & Briefings
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge
+            variant={geminiReady ? "default" : "outline"}
+            className="gap-1 font-mono text-[11px]"
+          >
+            {geminiReady ? (
+              <Sparkles className="size-3" />
+            ) : (
+              <Cpu className="size-3" />
+            )}
+            {geminiReady
+              ? `Gemini Active (${cfg.modelName})`
+              : "Local Synthesis Mode ($0 / No API Key Needed)"}
+          </Badge>
+
+          {cfg.canConfigure && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setSettingsOpen(true)}
+              className="gap-1.5 text-xs"
+            >
+              <Settings2 className="size-3.5" />
+              Optional AI Key
+            </Button>
+          )}
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void reload()}
+            className="gap-1.5 font-mono text-xs"
+          >
+            <RefreshCw className="size-3.5" />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {banner && (
+        <div
+          role="alert"
+          className={`flex items-start justify-between gap-2 rounded-lg border p-3 text-xs ${
+            banner.type === "error"
+              ? "border-destructive/40 bg-destructive/10 text-destructive"
+              : "border-border bg-muted/40 text-foreground"
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            {banner.type === "error" ? (
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+            )}
+            <span>{banner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="font-mono text-[10px] text-muted-foreground hover:text-foreground"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {cfg.canGenerate && (
+        <Card>
+          <CardHeader className="border-b border-border/70 pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-medium">
+              <Sparkles className="size-4 text-muted-foreground" />
+              Generate Operational Briefing
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Synthesizes verified club telemetry from Neon Postgres using{" "}
+              {geminiReady
+                ? "Google Gemini with automatic local fallback"
+                : "the built-in deterministic heuristic engine"}
+              .
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="pt-4">
+            <form
+              onSubmit={(e) => void handleGenerate(e)}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label>Insight Scope</Label>
+                  <Select
+                    value={scope}
+                    onValueChange={(v) => setScope(v as InsightScope)}
+                  >
+                    <SelectTrigger className="text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="CLUB_PULSE">
+                        Club Operational Pulse
+                      </SelectItem>
+                      <SelectItem value="EVENT_RETROSPECTIVE">
+                        Event Brief & Retrospective
+                      </SelectItem>
+                      <SelectItem value="ACADEMY_COACHING">
+                        Academy CP Coaching
+                      </SelectItem>
+                      <SelectItem value="STORE_FORECAST">
+                        Store & Procurement Forecast
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {scope === "EVENT_RETROSPECTIVE" && (
+                  <div className="space-y-1.5">
+                    <Label>Target Event Workspace</Label>
+                    <Select
+                      value={effectiveEventId}
+                      onValueChange={setSelectedEventId}
+                    >
+                      <SelectTrigger className="text-xs">
+                        <SelectValue placeholder="Choose event" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {workspace.eventsForSelection.length === 0 ? (
+                          <SelectItem value="none">
+                            No events created yet
+                          </SelectItem>
+                        ) : (
+                          workspace.eventsForSelection.map((ev) => (
+                            <SelectItem key={ev.id} value={ev.id}>
+                              {ev.title} ({ev.status})
+                            </SelectItem>
+                          ))
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                <div
+                  className={`space-y-1.5 ${
+                    scope === "EVENT_RETROSPECTIVE" ? "" : "md:col-span-2"
+                  }`}
+                >
+                  <Label htmlFor="insight-focus">
+                    Organizer Focus Prompt (Optional)
+                  </Label>
+                  <Input
+                    id="insight-focus"
+                    value={focusQuestion}
+                    onChange={(e) => setFocusQuestion(e.target.value)}
+                    placeholder="e.g. Highlight day-before bottlenecks or room overflow risks"
+                    className="text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={preferLocalOnly}
+                    onChange={(e) => setPreferLocalOnly(e.target.checked)}
+                    className="size-3.5 accent-foreground"
+                  />
+                  <span>
+                    Force offline deterministic local synthesis (skip API call)
+                  </span>
+                </label>
+
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    generating ||
+                    (scope === "EVENT_RETROSPECTIVE" &&
+                      effectiveEventId === "none")
+                  }
+                  className="gap-1.5 text-xs"
+                >
+                  <Sparkles className="size-3.5" />
+                  {generating ? "Synthesizing..." : "Generate Briefing"}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {workspace.reports.length === 0 ? (
+        <Card>
+          <CardContent className="p-10 text-center space-y-2">
+            <p className="text-sm font-medium">
+              No insight briefings generated yet
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Click <strong>Generate Briefing</strong> above to create a structured
+              snapshot of club operations, event retrospectives, CP progress, or
+              store alerts.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[290px_minmax(0,1fr)]">
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground px-1">
+              Saved Briefings ({workspace.reports.length})
+            </div>
+            {workspace.reports.map((report) => {
+              const selected = activeReport?.id === report.id
+              return (
+                <button
+                  key={report.id}
+                  type="button"
+                  onClick={() => setSelectedReportId(report.id)}
+                  className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                    selected
+                      ? "border-foreground bg-muted/45"
+                      : "border-border bg-card hover:bg-muted/25"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge
+                      variant={
+                        report.engineMode === "GEMINI_ENHANCED"
+                          ? "default"
+                          : "outline"
+                      }
+                      className="font-mono text-[9px]"
+                    >
+                      {report.engineMode === "GEMINI_ENHANCED"
+                        ? "GEMINI"
+                        : "LOCAL"}
+                    </Badge>
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {new Date(report.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 truncate text-xs font-semibold">
+                    {report.title}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                    {SCOPE_LABELS[report.scope]}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          {activeReport && (
+            <Card>
+              <CardHeader className="border-b border-border/70 pb-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          activeReport.engineMode === "GEMINI_ENHANCED"
+                            ? "default"
+                            : "outline"
+                        }
+                        className="font-mono text-[10px]"
+                      >
+                        {activeReport.engineMode.replaceAll("_", " ")}
+                      </Badge>
+                      {activeReport.modelUsed && (
+                        <Badge
+                          variant="secondary"
+                          className="font-mono text-[10px]"
+                        >
+                          {activeReport.modelUsed}
+                        </Badge>
+                      )}
+                      {activeReport.event && (
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          Event: {activeReport.event.title}
+                        </Badge>
+                      )}
+                    </div>
+                    <CardTitle className="text-lg">
+                      {activeReport.title}
+                    </CardTitle>
+                    <CardDescription className="font-mono text-[11px]">
+                      Generated by {activeReport.createdBy?.name ?? "Officer"} on{" "}
+                      {new Date(activeReport.createdAt).toLocaleString()}
+                    </CardDescription>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleCopyMarkdown(activeReport)}
+                      className="h-8 gap-1 text-xs"
+                    >
+                      <Copy className="size-3.5" />
+                      Copy Markdown
+                    </Button>
+                    {cfg.canConfigure && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={deletingId === activeReport.id}
+                        onClick={() => void handleDeleteReport(activeReport)}
+                        className="h-8 gap-1 border-destructive/40 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                        Delete
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </CardHeader>
+
+              <CardContent className="pt-5 space-y-5">
+                {activeReport.fallbackReason && (
+                  <div className="rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11px] text-muted-foreground">
+                    Note: {activeReport.fallbackReason}
+                  </div>
+                )}
+
+                <p className="text-sm leading-relaxed">{activeReport.summary}</p>
+
+                <div className="space-y-2">
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Key Findings
+                  </div>
+                  <ul className="space-y-1.5 text-xs">
+                    {activeReport.highlights.map((item, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2 rounded-lg border border-border/70 bg-muted/15 px-3 py-2"
+                      >
+                        <span className="font-mono text-muted-foreground">
+                          0{idx + 1}.
+                        </span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {activeReport.risks.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Detected Operational Risks
+                    </div>
+                    <div className="space-y-2">
+                      {activeReport.risks.map((risk, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-start justify-between gap-3 rounded-lg border border-border p-3 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-mono text-[10px] uppercase text-muted-foreground">
+                              {risk.area}
+                            </div>
+                            <p>{risk.message}</p>
+                          </div>
+                          <Badge
+                            variant={
+                              risk.severity === "HIGH"
+                                ? "destructive"
+                                : risk.severity === "MEDIUM"
+                                  ? "secondary"
+                                  : "outline"
+                            }
+                            className="shrink-0 font-mono text-[10px]"
+                          >
+                            {risk.severity}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeReport.recommendations.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Recommended Next Actions
+                    </div>
+                    <div className="space-y-2">
+                      {activeReport.recommendations.map((rec, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[10px] font-semibold uppercase">
+                              Owner: {rec.ownerHint}
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {rec.impact}
+                            </span>
+                          </div>
+                          <p>{rec.action}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="border-t border-border/70 pt-4">
+                  <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Captured Telemetry Snapshot
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(activeReport.metricsSnapshot).map(
+                      ([key, val]) => (
+                        <Badge
+                          key={key}
+                          variant="outline"
+                          className="font-mono text-[10px]"
+                        >
+                          {key}: {String(val)}
+                        </Badge>
+                      ),
+                    )}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <KeyRound className="size-4" />
+              Optional Gemini AI Configuration
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Configure an encrypted Gemini API key to enrich insights, or keep
+              blank to run zero-cost local synthesis.
+            </DialogDescription>
+          </DialogHeader>
+          {settingsOpen && (
+            <ProviderSettingsForm
+              config={cfg}
+              onSaved={(next, msg) => {
+                setWorkspace(next)
+                setSettingsOpen(false)
+                setBanner({ type: "success", message: msg })
+              }}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

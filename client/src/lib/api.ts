@@ -2738,3 +2738,101 @@ export async function updateEventIncident(
     },
   )
 }
+
+export type InsightScope =
+  | "CLUB_PULSE"
+  | "EVENT_RETROSPECTIVE"
+  | "ACADEMY_COACHING"
+  | "STORE_FORECAST"
+
+export type InsightEngineMode = "LOCAL_SYNTHESIS" | "GEMINI_ENHANCED"
+
+export interface AiProviderConfig {
+  enabled: boolean
+  modelName: string
+  hasStoredKey: boolean
+  hasEnvKey: boolean
+  activeSource: "stored" | "env" | "none"
+  updatedBy: { id: string; name: string; email: string } | null
+  updatedAt: string | null
+  canConfigure: boolean
+  canGenerate: boolean
+}
+
+export interface AiInsightRisk {
+  severity: "LOW" | "MEDIUM" | "HIGH"
+  area: string
+  message: string
+}
+
+export interface AiInsightRecommendation {
+  ownerHint: string
+  action: string
+  impact: string
+}
+
+export interface AiInsightReportRecord {
+  id: string
+  scope: InsightScope
+  engineMode: InsightEngineMode
+  modelUsed: string | null
+  title: string
+  summary: string
+  highlights: string[]
+  risks: AiInsightRisk[]
+  recommendations: AiInsightRecommendation[]
+  metricsSnapshot: Record<string, unknown>
+  fallbackReason: string | null
+  event: { id: string; title: string; status: EventStatus } | null
+  createdBy: { id: string; name: string; email: string } | null
+  createdAt: string
+}
+
+export interface AiInsightsWorkspace {
+  providerConfig: AiProviderConfig
+  eventsForSelection: Array<{
+    id: string
+    title: string
+    status: EventStatus
+    startsAt: string
+  }>
+  reports: AiInsightReportRecord[]
+}
+
+export async function getInsightsWorkspace(
+  signal?: AbortSignal,
+): Promise<AiInsightsWorkspace> {
+  return apiFetch<AiInsightsWorkspace>("/api/insights", { signal })
+}
+
+export async function updateAiProviderSettings(input: {
+  enabled?: boolean
+  modelName?: string
+  apiKey?: string
+  clearStoredKey?: boolean
+}): Promise<AiInsightsWorkspace> {
+  return apiFetch<AiInsightsWorkspace>("/api/insights/settings", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function generateInsightReport(input: {
+  scope: InsightScope
+  eventId?: string | null
+  focusQuestion?: string | null
+  preferLocalOnly?: boolean
+}): Promise<AiInsightsWorkspace> {
+  return apiFetch<AiInsightsWorkspace>("/api/insights/generate", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteInsightReport(
+  reportId: string,
+): Promise<AiInsightsWorkspace> {
+  return apiFetch<AiInsightsWorkspace>(`/api/insights/${reportId}`, {
+    method: "DELETE",
+  })
+}

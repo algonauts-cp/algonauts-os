@@ -1,0 +1,84 @@
+import { type Request, type Response, Router } from "express"
+import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
+import {
+  deleteInsightReport,
+  generateInsightReport,
+  generateInsightSchema,
+  getInsightsWorkspace,
+  updateAiProviderSettings,
+  updateAiSettingSchema,
+} from "./insights.service.js"
+
+export const insightsRouter = Router()
+
+insightsRouter.use(requireAuth)
+
+insightsRouter.get("/", async (req: Request, res: Response, next) => {
+  try {
+    const workspace = await getInsightsWorkspace(req.authUser!)
+    res.json(workspace)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+insightsRouter.patch(
+  "/settings",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    const parsed = updateAiSettingSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid AI settings payload.",
+      })
+      return
+    }
+
+    try {
+      const workspace = await updateAiProviderSettings({
+        actor: req.authUser!,
+        input: parsed.data,
+      })
+      res.json(workspace)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+insightsRouter.post("/generate", async (req: Request, res: Response, next) => {
+  const parsed = generateInsightSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? "Invalid insight generation request.",
+    })
+    return
+  }
+
+  try {
+    const workspace = await generateInsightReport({
+      actor: req.authUser!,
+      input: parsed.data,
+    })
+    res.status(201).json(workspace)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+insightsRouter.delete(
+  "/:id",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    try {
+      const workspace = await deleteInsightReport({
+        actor: req.authUser!,
+        reportId: getParam(req, "id"),
+      })
+      res.json(workspace)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
