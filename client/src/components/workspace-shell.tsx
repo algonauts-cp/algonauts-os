@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import {
   Building2,
   Calendar,
+  ClipboardList,
   Hash,
   Layers,
   LayoutDashboard,
@@ -24,6 +25,7 @@ import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
 import { EventsView } from "@/components/events-view"
+import { FormsView } from "@/components/forms-view"
 import { InsightsView } from "@/components/insights-view"
 import { LogisticsView } from "@/components/logistics-view"
 import { MeetingsView } from "@/components/meetings-view"
@@ -57,6 +59,7 @@ type WorkspaceTab =
   | "meetings"
   | "academy"
   | "events"
+  | "forms"
   | "logistics"
   | "slack"
   | "insights"
@@ -78,6 +81,7 @@ const VALID_TABS: readonly WorkspaceTab[] = [
   "meetings",
   "academy",
   "events",
+  "forms",
   "logistics",
   "slack",
   "insights",
@@ -313,6 +317,12 @@ export function WorkspaceShell({
       id: "events",
       label: "Events",
       icon: Layers,
+      visible: true,
+    },
+    {
+      id: "forms",
+      label: "Forms",
+      icon: ClipboardList,
       visible: true,
     },
     {
@@ -756,6 +766,8 @@ export function WorkspaceShell({
                 }}
               />
             )}
+
+            {activeTab === "forms" && <FormsView actor={user} />}
 
             {activeTab === "logistics" && <LogisticsView actor={user} />}
 

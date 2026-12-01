@@ -150,7 +150,7 @@ function normalizeOptionalId(value?: string | null): string | null | undefined {
   return trimmed.length > 0 ? trimmed : null
 }
 
-function getNextPassCodeNumber(existingCodes: string[]): number {
+export function getNextPassCodeNumber(existingCodes: string[]): number {
   let maxNum = 0
   for (const code of existingCodes) {
     const match = /^ALG-(\d+)$/i.exec(code.trim())
@@ -164,7 +164,7 @@ function getNextPassCodeNumber(existingCodes: string[]): number {
   return maxNum + 1
 }
 
-function formatPassCode(num: number): string {
+export function formatPassCode(num: number): string {
   return `ALG-${String(num).padStart(3, "0")}`
 }
 

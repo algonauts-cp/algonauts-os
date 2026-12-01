@@ -17,6 +17,7 @@ import { authRouter } from "./modules/auth/auth.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
 import { eventsRouter } from "./modules/events/events.routes.js"
 import { executionRouter } from "./modules/execution/execution.routes.js"
+import { formsRouter } from "./modules/forms/forms.routes.js"
 import { inboxRouter } from "./modules/inbox/inbox.routes.js"
 import { insightsRouter } from "./modules/insights/insights.routes.js"
 import { logisticsRouter } from "./modules/logistics/logistics.routes.js"
@@ -92,6 +93,7 @@ export function createApp() {
   app.use("/api/academy", academyRouter)
   app.use("/api/logistics", logisticsRouter)
   app.use("/api/events", eventsRouter)
+  app.use("/api/forms", formsRouter)
   app.use("/api/workflows", workflowsRouter)
   app.use("/api/execution", executionRouter)
   app.use("/api/inbox", inboxRouter)

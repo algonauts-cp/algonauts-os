@@ -47,6 +47,15 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    key: "forms:manage",
+    label: "Create & Manage Forms",
+    category: "Events",
+    description:
+      "Build event registration and club forms, publish public links, and sync check-ins.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
     key: "events:manage_roles",
     label: "Assign Temporary Event Roles",
     category: "Events",

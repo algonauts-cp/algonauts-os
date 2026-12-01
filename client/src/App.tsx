@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { PublicFormView } from "@/components/public-form-view"
 import { SignInView } from "@/components/sign-in-view"
 import { WorkspaceShell } from "@/components/workspace-shell"
 import {
@@ -16,10 +17,29 @@ type SessionState =
   | { kind: "authenticated"; user: AuthUser }
   | { kind: "error"; message: string }
 
+function readPublicFormSlug(): string | null {
+  if (typeof window === "undefined") {
+    return null
+  }
+  const match = /^\/f\/([^/]+)\/?$/.exec(window.location.pathname)
+  if (!match) {
+    return null
+  }
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
 function App() {
+  const [publicFormSlug] = useState<string | null>(readPublicFormSlug)
   const [session, setSession] = useState<SessionState>({ kind: "loading" })
 
   useEffect(() => {
+    if (publicFormSlug) {
+      return
+    }
     const controller = new AbortController()
 
     Promise.all([
@@ -50,7 +70,7 @@ function App() {
     return () => {
       controller.abort()
     }
-  }, [])
+  }, [publicFormSlug])
 
   const handleSignedIn = useCallback((user: AuthUser) => {
     setSession({ kind: "authenticated", user })
@@ -100,6 +120,10 @@ function App() {
       }
     })
   }, [])
+
+  if (publicFormSlug) {
+    return <PublicFormView slug={publicFormSlug} />
+  }
 
   if (session.kind === "loading") {
     return (
