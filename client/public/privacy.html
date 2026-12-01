@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Algonauts OS</title>
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #09090b;
+        color: #e4e4e7;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 48px 20px 72px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: #fafafa;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .tile {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        background: #09090b;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 5px;
+        box-sizing: border-box;
+      }
+      .tile img { width: 100%; height: 100%; object-fit: contain; }
+      h1 { color: #fafafa; font-size: 28px; letter-spacing: -0.02em; margin: 24px 0 8px; }
+      h2 { color: #fafafa; font-size: 16px; margin: 28px 0 8px; }
+      p, li { color: #a1a1aa; font-size: 14px; }
+      ul { padding-left: 20px; }
+      .meta { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; color: #71717a; }
+      a { color: #34d399; }
+      .card {
+        margin-top: 24px;
+        padding: 20px 24px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: #111114;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="/" class="brand">
+        <span class="tile"><img src="/algonauts-logo.png" alt="Algonauts" /></span>
+        <span>Algonauts OS</span>
+      </a>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Application: Algonauts OS · NST-ADYPU Competitive Programming Club · Last updated: December 2, 2026</p>
+
+      <div class="card">
+        <h2>1. Who We Are</h2>
+        <p>
+          Algonauts OS is the internal operations platform for <strong>Algonauts</strong>, the competitive programming club at
+          Newton School of Technology (ADYPU). Contact: <a href="mailto:algonautscp@gmail.com">algonautscp@gmail.com</a>.
+        </p>
+
+        <h2>2. Data Collected via Google Sign-In &amp; OAuth</h2>
+        <ul>
+          <li><strong>Authentication (Google Identity):</strong> When provisioned club members sign in with Google, Algonauts OS accesses only their basic profile (<code>openid</code>, <code>email</code>, <code>profile</code> — name, email address, and profile avatar) to verify club membership and maintain an authenticated session.</li>
+          <li><strong>Google Calendar Sync (Optional Admin Connection):</strong> Authorized club administrators may connect the club Google account to schedule internal meetings and attach Meet links using Calendar API scopes. Meeting data is never sold or shared externally.</li>
+          <li><strong>Club Mailer via Gmail (Optional Admin Connection):</strong> Authorized club administrators may connect Gmail OAuth (<code>gmail.send</code>) exclusively to dispatch club event announcements, invitations, and event passes requested by administrators.</li>
+        </ul>
+
+        <h2>3. How Data Is Stored &amp; Protected</h2>
+        <p>
+          Session tokens are stored as cryptographic SHA-256 hashes in HTTP-only cookies. Integration OAuth refresh tokens and credentials are encrypted at rest using AES-256-GCM before storage in PostgreSQL. Algonauts OS does not sell user data or use Google Workspace user data for advertising or third-party AI training.
+        </p>
+
+        <h2>4. Google API Services User Data Policy</h2>
+        <p>
+          Algonauts OS use and transfer of information received from Google APIs adheres to the
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>,
+          including the Limited Use requirements.
+        </p>
+
+        <h2>5. Data Removal &amp; Contact</h2>
+        <p>
+          Administrators may disconnect Google Calendar or Gmail integrations at any time from within the Meetings or Club Mailer panels, or via their Google Account permissions settings. For data deletion or privacy requests, email <a href="mailto:algonautscp@gmail.com">algonautscp@gmail.com</a>.
+        </p>
+      </div>
+    </main>
+  </body>
+</html>
