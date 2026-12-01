@@ -1,5 +1,31 @@
 export type BaseRole = "SUPER_ADMIN" | "PRESIDENT" | "COORDINATOR" | "MEMBER"
 
+export interface AssignedRoleSummary {
+  id: string
+  slug: string
+  name: string
+}
+
+export interface PermissionDefinition {
+  key: string
+  label: string
+  category: string
+  description: string
+  adminOnly: boolean
+  isSensitive: boolean
+}
+
+export interface RoleRecord {
+  id: string
+  slug: string
+  name: string
+  description: string | null
+  permissions: string[]
+  memberCount: number
+  createdAt: string
+  updatedAt: string
+}
+
 export interface AuthUser {
   id: string
   name: string
@@ -17,6 +43,8 @@ export interface AuthUser {
   githubHandle: string | null
   linkedinUrl: string | null
   lastLoginAt: string | null
+  roles: AssignedRoleSummary[]
+  permissions: string[]
 }
 
 export interface AuthConfig {
@@ -54,6 +82,7 @@ export interface MemberRecord {
   linkedinUrl: string | null
   lastLoginAt: string | null
   createdAt: string
+  roles: AssignedRoleSummary[]
 }
 
 export interface DirectoryResponse {
@@ -96,6 +125,20 @@ export interface CsvCommitResult {
   skippedCount: number
   invalidCount: number
   createdMembers: MemberRecord[]
+}
+
+export interface RolesResponse {
+  roles: RoleRecord[]
+  permissionCatalog: PermissionDefinition[]
+}
+
+export interface AuditLogRecord {
+  id: string
+  action: string
+  actor: { id: string; name: string; email: string } | null
+  target: { id: string; name: string; email: string } | null
+  metadata: Record<string, unknown> | null
+  createdAt: string
 }
 
 export class ApiError extends Error {
@@ -287,6 +330,20 @@ export async function updateMemberStatus(
   return data.member
 }
 
+export async function assignMemberRoles(
+  id: string,
+  roleIds: string[],
+): Promise<AssignedRoleSummary[]> {
+  const data = await apiFetch<{ roles: AssignedRoleSummary[] }>(
+    `/api/members/${id}/roles`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ roleIds }),
+    },
+  )
+  return data.roles
+}
+
 export async function previewMemberCsvImport(
   csvText: string,
 ): Promise<CsvPreviewResult> {
@@ -303,4 +360,62 @@ export async function commitMemberCsvImport(
     method: "POST",
     body: JSON.stringify({ csvText }),
   })
+}
+
+export async function listRoles(signal?: AbortSignal): Promise<RolesResponse> {
+  return apiFetch<RolesResponse>("/api/roles", { signal })
+}
+
+export async function createRole(input: {
+  name: string
+  description: string | null
+  permissions: string[]
+}): Promise<RoleRecord> {
+  const data = await apiFetch<{ role: RoleRecord }>("/api/roles", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+  return data.role
+}
+
+export async function updateRole(
+  id: string,
+  input: {
+    name?: string
+    description?: string | null
+    permissions?: string[]
+  },
+): Promise<RoleRecord> {
+  const data = await apiFetch<{ role: RoleRecord }>(`/api/roles/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+  return data.role
+}
+
+export async function deleteRole(id: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/roles/${id}`, {
+    method: "DELETE",
+  })
+}
+
+export async function listAuditLogs(
+  params: { category?: string; search?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<{ logs: AuditLogRecord[] }> {
+  const query = new URLSearchParams()
+  if (params.category && params.category !== "all") {
+    query.set("category", params.category)
+  }
+  if (params.search?.trim()) {
+    query.set("search", params.search.trim())
+  }
+  if (params.limit) {
+    query.set("limit", String(params.limit))
+  }
+  const qs = query.toString()
+  return apiFetch<{ logs: AuditLogRecord[] }>(
+    `/api/audit-logs${qs ? `?${qs}` : ""}`,
+    { signal },
+  )
 }

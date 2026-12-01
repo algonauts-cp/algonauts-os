@@ -3,6 +3,10 @@ import { BaseRole } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
 import {
+  assignMemberRolesSchema,
+  assignRolesToMember,
+} from "../roles/roles.service.js"
+import {
   commitMemberCsvImport,
   createMember,
   createMemberSchema,
@@ -208,6 +212,31 @@ membersRouter.patch(
         isActive: parsed.data.isActive,
       })
       res.json({ member })
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+membersRouter.put(
+  "/:id/roles",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    const parsed = assignMemberRolesSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid roles payload.",
+      })
+      return
+    }
+
+    try {
+      const roles = await assignRolesToMember({
+        actor: req.authUser!,
+        targetUserId: getParamId(req),
+        roleIds: parsed.data.roleIds,
+      })
+      res.json({ roles })
     } catch (error) {
       handleRouteError(error, res, next)
     }

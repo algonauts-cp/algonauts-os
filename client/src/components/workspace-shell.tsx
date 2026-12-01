@@ -5,14 +5,17 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  ScrollText,
   ShieldCheck,
   UserCheck,
   UserCog,
   Users,
   X,
 } from "lucide-react"
+import { AuditLogsView } from "@/components/audit-logs-view"
 import { MembersView } from "@/components/members-view"
 import { ProfileView } from "@/components/profile-view"
+import { RolesView } from "@/components/roles-view"
 import { SystemHealthCard } from "@/components/system-health-card"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -27,17 +30,14 @@ import {
 import { type AuthUser, type MemberRecord } from "@/lib/api"
 import { formatRoleLabel, getInitials } from "@/lib/roles"
 
-type WorkspaceTab = "overview" | "members" | "profile"
+type WorkspaceTab = "overview" | "members" | "roles" | "audit" | "profile"
 
-const NAV_ITEMS: {
+interface NavItem {
   id: WorkspaceTab
   label: string
   icon: typeof LayoutDashboard
-}[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "members", label: "Members", icon: Users },
-  { id: "profile", label: "My Profile", icon: UserCog },
-]
+  visible: boolean
+}
 
 function formatDateTime(iso: string | null): string {
   if (!iso) {
@@ -56,16 +56,45 @@ function formatDateTime(iso: string | null): string {
 export function WorkspaceShell({
   user,
   onUserSynced,
+  onRefreshCurrentUser,
   onLogout,
 }: {
   user: AuthUser
   onUserSynced: (member: MemberRecord) => void
+  onRefreshCurrentUser: () => Promise<void>
   onLogout: () => Promise<void>
 }) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview")
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+
+  const canViewAudit = user.isAdmin || user.permissions.includes("audit:view")
+
+  const navItems: NavItem[] = [
+    {
+      id: "overview",
+      label: "Overview",
+      icon: LayoutDashboard,
+      visible: true,
+    },
+    { id: "members", label: "Members", icon: Users, visible: true },
+    {
+      id: "roles",
+      label: "Roles & Permissions",
+      icon: ShieldCheck,
+      visible: user.isAdmin,
+    },
+    {
+      id: "audit",
+      label: "Audit Log",
+      icon: ScrollText,
+      visible: canViewAudit,
+    },
+    { id: "profile", label: "My Profile", icon: UserCog, visible: true },
+  ]
+
+  const visibleNavItems = navItems.filter((item) => item.visible)
 
   const handleSignOut = async () => {
     setIsLoggingOut(true)
@@ -79,7 +108,7 @@ export function WorkspaceShell({
   const firstName = user.name.trim().split(/\s+/)[0] || user.name
   const roleLabel = formatRoleLabel(user.baseRole)
   const activeNavLabel =
-    NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? "Overview"
+    visibleNavItems.find((item) => item.id === activeTab)?.label ?? "Overview"
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground">
@@ -120,7 +149,7 @@ export function WorkspaceShell({
               Workspace
             </p>
           )}
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon
             const isActive = activeTab === item.id
             return (
@@ -279,6 +308,16 @@ export function WorkspaceShell({
                     >
                       Open Directory
                     </Button>
+                    {user.isAdmin && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setActiveTab("roles")}
+                      >
+                        Manage Roles
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -298,8 +337,8 @@ export function WorkspaceShell({
                         Account & Access
                       </CardTitle>
                       <CardDescription className="text-xs">
-                        Verified Google identity bound to your provisioned club
-                        record.
+                        Verified Google identity, assigned roles, and effective
+                        permissions.
                       </CardDescription>
                     </CardHeader>
 
@@ -318,21 +357,37 @@ export function WorkspaceShell({
                           {roleLabel}
                         </Badge>
                       </div>
+                      <div className="flex items-start justify-between gap-2 px-4 py-3 text-sm">
+                        <span className="text-muted-foreground">
+                          Custom Roles
+                        </span>
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {user.roles.length === 0 ? (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              None assigned
+                            </span>
+                          ) : (
+                            user.roles.map((role) => (
+                              <Badge
+                                key={role.id}
+                                variant="secondary"
+                                className="font-mono text-[11px]"
+                              >
+                                {role.name}
+                              </Badge>
+                            ))
+                          )}
+                        </div>
+                      </div>
                       <div className="flex items-center justify-between px-4 py-3 text-sm">
                         <span className="text-muted-foreground">
                           Privileges
                         </span>
                         <span className="flex items-center gap-1.5 font-mono text-xs">
                           <ShieldCheck className="size-3.5 text-muted-foreground" />
-                          {user.isAdmin ? "Full club admin" : "Standard member"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between px-4 py-3 text-sm">
-                        <span className="text-muted-foreground">
-                          Codeforces
-                        </span>
-                        <span className="font-mono text-xs">
-                          {user.cfHandle ?? "Not set"}
+                          {user.isAdmin
+                            ? "Full club admin"
+                            : `${user.permissions.length} granted permission(s)`}
                         </span>
                       </div>
                       <div className="flex items-center justify-between px-4 py-3 text-sm">
@@ -352,8 +407,21 @@ export function WorkspaceShell({
             )}
 
             {activeTab === "members" && (
-              <MembersView actor={user} onActorSynced={onUserSynced} />
+              <MembersView
+                actor={user}
+                onActorSynced={onUserSynced}
+                onActorRolesUpdated={onRefreshCurrentUser}
+              />
             )}
+
+            {activeTab === "roles" && user.isAdmin && (
+              <RolesView
+                actor={user}
+                onRolesChanged={onRefreshCurrentUser}
+              />
+            )}
+
+            {activeTab === "audit" && canViewAudit && <AuditLogsView />}
 
             {activeTab === "profile" && (
               <ProfileView user={user} onProfileUpdated={onUserSynced} />

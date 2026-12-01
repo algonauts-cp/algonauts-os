@@ -19,6 +19,7 @@
     "db:generate": "npm run db:generate --workspace=server",
     "db:migrate": "npm run db:migrate --workspace=server",
     "db:deploy": "npm run db:deploy --workspace=server",
+    "db:seed": "npm run db:seed --workspace=server",
     "admin:bootstrap": "npm run admin:bootstrap --workspace=server"
   },
   "devDependencies": {

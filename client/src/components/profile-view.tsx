@@ -94,10 +94,30 @@ export function ProfileView({
               <span className="font-mono text-xs">{user.email}</span>
             </div>
             <div className="flex items-center justify-between px-4 py-3 text-sm">
-              <span className="text-muted-foreground">Role</span>
+              <span className="text-muted-foreground">Base Role</span>
               <Badge variant="outline" className="font-mono">
                 {formatRoleLabel(user.baseRole)}
               </Badge>
+            </div>
+            <div className="flex items-start justify-between gap-2 px-4 py-3 text-sm">
+              <span className="text-muted-foreground">Custom Roles</span>
+              <div className="flex flex-wrap justify-end gap-1">
+                {user.roles.length === 0 ? (
+                  <span className="font-mono text-xs text-muted-foreground">
+                    None
+                  </span>
+                ) : (
+                  user.roles.map((role) => (
+                    <Badge
+                      key={role.id}
+                      variant="secondary"
+                      className="font-mono text-[11px]"
+                    >
+                      {role.name}
+                    </Badge>
+                  ))
+                )}
+              </div>
             </div>
             <div className="flex items-center justify-between px-4 py-3 text-sm">
               <span className="text-muted-foreground">Grad Year</span>

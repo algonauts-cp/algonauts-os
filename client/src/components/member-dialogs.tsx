@@ -1,5 +1,11 @@
 import { useState, type FormEvent } from "react"
-import { AlertCircle, CheckCircle2, Download, FileSpreadsheet } from "lucide-react"
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Shield,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,6 +35,8 @@ import {
 } from "@/components/ui/table"
 import {
   ApiError,
+  assignMemberRoles,
+  type AssignedRoleSummary,
   type AuthUser,
   type BaseRole,
   commitMemberCsvImport,
@@ -36,6 +44,7 @@ import {
   type CsvPreviewResult,
   type MemberRecord,
   previewMemberCsvImport,
+  type RoleRecord,
   updateMember,
 } from "@/lib/api"
 import { formatRoleLabel } from "@/lib/roles"
@@ -262,6 +271,137 @@ export function MemberFormDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function AssignRolesDialog({
+  open,
+  onOpenChange,
+  member,
+  availableRoles,
+  onSaved,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  member: MemberRecord
+  availableRoles: RoleRecord[]
+  onSaved: (memberId: string, roles: AssignedRoleSummary[]) => void
+}) {
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    member.roles.map((r) => r.id),
+  )
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const toggleRole = (roleId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(roleId)
+        ? prev.filter((id) => id !== roleId)
+        : [...prev, roleId],
+    )
+  }
+
+  const handleSave = async () => {
+    setIsSaving(true)
+    setError(null)
+    try {
+      const roles = await assignMemberRoles(member.id, selectedIds)
+      onSaved(member.id, roles)
+      onOpenChange(false)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not update roles.",
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Shield className="size-4 text-muted-foreground" />
+            Assign Custom Roles
+          </DialogTitle>
+          <DialogDescription>
+            {member.name} ({formatRoleLabel(member.baseRole)}) — members can
+            hold multiple dynamic roles simultaneously.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+          {availableRoles.length === 0 ? (
+            <p className="rounded-lg border border-border p-3 text-xs text-muted-foreground">
+              No custom roles created yet. Create roles from the Roles tab
+              first.
+            </p>
+          ) : (
+            availableRoles.map((role) => {
+              const checked = selectedIds.includes(role.id)
+              return (
+                <label
+                  key={role.id}
+                  className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${
+                    checked
+                      ? "border-foreground bg-muted/40"
+                      : "border-border hover:bg-muted/20"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleRole(role.id)}
+                    className="mt-0.5 size-4 accent-foreground"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium">{role.name}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {role.permissions.length} perms
+                      </span>
+                    </div>
+                    {role.description && (
+                      <p className="text-xs text-muted-foreground">
+                        {role.description}
+                      </p>
+                    )}
+                  </div>
+                </label>
+              )
+            })
+          )}
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+          >
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void handleSave()}
+          >
+            {isSaving ? "Saving..." : "Save Roles"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

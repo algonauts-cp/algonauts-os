@@ -4,12 +4,14 @@ import {
   ExternalLink,
   Pencil,
   Search,
+  Shield,
   Upload,
   UserCheck,
   UserPlus,
   UserX,
 } from "lucide-react"
 import {
+  AssignRolesDialog,
   CsvImportDialog,
   MemberFormDialog,
 } from "@/components/member-dialogs"
@@ -43,7 +45,9 @@ import {
   type AuthUser,
   type DirectoryResponse,
   listMembers,
+  listRoles,
   type MemberRecord,
+  type RoleRecord,
   updateMemberStatus,
 } from "@/lib/api"
 import { formatRoleLabel, getInitials } from "@/lib/roles"
@@ -51,9 +55,11 @@ import { formatRoleLabel, getInitials } from "@/lib/roles"
 export function MembersView({
   actor,
   onActorSynced,
+  onActorRolesUpdated,
 }: {
   actor: AuthUser
   onActorSynced: (member: MemberRecord) => void
+  onActorRolesUpdated: () => Promise<void>
 }) {
   const [search, setSearch] = useState("")
   const [graduationYear, setGraduationYear] = useState("all")
@@ -62,12 +68,16 @@ export function MembersView({
   const [refreshTick, setRefreshTick] = useState(0)
 
   const [data, setData] = useState<DirectoryResponse | null>(null)
+  const [availableRoles, setAvailableRoles] = useState<RoleRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null)
 
   const [formOpen, setFormOpen] = useState(false)
   const [editingMember, setEditingMember] = useState<MemberRecord | null>(null)
+  const [roleDialogMember, setRoleDialogMember] = useState<MemberRecord | null>(
+    null,
+  )
   const [csvOpen, setCsvOpen] = useState(false)
 
   const reload = useCallback(() => {
@@ -77,18 +87,24 @@ export function MembersView({
   useEffect(() => {
     const controller = new AbortController()
 
-    listMembers(
-      {
-        search,
-        graduationYear,
-        baseRole,
-        status: actor.isAdmin ? status : "active",
-      },
-      controller.signal,
-    )
-      .then((res) => {
+    Promise.all([
+      listMembers(
+        {
+          search,
+          graduationYear,
+          baseRole,
+          status: actor.isAdmin ? status : "active",
+        },
+        controller.signal,
+      ),
+      actor.isAdmin ? listRoles(controller.signal) : Promise.resolve(null),
+    ])
+      .then(([membersRes, rolesRes]) => {
         if (!controller.signal.aborted) {
-          setData(res)
+          setData(membersRes)
+          if (rolesRes) {
+            setAvailableRoles(rolesRes.roles)
+          }
           setError(null)
           setLoading(false)
         }
@@ -183,8 +199,8 @@ export function MembersView({
             <div>
               <CardTitle className="text-sm font-medium">Directory</CardTitle>
               <CardDescription className="text-xs">
-                Provisioned club accounts, graduation batches, and Codeforces
-                handles.
+                Provisioned club accounts, graduation batches, roles, and
+                Codeforces handles.
               </CardDescription>
             </div>
 
@@ -271,7 +287,7 @@ export function MembersView({
                   <TableHead className="px-4">Member</TableHead>
                   <TableHead>Year / Batch</TableHead>
                   <TableHead>Codeforces & Links</TableHead>
-                  <TableHead>Role</TableHead>
+                  <TableHead>Roles</TableHead>
                   {actor.isAdmin && <TableHead>Status</TableHead>}
                   {actor.isAdmin && (
                     <TableHead className="px-4 text-right">Actions</TableHead>
@@ -354,12 +370,23 @@ export function MembersView({
                       </TableCell>
 
                       <TableCell>
-                        <Badge
-                          variant={member.isAdmin ? "default" : "outline"}
-                          className="font-mono"
-                        >
-                          {formatRoleLabel(member.baseRole)}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={member.isAdmin ? "default" : "outline"}
+                            className="font-mono"
+                          >
+                            {formatRoleLabel(member.baseRole)}
+                          </Badge>
+                          {member.roles.map((role) => (
+                            <Badge
+                              key={role.id}
+                              variant="secondary"
+                              className="font-mono text-[11px]"
+                            >
+                              {role.name}
+                            </Badge>
+                          ))}
+                        </div>
                       </TableCell>
 
                       {actor.isAdmin && (
@@ -376,6 +403,16 @@ export function MembersView({
                       {actor.isAdmin && (
                         <TableCell className="px-4 text-right">
                           <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              disabled={!canManageTarget}
+                              title="Assign custom roles"
+                              onClick={() => setRoleDialogMember(member)}
+                            >
+                              <Shield className="size-3.5" />
+                            </Button>
                             <Button
                               type="button"
                               variant="ghost"
@@ -432,6 +469,26 @@ export function MembersView({
             reload()
             if (saved.id === actor.id) {
               onActorSynced(saved)
+            }
+          }}
+        />
+      )}
+
+      {roleDialogMember && (
+        <AssignRolesDialog
+          key={roleDialogMember.id}
+          open={Boolean(roleDialogMember)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setRoleDialogMember(null)
+            }
+          }}
+          member={roleDialogMember}
+          availableRoles={availableRoles}
+          onSaved={(memberId) => {
+            reload()
+            if (memberId === actor.id) {
+              void onActorRolesUpdated()
             }
           }}
         />

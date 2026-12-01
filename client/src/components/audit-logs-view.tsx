@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useState } from "react"
+import { AlertCircle, RefreshCw, ScrollText, Search } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { ApiError, type AuditLogRecord, listAuditLogs } from "@/lib/api"
+
+function formatTimestamp(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) {
+    return iso
+  }
+  return date.toLocaleString([], {
+    dateStyle: "short",
+    timeStyle: "short",
+  })
+}
+
+function summarizeMetadata(metadata: Record<string, unknown> | null): string {
+  if (!metadata) {
+    return "—"
+  }
+  const entries = Object.entries(metadata).filter(
+    ([, val]) => val !== null && val !== undefined && val !== "",
+  )
+  if (entries.length === 0) {
+    return "—"
+  }
+  return entries
+    .map(([key, val]) => {
+      if (Array.isArray(val)) {
+        return `${key}: [${val.join(", ")}]`
+      }
+      return `${key}: ${String(val)}`
+    })
+    .join(" · ")
+}
+
+export function AuditLogsView() {
+  const [category, setCategory] = useState("all")
+  const [search, setSearch] = useState("")
+  const [refreshTick, setRefreshTick] = useState(0)
+  const [logs, setLogs] = useState<AuditLogRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const reload = useCallback(() => {
+    setRefreshTick((t) => t + 1)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listAuditLogs({ category, search, limit: 80 }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setLogs(res.logs)
+          setError(null)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return
+        }
+        setError(
+          err instanceof ApiError ? err.message : "Failed to load audit logs.",
+        )
+        setLoading(false)
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [category, refreshTick, search])
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+            Governance
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            Audit Log
+          </h1>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={reload}
+          className="gap-1.5 font-mono text-xs"
+        >
+          <RefreshCw className="size-3.5" />
+          <span>Refresh</span>
+        </Button>
+      </div>
+
+      <Card>
+        <CardHeader className="border-b border-border/70 pb-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                <ScrollText className="size-4 text-muted-foreground" />
+                Activity Trail
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Immutable chronological record of authentication, provisioning,
+                and role changes.
+              </CardDescription>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search actor, target, action..."
+                  className="pl-8 text-xs"
+                />
+              </div>
+
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger className="w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Events</SelectItem>
+                  <SelectItem value="auth">Auth</SelectItem>
+                  <SelectItem value="members">Members</SelectItem>
+                  <SelectItem value="roles">Roles</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {error && (
+            <div
+              role="alert"
+              className="m-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="p-8 text-center font-mono text-xs text-muted-foreground">
+              Loading audit trail...
+            </div>
+          ) : logs.length === 0 ? (
+            <div className="p-10 text-center font-mono text-xs text-muted-foreground">
+              No audit events recorded for this filter.
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="px-4">When</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead>Actor</TableHead>
+                  <TableHead>Target</TableHead>
+                  <TableHead className="px-4">Details</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {logs.map((log) => (
+                  <TableRow key={log.id}>
+                    <TableCell className="px-4 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                      {formatTimestamp(log.createdAt)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          log.action.includes("DENIED") ||
+                          log.action.includes("DEACTIVATED") ||
+                          log.action.includes("DELETED")
+                            ? "destructive"
+                            : "outline"
+                        }
+                        className="font-mono text-[11px]"
+                      >
+                        {log.action}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {log.actor ? (
+                        <div>
+                          <p className="font-medium">{log.actor.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            {log.actor.email}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="font-mono text-muted-foreground">
+                          system
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {log.target ? (
+                        <div>
+                          <p className="font-medium">{log.target.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            {log.target.email}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="font-mono text-muted-foreground">
+                          —
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="px-4 font-mono text-[11px] text-muted-foreground max-w-xs truncate">
+                      {summarizeMetadata(log.metadata)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

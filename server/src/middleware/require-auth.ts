@@ -5,6 +5,7 @@ import {
   getSessionContext,
   SESSION_COOKIE_NAME,
 } from "../modules/auth/auth.service.js"
+import type { PermissionKey } from "../modules/roles/permissions.js"
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -58,4 +59,23 @@ export function requireAdmin(
     return
   }
   next()
+}
+
+export function requirePermission(permission: PermissionKey) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: "Authentication required." })
+      return
+    }
+    if (
+      !req.authUser.isAdmin &&
+      !req.authUser.permissions.includes(permission)
+    ) {
+      res.status(403).json({
+        error: `Missing required permission: ${permission}`,
+      })
+      return
+    }
+    next()
+  }
 }
