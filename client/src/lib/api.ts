@@ -828,8 +828,27 @@ export async function upsertManualSlackIdentity(
   })
 }
 
+export interface SlackPingTargetMember {
+  id: string
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+  slackIdentities: MemberSlackIdentitySummary[]
+}
+
+export async function listSlackPingTargets(
+  signal?: AbortSignal,
+): Promise<{ targets: SlackPingTargetMember[] }> {
+  return apiFetch<{ targets: SlackPingTargetMember[] }>(
+    "/api/slack/ping-targets",
+    { signal },
+  )
+}
+
 export async function sendDirectSlackPing(input: {
   targetUserId: string
+  workspaceId?: string | null
   message: string
   linkUrl?: string | null
 }): Promise<{ workspaceName: string; targetName: string; slackUserId: string }> {
@@ -2835,4 +2854,44 @@ export async function deleteInsightReport(
   return apiFetch<AiInsightsWorkspace>(`/api/insights/${reportId}`, {
     method: "DELETE",
   })
+}
+
+export type InboxItemKind =
+  | "TASK_ASSIGNED"
+  | "INCIDENT_OPEN"
+  | "CHECKOUT_OVERDUE"
+  | "STORE_OVERDUE_ALERT"
+  | "MEETING_RSVP"
+  | "SLACK_PING_RECEIVED"
+
+export interface ActionInboxItem {
+  id: string
+  kind: InboxItemKind
+  severity: "HIGH" | "MEDIUM" | "LOW"
+  title: string
+  subtitle: string
+  timestamp: string
+  route: {
+    tab:
+      | "overview"
+      | "events"
+      | "logistics"
+      | "meetings"
+      | "slack"
+      | "academy"
+    eventId?: string
+    subtab?: "floor-map" | "workflow" | "assets" | "roster" | "execution"
+  }
+}
+
+export interface ActionInboxResponse {
+  totalCount: number
+  highPriorityCount: number
+  items: ActionInboxItem[]
+}
+
+export async function getActionInbox(
+  signal?: AbortSignal,
+): Promise<ActionInboxResponse> {
+  return apiFetch<ActionInboxResponse>("/api/inbox", { signal })
 }

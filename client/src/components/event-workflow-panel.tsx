@@ -8,6 +8,7 @@ import {
   ListChecks,
   Lock,
   LockOpen,
+  MessageSquare,
   PackageCheck,
   Pencil,
   Play,
@@ -16,6 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react"
+import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { WorkflowDagCanvas } from "@/components/workflow-dag-canvas"
 import {
   WorkflowAssetDialog,
@@ -64,6 +66,7 @@ import {
   type WorkflowTaskRecord,
   type WorkflowTaskStatus,
 } from "@/lib/api"
+import { canSendSlackPing } from "@/lib/roles"
 
 type WorkflowViewMode = "dag" | "table"
 
@@ -138,6 +141,13 @@ export function EventWorkflowPanel({
   const [editingAsset, setEditingAsset] = useState<EventAssetRecord | null>(
     null,
   )
+  const [pingState, setPingState] = useState<{
+    id: string
+    name: string
+    email: string
+    message: string
+  } | null>(null)
+  const allowSlackPing = canSendSlackPing(actor)
 
   const applyWorkspace = useCallback(
     (next: EventWorkflowWorkspace, message?: string) => {
@@ -735,17 +745,59 @@ export function EventWorkflowPanel({
                         <span className="block font-mono text-[10px] uppercase text-muted-foreground">
                           Primary Owner
                         </span>
-                        <span className="font-medium">
-                          {selectedTask.owner?.name ?? "Unassigned"}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium">
+                            {selectedTask.owner?.name ?? "Unassigned"}
+                          </span>
+                          {allowSlackPing && selectedTask.owner && (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="size-6"
+                              title={`Ping ${selectedTask.owner.name} on Slack`}
+                              onClick={() =>
+                                setPingState({
+                                  id: selectedTask.owner!.id,
+                                  name: selectedTask.owner!.name,
+                                  email: selectedTask.owner!.email,
+                                  message: `Reminder on event "${event.title}" task "${selectedTask.title}" (Status: ${selectedTask.status.replaceAll("_", " ")}).`,
+                                })
+                              }
+                            >
+                              <MessageSquare className="size-3" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       <div>
                         <span className="block font-mono text-[10px] uppercase text-muted-foreground">
                           Backup Owner
                         </span>
-                        <span className="font-medium">
-                          {selectedTask.backupOwner?.name ?? "None"}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium">
+                            {selectedTask.backupOwner?.name ?? "None"}
+                          </span>
+                          {allowSlackPing && selectedTask.backupOwner && (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="size-6"
+                              title={`Ping backup ${selectedTask.backupOwner.name} on Slack`}
+                              onClick={() =>
+                                setPingState({
+                                  id: selectedTask.backupOwner!.id,
+                                  name: selectedTask.backupOwner!.name,
+                                  email: selectedTask.backupOwner!.email,
+                                  message: `Backup heads-up on event "${event.title}" task "${selectedTask.title}" (Status: ${selectedTask.status.replaceAll("_", " ")}).`,
+                                })
+                              }
+                            >
+                              <MessageSquare className="size-3" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       <div>
                         <span className="block font-mono text-[10px] uppercase text-muted-foreground">
@@ -1385,6 +1437,24 @@ export function EventWorkflowPanel({
           applyWorkspace(next, msg)
         }}
       />
+
+      {pingState && (
+        <SlackPingDialog
+          open={Boolean(pingState)}
+          onOpenChange={(open) => {
+            if (!open) setPingState(null)
+          }}
+          targetUserId={pingState.id}
+          targetName={pingState.name}
+          targetEmail={pingState.email}
+          defaultMessage={pingState.message}
+          defaultLinkUrl={
+            typeof window !== "undefined"
+              ? `${window.location.origin}/?tab=events&eventId=${event.id}&subtab=workflow`
+              : null
+          }
+        />
+      )}
     </div>
   )
 }

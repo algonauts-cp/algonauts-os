@@ -5,6 +5,7 @@ import {
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
+import type { AuthUser } from "../auth/auth.service.js"
 import type { PermissionKey } from "../roles/permissions.js"
 import {
   broadcastSchema,
@@ -16,6 +17,7 @@ import {
   directPingSchema,
   discoverRemoteSlackChannels,
   listSlackDispatchLogs,
+  listSlackPingTargets,
   listSlackWorkspaces,
   sendDirectSlackPing,
   syncSlackIdentities,
@@ -36,6 +38,13 @@ const PING_ALLOWED_PERMISSIONS: PermissionKey[] = [
   "meetings:schedule",
   "slack:broadcast",
 ]
+
+function hasPingPermission(actor: AuthUser): boolean {
+  return (
+    actor.isAdmin ||
+    PING_ALLOWED_PERMISSIONS.some((perm) => actor.permissions.includes(perm))
+  )
+}
 
 function handleRouteError(
   error: unknown,
@@ -211,12 +220,26 @@ slackRouter.post(
   },
 )
 
+slackRouter.get("/ping-targets", async (req: Request, res: Response, next) => {
+  const actor = req.authUser!
+  if (!hasPingPermission(actor)) {
+    res.status(403).json({
+      error: "You do not have operational permission to ping members on Slack.",
+    })
+    return
+  }
+
+  try {
+    const data = await listSlackPingTargets()
+    res.json(data)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
 slackRouter.post("/ping", async (req: Request, res: Response, next) => {
   const actor = req.authUser!
-  const canPing =
-    actor.isAdmin ||
-    PING_ALLOWED_PERMISSIONS.some((perm) => actor.permissions.includes(perm))
-  if (!canPing) {
+  if (!hasPingPermission(actor)) {
     res.status(403).json({
       error: "You do not have operational permission to ping members on Slack.",
     })

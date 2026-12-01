@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   FileSpreadsheet,
+  MessageSquare,
   Pencil,
   Play,
   Plus,
@@ -20,6 +21,7 @@ import {
   ExecutionIncidentDialog,
   ExecutionRunsheetDialog,
 } from "@/components/execution-dialogs"
+import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -47,6 +49,7 @@ import {
 } from "@/components/ui/table"
 import {
   ApiError,
+  type AuthUser,
   type CheckinStatus,
   deleteEventCheckin,
   deleteRunsheetItem,
@@ -63,6 +66,7 @@ import {
   updateEventIncident,
   updateRunsheetItem,
 } from "@/lib/api"
+import { canSendSlackPing } from "@/lib/roles"
 
 type ExecutionSection = "checkin" | "runsheet" | "incidents"
 
@@ -81,12 +85,15 @@ function formatTimeOnly(iso: string, timezone: string): string {
 }
 
 export function EventExecutionPanel({
+  actor,
   event,
   onSyncEventFromServer,
 }: {
+  actor: AuthUser
   event: EventRecord
   onSyncEventFromServer?: () => void
 }) {
+  const allowSlackPing = canSendSlackPing(actor)
   const [workspace, setWorkspace] = useState<EventExecutionWorkspace | null>(
     null,
   )
@@ -116,6 +123,12 @@ export function EventExecutionPanel({
   const [incidentDialogOpen, setIncidentDialogOpen] = useState(false)
   const [editingIncident, setEditingIncident] =
     useState<EventIncidentRecord | null>(null)
+  const [pingState, setPingState] = useState<{
+    id: string
+    name: string
+    email: string
+    message: string
+  } | null>(null)
 
   const applyWorkspace = useCallback(
     (next: EventExecutionWorkspace, message?: string, syncParent = false) => {
@@ -1097,6 +1110,27 @@ export function EventExecutionPanel({
                             >
                               <Pencil className="size-3.5" />
                             </Button>
+                            {allowSlackPing &&
+                              (inc.assignedTo || inc.reportedBy) && (
+                                <Button
+                                  type="button"
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    const target =
+                                      inc.assignedTo ?? inc.reportedBy!
+                                    setPingState({
+                                      id: target.id,
+                                      name: target.name,
+                                      email: target.email,
+                                      message: `Live incident [${inc.severity}] on "${event.title}": "${inc.title}"${inc.room ? ` (Room ${inc.room.roomCode})` : ""}. Status: ${inc.status}.`,
+                                    })
+                                  }}
+                                  title={`Ping ${inc.assignedTo ? inc.assignedTo.name : inc.reportedBy?.name} on Slack`}
+                                >
+                                  <MessageSquare className="size-3.5" />
+                                </Button>
+                              )}
                           </div>
                         )}
                       </TableCell>
@@ -1152,6 +1186,24 @@ export function EventExecutionPanel({
           applyWorkspace(next, msg, true)
         }}
       />
+
+      {pingState && (
+        <SlackPingDialog
+          open={Boolean(pingState)}
+          onOpenChange={(open) => {
+            if (!open) setPingState(null)
+          }}
+          targetUserId={pingState.id}
+          targetName={pingState.name}
+          targetEmail={pingState.email}
+          defaultMessage={pingState.message}
+          defaultLinkUrl={
+            typeof window !== "undefined"
+              ? `${window.location.origin}/?tab=events&eventId=${event.id}&subtab=execution`
+              : null
+          }
+        />
+      )}
     </div>
   )
 }

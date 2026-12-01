@@ -6,11 +6,14 @@ import {
   Megaphone,
   Plus,
   RefreshCw,
+  Send,
   ShieldAlert,
   Trash2,
   Users,
   Webhook,
 } from "lucide-react"
+import { SearchableMemberPicker } from "@/components/searchable-member-picker"
+import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -55,10 +58,12 @@ import {
   deleteSlackWorkspace,
   discoverRemoteSlackChannels,
   listSlackDispatchLogs,
+  listSlackPingTargets,
   listSlackWorkspaces,
   type RemoteSlackChannel,
   type SlackBroadcastResult,
   type SlackDispatchLogRecord,
+  type SlackPingTargetMember,
   type SlackSyncSummary,
   type SlackWorkspaceKind,
   type SlackWorkspaceRecord,
@@ -66,8 +71,9 @@ import {
   updateSlackWorkspace,
   upsertSlackChannel,
 } from "@/lib/api"
+import { canSendSlackPing } from "@/lib/roles"
 
-type SlackSubTab = "broadcast" | "workspaces" | "sync"
+type SlackSubTab = "broadcast" | "direct-ping" | "workspaces" | "sync"
 
 function formatTime(iso: string): string {
   const date = new Date(iso)
@@ -446,9 +452,18 @@ function ChannelFormDialog({
 }
 
 export function SlackView({ actor }: { actor: AuthUser }) {
-  const [subTab, setSubTab] = useState<SlackSubTab>("broadcast")
+  const canBroadcast =
+    actor.isAdmin || actor.permissions.includes("slack:broadcast")
+  const canDirectPing = canSendSlackPing(actor)
+
+  const [subTab, setSubTab] = useState<SlackSubTab>(() =>
+    canBroadcast ? "broadcast" : "direct-ping",
+  )
   const [workspaces, setWorkspaces] = useState<SlackWorkspaceRecord[]>([])
   const [logs, setLogs] = useState<SlackDispatchLogRecord[]>([])
+  const [pingTargets, setPingTargets] = useState<SlackPingTargetMember[]>([])
+  const [selectedTargetId, setSelectedTargetId] = useState("")
+  const [pingDialogOpen, setPingDialogOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
@@ -476,15 +491,21 @@ export function SlackView({ actor }: { actor: AuthUser }) {
   useEffect(() => {
     const controller = new AbortController()
     Promise.all([
-      listSlackWorkspaces(controller.signal),
+      canBroadcast
+        ? listSlackWorkspaces(controller.signal)
+        : Promise.resolve({ workspaces: [] }),
       actor.isAdmin
         ? listSlackDispatchLogs(60, controller.signal)
         : Promise.resolve({ logs: [] }),
+      canDirectPing
+        ? listSlackPingTargets(controller.signal)
+        : Promise.resolve({ targets: [] }),
     ])
-      .then(([wsRes, logsRes]) => {
+      .then(([wsRes, logsRes, targetsRes]) => {
         if (!controller.signal.aborted) {
           setWorkspaces(wsRes.workspaces)
           setLogs(logsRes.logs)
+          setPingTargets(targetsRes.targets)
           setError(null)
           setLoading(false)
         }
@@ -503,7 +524,13 @@ export function SlackView({ actor }: { actor: AuthUser }) {
     return () => {
       controller.abort()
     }
-  }, [actor.isAdmin, refreshTick])
+  }, [actor.isAdmin, canBroadcast, canDirectPing, refreshTick])
+
+  const selectedPingTarget =
+    pingTargets.find((target) => target.id === selectedTargetId) ?? null
+  const dmReadyTargets = pingTargets.filter((target) =>
+    target.slackIdentities.some((identity) => identity.canDm),
+  )
 
   const activeWorkspaces = workspaces.filter((ws) => ws.isActive)
   const allActiveChannelIds = activeWorkspaces.flatMap((ws) =>
@@ -610,16 +637,30 @@ export function SlackView({ actor }: { actor: AuthUser }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border p-1">
-          <Button
-            type="button"
-            variant={subTab === "broadcast" ? "default" : "ghost"}
-            size="sm"
-            onClick={() => setSubTab("broadcast")}
-            className="gap-1.5"
-          >
-            <Megaphone className="size-3.5" />
-            <span>Broadcast</span>
-          </Button>
+          {canBroadcast && (
+            <Button
+              type="button"
+              variant={subTab === "broadcast" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setSubTab("broadcast")}
+              className="gap-1.5"
+            >
+              <Megaphone className="size-3.5" />
+              <span>Broadcast</span>
+            </Button>
+          )}
+          {canDirectPing && (
+            <Button
+              type="button"
+              variant={subTab === "direct-ping" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setSubTab("direct-ping")}
+              className="gap-1.5"
+            >
+              <Send className="size-3.5" />
+              <span>Direct Ping</span>
+            </Button>
+          )}
           {actor.isAdmin && (
             <>
               <Button
@@ -661,7 +702,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
         <div className="p-8 text-center font-mono text-xs text-muted-foreground">
           Loading Slack workspaces...
         </div>
-      ) : subTab === "broadcast" ? (
+      ) : subTab === "broadcast" && canBroadcast ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
           <Card className="lg:col-span-2">
             <CardHeader className="border-b border-border/70 pb-4">
@@ -867,6 +908,140 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                 </Button>
               </CardFooter>
             </form>
+          </Card>
+        </div>
+      ) : subTab === "direct-ping" && canDirectPing ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <Card className="lg:col-span-3">
+            <CardHeader className="border-b border-border/70 pb-4">
+              <CardTitle className="text-sm font-medium">
+                Direct Member Slack Ping
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Find any club member and send an audited Slack DM via their
+                linked workspace bot.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-4">
+              <SearchableMemberPicker
+                label="Target Club Member"
+                members={pingTargets}
+                value={selectedTargetId}
+                onChange={setSelectedTargetId}
+                placeholder="Search member by name, email, batch, or year..."
+              />
+
+              {selectedPingTarget ? (
+                <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-medium">
+                        {selectedPingTarget.name}
+                      </p>
+                      <p className="font-mono text-xs text-muted-foreground">
+                        {selectedPingTarget.email}
+                        {selectedPingTarget.graduationYear
+                          ? ` · Class of ${selectedPingTarget.graduationYear}`
+                          : ""}
+                        {selectedPingTarget.batch
+                          ? ` (${selectedPingTarget.batch})`
+                          : ""}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => setPingDialogOpen(true)}
+                    >
+                      <Send className="size-3.5" />
+                      <span>Compose Slack DM</span>
+                    </Button>
+                  </div>
+
+                  {selectedPingTarget.slackIdentities.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedPingTarget.slackIdentities.map((identity) => (
+                        <Badge
+                          key={identity.id}
+                          variant={identity.canDm ? "outline" : "secondary"}
+                          className="font-mono text-[11px]"
+                        >
+                          {identity.workspaceName} ·{" "}
+                          {identity.slackHandle
+                            ? `@${identity.slackHandle}`
+                            : identity.slackUserId}
+                          {identity.canDm ? " (DM Ready)" : " (Webhook Only)"}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                      No Slack identity linked yet for this member. Sync
+                      directory under Sync &amp; Logs or open the composer to
+                      link a Slack Member ID manually.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Select a member above to inspect their linked Slack workspaces
+                  and compose a direct message.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2">
+            <CardHeader className="border-b border-border/70 pb-4">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-sm font-medium">
+                  DM-Ready Directory
+                </CardTitle>
+                <Badge variant="outline" className="font-mono text-[11px]">
+                  {dmReadyTargets.length} / {pingTargets.length}
+                </Badge>
+              </div>
+              <CardDescription className="text-xs">
+                Members with an active Bot Token identity for direct DMs.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="max-h-96 overflow-y-auto pt-4">
+              {dmReadyTargets.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No members currently have a DM-ready Slack identity. Add a Bot
+                  Token to a workspace and sync member identities to unlock
+                  1-click DMs.
+                </p>
+              ) : (
+                <div className="divide-y divide-border/70">
+                  {dmReadyTargets.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTargetId(member.id)
+                        setPingDialogOpen(true)
+                      }}
+                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left transition-colors hover:bg-muted/40"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-medium">
+                          {member.name}
+                        </p>
+                        <p className="truncate font-mono text-[11px] text-muted-foreground">
+                          {member.slackIdentities
+                            .filter((i) => i.canDm)
+                            .map((i) => i.workspaceName)
+                            .join(", ")}
+                        </p>
+                      </div>
+                      <Send className="size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </CardContent>
           </Card>
         </div>
       ) : subTab === "workspaces" && actor.isAdmin ? (
@@ -1160,6 +1335,25 @@ export function SlackView({ actor }: { actor: AuthUser }) {
           }}
           workspace={channelDialogWs}
           onSaved={reload}
+        />
+      )}
+
+      {selectedPingTarget && (
+        <SlackPingDialog
+          open={pingDialogOpen}
+          onOpenChange={(open) => {
+            setPingDialogOpen(open)
+            if (!open) {
+              reload()
+            }
+          }}
+          targetUserId={selectedPingTarget.id}
+          targetName={selectedPingTarget.name}
+          targetEmail={selectedPingTarget.email}
+          identities={selectedPingTarget.slackIdentities}
+          defaultLinkUrl={
+            typeof window !== "undefined" ? window.location.origin : null
+          }
         />
       )}
     </div>
