@@ -16,6 +16,7 @@ import { auditRouter } from "./modules/audit/audit.routes.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
 import { eventsRouter } from "./modules/events/events.routes.js"
+import { executionRouter } from "./modules/execution/execution.routes.js"
 import { logisticsRouter } from "./modules/logistics/logistics.routes.js"
 import { meetingsRouter } from "./modules/meetings/meetings.routes.js"
 import { membersRouter } from "./modules/members/members.routes.js"
@@ -90,6 +91,7 @@ export function createApp() {
   app.use("/api/logistics", logisticsRouter)
   app.use("/api/events", eventsRouter)
   app.use("/api/workflows", workflowsRouter)
+  app.use("/api/execution", executionRouter)
   app.use("/api/slack", slackRouter)
   app.use("/api/audit-logs", auditRouter)
 

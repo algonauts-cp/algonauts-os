@@ -256,6 +256,8 @@ const eventInclude = {
     select: {
       tasks: true,
       assets: true,
+      checkins: true,
+      incidents: true,
     },
   },
 } satisfies Prisma.EventInclude
@@ -330,6 +332,8 @@ function formatEventRecord(event: EventWithRelations, actor: AuthUser) {
       leadCount: event.roster.filter((r) => r.isEventLead).length,
       taskCount: event._count.tasks,
       assetCount: event._count.assets,
+      checkinCount: event._count.checkins,
+      incidentCount: event._count.incidents,
     },
     rooms: event.rooms.map((room) => ({
       id: room.id,

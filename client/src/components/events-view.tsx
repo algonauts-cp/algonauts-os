@@ -11,6 +11,7 @@ import {
   PackageCheck,
   Pencil,
   Plus,
+  Radio,
   RefreshCw,
   Shield,
   Trash2,
@@ -28,6 +29,7 @@ import {
   EventRosterAddDialog,
   EventRosterRoleDialog,
 } from "@/components/event-dialogs"
+import { EventExecutionPanel } from "@/components/event-execution-panel"
 import { EventWorkflowPanel } from "@/components/event-workflow-panel"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -73,7 +75,12 @@ import {
 import { canSendSlackPing } from "@/lib/roles"
 
 type EventFilter = "active" | "completed" | "all"
-type EventDetailTab = "floor-map" | "workflow" | "assets" | "roster"
+type EventDetailTab =
+  | "floor-map"
+  | "workflow"
+  | "assets"
+  | "roster"
+  | "execution"
 type FloorDisplayMode = "blueprint" | "cards"
 
 const LIFECYCLE_STEPS: EventStatus[] = [
@@ -178,6 +185,16 @@ export function EventsView({ actor }: { actor: AuthUser }) {
       })
     } finally {
       setLoading(false)
+    }
+  }, [fetchEventsData])
+
+  const silentSyncEvents = useCallback(async () => {
+    try {
+      const data = await fetchEventsData()
+      setEvents(data.events)
+      setCandidates(data.candidates)
+    } catch {
+      // Keep current event state cleanly when background sync fails
     }
   }, [fetchEventsData])
 
@@ -793,6 +810,18 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                     <Users className="size-3.5" />
                     Crew & Operational Roles ({selectedEvent.roster.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("execution")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      detailTab === "execution"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Radio className="size-3.5" />
+                    Live Execution ({selectedEvent.stats.checkinCount})
+                  </button>
                 </div>
 
                 {detailTab === "floor-map" &&
@@ -1116,6 +1145,12 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   event={selectedEvent}
                   section={detailTab}
                   onWorkspaceCountsChange={handleWorkspaceCountsChange}
+                />
+              ) : detailTab === "execution" ? (
+                <EventExecutionPanel
+                  key={selectedEvent.id}
+                  event={selectedEvent}
+                  onSyncEventFromServer={() => void silentSyncEvents()}
                 />
               ) : (
                 <Card>
