@@ -1,6 +1,7 @@
 import { useState } from "react"
 import {
   Building2,
+  Hash,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -18,6 +19,7 @@ import { DepartmentsView } from "@/components/departments-view"
 import { MembersView } from "@/components/members-view"
 import { ProfileView } from "@/components/profile-view"
 import { RolesView } from "@/components/roles-view"
+import { SlackView } from "@/components/slack-view"
 import { SystemHealthCard } from "@/components/system-health-card"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -36,6 +38,7 @@ type WorkspaceTab =
   | "overview"
   | "members"
   | "departments"
+  | "slack"
   | "roles"
   | "audit"
   | "profile"
@@ -79,6 +82,8 @@ export function WorkspaceShell({
 
   const canViewAudit = user.isAdmin || user.permissions.includes("audit:view")
   const canViewDepartments = user.isAdmin || user.departments.length > 0
+  const canViewSlack =
+    user.isAdmin || user.permissions.includes("slack:broadcast")
 
   const navItems: NavItem[] = [
     {
@@ -93,6 +98,12 @@ export function WorkspaceShell({
       label: "Departments",
       icon: Building2,
       visible: canViewDepartments,
+    },
+    {
+      id: "slack",
+      label: "Slack Hub",
+      icon: Hash,
+      visible: canViewSlack,
     },
     {
       id: "roles",
@@ -459,6 +470,10 @@ export function WorkspaceShell({
                 actor={user}
                 onDepartmentsChanged={onRefreshCurrentUser}
               />
+            )}
+
+            {activeTab === "slack" && canViewSlack && (
+              <SlackView actor={user} />
             )}
 
             {activeTab === "roles" && user.isAdmin && (

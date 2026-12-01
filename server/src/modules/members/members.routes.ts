@@ -7,6 +7,10 @@ import {
   assignRolesToMember,
 } from "../roles/roles.service.js"
 import {
+  manualIdentitySchema,
+  upsertManualSlackIdentity,
+} from "../slack/slack.service.js"
+import {
   commitMemberCsvImport,
   createMember,
   createMemberSchema,
@@ -237,6 +241,32 @@ membersRouter.put(
         roleIds: parsed.data.roleIds,
       })
       res.json({ roles })
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+membersRouter.put(
+  "/:id/slack-identity",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    const parsed = manualIdentitySchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid Slack identity payload.",
+      })
+      return
+    }
+
+    try {
+      const identity = await upsertManualSlackIdentity({
+        actor: req.authUser!,
+        targetUserId: getParamId(req),
+        input: parsed.data,
+      })
+      res.json({ identity })
     } catch (error) {
       handleRouteError(error, res, next)
     }

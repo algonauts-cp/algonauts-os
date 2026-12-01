@@ -95,6 +95,7 @@ function App() {
           linkedinUrl: member.linkedinUrl,
           roles: member.roles,
           departments: member.departments,
+          slackIdentities: member.slackIdentities,
         },
       }
     })

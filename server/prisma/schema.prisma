@@ -19,6 +19,22 @@ enum DepartmentMemberRole {
   JUNIOR
 }
 
+enum SlackWorkspaceKind {
+  CLUB
+  YEAR_BATCH
+}
+
+enum SlackDispatchKind {
+  BROADCAST
+  DIRECT_PING
+  AUDIT_ALERT
+}
+
+enum SlackDispatchStatus {
+  SENT
+  FAILED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -39,15 +55,19 @@ model User {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  sessions                Session[]
-  actorAuditLogs          AuditLog[]         @relation("AuditActor")
-  targetAuditLogs         AuditLog[]         @relation("AuditTarget")
-  userRoles               UserRole[]         @relation("UserAssignedRoles")
-  assignedUserRoles       UserRole[]         @relation("UserAssignedBy")
-  createdRoles            Role[]             @relation("RoleCreatedBy")
-  createdDepartments      Department[]       @relation("DepartmentCreatedBy")
-  departmentMemberships   DepartmentMember[] @relation("UserDepartments")
-  addedDepartmentMembers  DepartmentMember[] @relation("DepartmentMemberAddedBy")
+  sessions               Session[]
+  actorAuditLogs         AuditLog[]            @relation("AuditActor")
+  targetAuditLogs        AuditLog[]            @relation("AuditTarget")
+  userRoles              UserRole[]            @relation("UserAssignedRoles")
+  assignedUserRoles      UserRole[]            @relation("UserAssignedBy")
+  createdRoles           Role[]                @relation("RoleCreatedBy")
+  createdDepartments     Department[]          @relation("DepartmentCreatedBy")
+  departmentMemberships  DepartmentMember[]    @relation("UserDepartments")
+  addedDepartmentMembers DepartmentMember[]    @relation("DepartmentMemberAddedBy")
+  createdSlackWorkspaces SlackWorkspace[]      @relation("SlackWorkspaceCreatedBy")
+  slackIdentities        MemberSlackIdentity[]
+  slackSentDispatches    SlackDispatchLog[]    @relation("SlackDispatchActor")
+  slackTargetDispatches  SlackDispatchLog[]    @relation("SlackDispatchTarget")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -124,6 +144,83 @@ model DepartmentMember {
   @@unique([departmentId, userId])
   @@index([departmentId])
   @@index([userId])
+}
+
+model SlackWorkspace {
+  id              String             @id @default(cuid())
+  slug            String             @unique
+  name            String             @unique
+  kind            SlackWorkspaceKind @default(YEAR_BATCH)
+  slackTeamId     String?            @unique
+  botTokenEnc     String?
+  isActive        Boolean            @default(true)
+  createdByUserId String?
+  createdBy       User?              @relation("SlackWorkspaceCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  channels   SlackChannel[]
+  identities MemberSlackIdentity[]
+  dispatches SlackDispatchLog[]
+
+  @@index([isActive, kind, name])
+}
+
+model SlackChannel {
+  id             String         @id @default(cuid())
+  workspaceId    String
+  workspace      SlackWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name           String
+  slackChannelId String?
+  webhookUrlEnc  String?
+  purpose        String?
+  isAuditChannel Boolean        @default(false)
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  dispatches SlackDispatchLog[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, isActive])
+  @@index([isAuditChannel, isActive])
+}
+
+model MemberSlackIdentity {
+  id              String         @id @default(cuid())
+  userId          String
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId     String
+  workspace       SlackWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  slackUserId     String
+  slackHandle     String?
+  verifiedByEmail String?
+  lastSyncedAt    DateTime       @default(now())
+
+  @@unique([userId, workspaceId])
+  @@unique([workspaceId, slackUserId])
+  @@index([userId])
+}
+
+model SlackDispatchLog {
+  id             String              @id @default(cuid())
+  kind           SlackDispatchKind
+  status         SlackDispatchStatus
+  actorUserId    String?
+  actor          User?               @relation("SlackDispatchActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  targetUserId   String?
+  target         User?               @relation("SlackDispatchTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  workspaceId    String?
+  workspace      SlackWorkspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  channelId      String?
+  channel        SlackChannel?       @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  title          String
+  messagePreview String
+  errorMessage   String?
+  createdAt      DateTime            @default(now())
+
+  @@index([createdAt])
+  @@index([kind, createdAt])
 }
 
 model Session {

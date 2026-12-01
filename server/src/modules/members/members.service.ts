@@ -7,6 +7,7 @@ import {
   type AssignedRoleSummary,
   type AuthUser,
   isAdminRole,
+  type MemberSlackIdentitySummary,
   type UserDepartmentSummary,
   type UserWithRoles,
   userWithRolesInclude,
@@ -145,6 +146,7 @@ export interface MemberRecord {
   createdAt: string
   roles: AssignedRoleSummary[]
   departments: UserDepartmentSummary[]
+  slackIdentities: MemberSlackIdentitySummary[]
 }
 
 export interface DirectoryResponse {
@@ -229,6 +231,17 @@ export function serializeMember(user: UserWithRoles): MemberRecord {
         slug: entry.department.slug,
         name: entry.department.name,
         role: entry.role,
+      })),
+    slackIdentities: user.slackIdentities
+      .filter((entry) => entry.workspace.isActive)
+      .map((entry) => ({
+        id: entry.id,
+        workspaceId: entry.workspaceId,
+        workspaceName: entry.workspace.name,
+        workspaceKind: entry.workspace.kind,
+        slackUserId: entry.slackUserId,
+        slackHandle: entry.slackHandle,
+        canDm: Boolean(entry.workspace.botTokenEnc),
       })),
   }
 }

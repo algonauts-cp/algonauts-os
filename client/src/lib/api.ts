@@ -1,5 +1,8 @@
 export type BaseRole = "SUPER_ADMIN" | "PRESIDENT" | "COORDINATOR" | "MEMBER"
 export type DepartmentMemberRole = "IN_CHARGE" | "JUNIOR"
+export type SlackWorkspaceKind = "CLUB" | "YEAR_BATCH"
+export type SlackDispatchKind = "BROADCAST" | "DIRECT_PING" | "AUDIT_ALERT"
+export type SlackDispatchStatus = "SENT" | "FAILED"
 
 export interface AssignedRoleSummary {
   id: string
@@ -12,6 +15,16 @@ export interface UserDepartmentSummary {
   slug: string
   name: string
   role: DepartmentMemberRole
+}
+
+export interface MemberSlackIdentitySummary {
+  id: string
+  workspaceId: string
+  workspaceName: string
+  workspaceKind: SlackWorkspaceKind
+  slackUserId: string
+  slackHandle: string | null
+  canDm: boolean
 }
 
 export interface PermissionDefinition {
@@ -54,6 +67,7 @@ export interface AuthUser {
   roles: AssignedRoleSummary[]
   permissions: string[]
   departments: UserDepartmentSummary[]
+  slackIdentities: MemberSlackIdentitySummary[]
 }
 
 export interface AuthConfig {
@@ -93,6 +107,7 @@ export interface MemberRecord {
   createdAt: string
   roles: AssignedRoleSummary[]
   departments: UserDepartmentSummary[]
+  slackIdentities: MemberSlackIdentitySummary[]
 }
 
 export interface DirectoryResponse {
@@ -161,6 +176,7 @@ export interface DepartmentMemberRecord {
   graduationYear: number | null
   batch: string | null
   role: DepartmentMemberRole
+  canDmSlack: boolean
   addedAt: string
 }
 
@@ -186,6 +202,70 @@ export interface DepartmentCandidate {
   graduationYear: number | null
   batch: string | null
   baseRole: BaseRole
+}
+
+export interface SlackChannelRecord {
+  id: string
+  workspaceId: string
+  name: string
+  slackChannelId: string | null
+  hasWebhook: boolean
+  purpose: string | null
+  isAuditChannel: boolean
+  isActive: boolean
+}
+
+export interface SlackWorkspaceRecord {
+  id: string
+  slug: string
+  name: string
+  kind: SlackWorkspaceKind
+  slackTeamId: string | null
+  hasBotToken: boolean
+  isActive: boolean
+  identityCount: number
+  channels: SlackChannelRecord[]
+  createdAt: string
+}
+
+export interface RemoteSlackChannel {
+  id: string
+  name: string
+  isPrivate: boolean
+  isMember: boolean
+}
+
+export interface SlackSyncSummary {
+  usersScanned: number
+  workspacesScanned: number
+  linkedCount: number
+  errors: { workspace: string; email: string; error: string }[]
+}
+
+export interface SlackBroadcastResult {
+  sentCount: number
+  failedCount: number
+  results: {
+    channelId: string
+    channelName: string
+    workspaceName: string
+    status: "sent" | "failed"
+    error?: string
+  }[]
+}
+
+export interface SlackDispatchLogRecord {
+  id: string
+  kind: SlackDispatchKind
+  status: SlackDispatchStatus
+  title: string
+  messagePreview: string
+  errorMessage: string | null
+  actor: { id: string; name: string; email: string } | null
+  target: { id: string; name: string; email: string } | null
+  workspace: { id: string; name: string; kind: SlackWorkspaceKind } | null
+  channel: { id: string; name: string } | null
+  createdAt: string
 }
 
 export class ApiError extends Error {
@@ -559,4 +639,140 @@ export async function removeDepartmentMember(
     },
   )
   return data.department
+}
+
+export async function listSlackWorkspaces(
+  signal?: AbortSignal,
+): Promise<{ workspaces: SlackWorkspaceRecord[] }> {
+  return apiFetch<{ workspaces: SlackWorkspaceRecord[] }>(
+    "/api/slack/workspaces",
+    { signal },
+  )
+}
+
+export async function createSlackWorkspace(input: {
+  name: string
+  kind: SlackWorkspaceKind
+  botToken: string | null
+}): Promise<SlackWorkspaceRecord> {
+  const data = await apiFetch<{ workspace: SlackWorkspaceRecord }>(
+    "/api/slack/workspaces",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+  return data.workspace
+}
+
+export async function updateSlackWorkspace(
+  id: string,
+  input: {
+    name?: string
+    kind?: SlackWorkspaceKind
+    botToken?: string | null
+    isActive?: boolean
+  },
+): Promise<SlackWorkspaceRecord> {
+  const data = await apiFetch<{ workspace: SlackWorkspaceRecord }>(
+    `/api/slack/workspaces/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+  return data.workspace
+}
+
+export async function deleteSlackWorkspace(id: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/slack/workspaces/${id}`, {
+    method: "DELETE",
+  })
+}
+
+export async function discoverRemoteSlackChannels(
+  workspaceId: string,
+): Promise<{ channels: RemoteSlackChannel[] }> {
+  return apiFetch<{ channels: RemoteSlackChannel[] }>(
+    `/api/slack/workspaces/${workspaceId}/remote-channels`,
+  )
+}
+
+export async function upsertSlackChannel(
+  workspaceId: string,
+  input: {
+    name: string
+    slackChannelId?: string | null
+    webhookUrl?: string | null
+    purpose?: string | null
+    isAuditChannel?: boolean
+    isActive?: boolean
+  },
+): Promise<SlackChannelRecord> {
+  const data = await apiFetch<{ channel: SlackChannelRecord }>(
+    `/api/slack/workspaces/${workspaceId}/channels`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+  return data.channel
+}
+
+export async function deleteSlackChannel(channelId: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/slack/channels/${channelId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function syncSlackIdentities(
+  userId?: string,
+): Promise<SlackSyncSummary> {
+  return apiFetch<SlackSyncSummary>("/api/slack/sync-identities", {
+    method: "POST",
+    body: JSON.stringify(userId ? { userId } : {}),
+  })
+}
+
+export async function upsertManualSlackIdentity(
+  userId: string,
+  input: { workspaceId: string; slackUserId: string; slackHandle?: string | null },
+): Promise<void> {
+  await apiFetch(`/api/members/${userId}/slack-identity`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function sendDirectSlackPing(input: {
+  targetUserId: string
+  message: string
+  linkUrl?: string | null
+}): Promise<{ workspaceName: string; targetName: string; slackUserId: string }> {
+  return apiFetch("/api/slack/ping", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function broadcastToSlackChannels(input: {
+  channelIds: string[]
+  title: string
+  message: string
+  linkUrl?: string | null
+}): Promise<SlackBroadcastResult> {
+  return apiFetch<SlackBroadcastResult>("/api/slack/broadcast", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function listSlackDispatchLogs(
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<{ logs: SlackDispatchLogRecord[] }> {
+  return apiFetch<{ logs: SlackDispatchLogRecord[] }>(
+    `/api/slack/logs?limit=${limit}`,
+    { signal },
+  )
 }

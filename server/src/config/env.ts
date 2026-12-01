@@ -18,6 +18,7 @@ const envSchema = z
       .default("adypu.edu.in")
       .transform((domain) => domain.replace(/^@+/, "").toLowerCase()),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    APP_ENCRYPTION_KEY: z.string().trim().min(16).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && !data.DATABASE_URL) {
@@ -32,6 +33,13 @@ const envSchema = z
         code: "custom",
         path: ["GOOGLE_CLIENT_ID"],
         message: "GOOGLE_CLIENT_ID is required in production",
+      })
+    }
+    if (data.NODE_ENV === "production" && !data.APP_ENCRYPTION_KEY) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["APP_ENCRYPTION_KEY"],
+        message: "APP_ENCRYPTION_KEY (16+ chars) is required in production",
       })
     }
   })
