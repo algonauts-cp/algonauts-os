@@ -1,12 +1,10 @@
-import crypto from "node:crypto"
 import { type Request, type Response, Router } from "express"
 import { env } from "../../config/env.js"
 import {
-  getSessionCookieOptions,
-  getSessionContext,
-  SESSION_COOKIE_NAME,
-} from "../auth/auth.service.js"
-import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+  authorizeCronOrPermission,
+  getParam,
+  handleRouteError,
+} from "../../lib/route-helpers.js"
 import {
   requireAdmin,
   requireAuth,
@@ -39,24 +37,6 @@ import {
 } from "./meetings.service.js"
 
 export const meetingsRouter = Router()
-
-function isValidCronBearer(req: Request): boolean {
-  if (!env.CRON_SECRET) {
-    return false
-  }
-  const authHeader = req.get("authorization") ?? ""
-  if (!authHeader.startsWith("Bearer ")) {
-    return false
-  }
-  const token = authHeader.slice("Bearer ".length).trim()
-  const expected = env.CRON_SECRET
-  const tokenBuf = Buffer.from(token, "utf8")
-  const expectedBuf = Buffer.from(expected, "utf8")
-  return (
-    tokenBuf.length === expectedBuf.length &&
-    crypto.timingSafeEqual(tokenBuf, expectedBuf)
-  )
-}
 
 function buildMeetingsRedirectUrl(
   query: Record<string, string>,
@@ -129,40 +109,15 @@ meetingsRouter.post(
   "/reminders/dispatch",
   async (req: Request, res: Response, next) => {
     try {
-      if (isValidCronBearer(req)) {
-        const result = await dispatchDueMeetingReminders({ actor: null })
-        res.json(result)
+      const auth = await authorizeCronOrPermission(
+        req,
+        res,
+        "meetings:schedule",
+      )
+      if (!auth.authorized) {
         return
       }
-
-      const rawToken =
-        typeof req.cookies?.[SESSION_COOKIE_NAME] === "string"
-          ? req.cookies[SESSION_COOKIE_NAME]
-          : ""
-
-      if (!rawToken) {
-        res.status(401).json({ error: "Authentication or CRON_SECRET required." })
-        return
-      }
-
-      const context = await getSessionContext(rawToken)
-      if (!context) {
-        res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions())
-        res.status(401).json({ error: "Session expired or invalid." })
-        return
-      }
-
-      const canSchedule =
-        context.user.isAdmin ||
-        context.user.permissions.includes("meetings:schedule")
-      if (!canSchedule) {
-        res.status(403).json({
-          error: "Missing required permission: meetings:schedule",
-        })
-        return
-      }
-
-      const result = await dispatchDueMeetingReminders({ actor: context.user })
+      const result = await dispatchDueMeetingReminders({ actor: auth.actor })
       res.json(result)
     } catch (error) {
       handleRouteError(error, res, next)

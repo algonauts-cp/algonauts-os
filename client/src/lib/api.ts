@@ -11,6 +11,15 @@ export type GoogleCalendarStatus =
   | "SYNCED"
   | "SYNC_FAILED"
   | "CANCELLED"
+export type ContestPlatform =
+  | "CODEFORCES"
+  | "VJUDGE"
+  | "LEETCODE"
+  | "ATCODER"
+  | "CODECHEF"
+  | "OTHER"
+export type ContestStatus = "UPCOMING" | "LIVE" | "COMPLETED" | "CANCELLED"
+export type ContestParticipationSource = "MANUAL" | "CODEFORCES_SYNC"
 
 export interface AssignedRoleSummary {
   id: string
@@ -1069,4 +1078,297 @@ export async function dispatchDueMeetingReminders(): Promise<MeetingReminderDisp
       method: "POST",
     },
   )
+}
+
+export interface CodeforcesProfileStats {
+  rating: number | null
+  maxRating: number | null
+  rankTitle: string | null
+  maxRankTitle: string | null
+  ratingDelta30d: number
+  problemsSolvedTotal: number
+  problemsSolved7d: number
+  problemsSolved30d: number
+  recentRatedContests: number
+  lastOnlineAt: string | null
+  lastSubmissionAt: string | null
+  ratingsSyncedAt: string | null
+  activitySyncedAt: string | null
+  syncError: string | null
+}
+
+export interface LeaderboardEntry {
+  userId: string
+  name: string
+  email: string
+  avatarUrl: string | null
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  clubContestsParticipated: number
+  cfProfile: CodeforcesProfileStats | null
+}
+
+export interface YearGrowthRow {
+  graduationYear: number | null
+  memberCount: number
+  linkedCount: number
+  ratedCount: number
+  avgRating: number | null
+  maxRating: number | null
+  totalSolved30d: number
+}
+
+export interface AcademyLeaderboardResponse {
+  leaderboard: LeaderboardEntry[]
+  summary: {
+    totalActiveMembers: number
+    linkedHandlesCount: number
+    syncedRatingsCount: number
+    ratedMembersCount: number
+    avgRating: number | null
+    highestRating: number | null
+    totalSolved7d: number
+    totalSolved30d: number
+    lastGlobalRatingsSyncAt: string | null
+    lastActivitySyncAt: string | null
+    cronConfigured: boolean
+  }
+  yearBreakdown: YearGrowthRow[]
+  availableYears: number[]
+  availableBatches: string[]
+}
+
+export interface ContestParticipationRecord {
+  userId: string
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  participated: boolean
+  problemsSolved: number
+  upsolvedCount: number
+  rank: number | null
+  ratingDelta: number | null
+  source: ContestParticipationSource
+}
+
+export interface AcademyContestRecord {
+  id: string
+  title: string
+  platform: ContestPlatform
+  externalContestId: string | null
+  contestUrl: string | null
+  editorialUrl: string | null
+  divisionOrTrack: string | null
+  description: string | null
+  startsAt: string
+  endsAt: string
+  timezone: string
+  status: ContestStatus
+  targetYears: number[]
+  problemCount: number | null
+  createdBy: { id: string; name: string; email: string } | null
+  lastCfSyncAt: string | null
+  lastCfSyncError: string | null
+  createdAt: string
+  updatedAt: string
+  myParticipation: {
+    participated: boolean
+    problemsSolved: number
+    upsolvedCount: number
+    rank: number | null
+    ratingDelta: number | null
+    source: ContestParticipationSource
+  } | null
+  counts: {
+    recordedRows: number
+    participatedCount: number
+    totalProblemsSolved: number
+    totalUpsolved: number
+  }
+  participations: ContestParticipationRecord[]
+}
+
+export interface AcademyOptionsResponse {
+  members: Array<{
+    id: string
+    name: string
+    email: string
+    graduationYear: number | null
+    batch: string | null
+    cfHandle: string | null
+  }>
+  availableYears: number[]
+  slackChannels: Array<{
+    id: string
+    name: string
+    workspaceId: string
+    workspaceName: string
+    workspaceKind: SlackWorkspaceKind
+  }>
+}
+
+export async function getAcademyLeaderboard(
+  params?: {
+    graduationYear?: number | null
+    batch?: string | null
+    sort?: string
+    search?: string
+  },
+  signal?: AbortSignal,
+): Promise<AcademyLeaderboardResponse> {
+  const qs = new URLSearchParams()
+  if (params?.graduationYear !== undefined && params.graduationYear !== null) {
+    qs.set("graduationYear", String(params.graduationYear))
+  }
+  if (params?.batch) {
+    qs.set("batch", params.batch)
+  }
+  if (params?.sort) {
+    qs.set("sort", params.sort)
+  }
+  if (params?.search?.trim()) {
+    qs.set("search", params.search.trim())
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return apiFetch<AcademyLeaderboardResponse>(
+    `/api/academy/leaderboard${suffix}`,
+    { signal },
+  )
+}
+
+export async function syncSelfCodeforces(): Promise<{
+  profile: CodeforcesProfileStats & { handle: string }
+}> {
+  return apiFetch("/api/academy/codeforces/sync-self", { method: "POST" })
+}
+
+export async function syncCodeforcesRatings(): Promise<{
+  totalHandles: number
+  syncedCount: number
+  errorCount: number
+  errors: Array<{ userId: string; handle: string; error: string }>
+}> {
+  return apiFetch("/api/academy/codeforces/sync-ratings", { method: "POST" })
+}
+
+export async function syncCodeforcesActivityBatch(input?: {
+  graduationYear?: number | null
+  userId?: string | null
+  limit?: number
+}): Promise<{
+  attemptedCount: number
+  syncedCount: number
+  errorCount: number
+}> {
+  return apiFetch("/api/academy/codeforces/sync-activity", {
+    method: "POST",
+    body: JSON.stringify(input ?? {}),
+  })
+}
+
+export async function getAcademyOptions(
+  signal?: AbortSignal,
+): Promise<AcademyOptionsResponse> {
+  return apiFetch<AcademyOptionsResponse>("/api/academy/options", { signal })
+}
+
+export async function listAcademyContests(
+  filter: "all" | "upcoming" | "completed" = "all",
+  signal?: AbortSignal,
+): Promise<{ contests: AcademyContestRecord[] }> {
+  return apiFetch<{ contests: AcademyContestRecord[] }>(
+    `/api/academy/contests?filter=${filter}`,
+    { signal },
+  )
+}
+
+export async function createAcademyContest(input: {
+  title: string
+  platform: ContestPlatform
+  externalContestId?: string | null
+  contestUrl?: string | null
+  editorialUrl?: string | null
+  divisionOrTrack?: string | null
+  description?: string | null
+  startsAt: string
+  endsAt: string
+  timezone: string
+  status?: "UPCOMING" | "LIVE" | "COMPLETED"
+  targetYears?: number[]
+  problemCount?: number | null
+}): Promise<{ contest: AcademyContestRecord }> {
+  return apiFetch("/api/academy/contests", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateAcademyContest(
+  contestId: string,
+  input: {
+    title?: string
+    platform?: ContestPlatform
+    externalContestId?: string | null
+    contestUrl?: string | null
+    editorialUrl?: string | null
+    divisionOrTrack?: string | null
+    description?: string | null
+    startsAt?: string
+    endsAt?: string
+    timezone?: string
+    status?: ContestStatus
+    targetYears?: number[]
+    problemCount?: number | null
+  },
+): Promise<{ contest: AcademyContestRecord }> {
+  return apiFetch(`/api/academy/contests/${contestId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function upsertContestParticipations(
+  contestId: string,
+  updates: Array<{
+    userId: string
+    participated: boolean
+    problemsSolved: number
+    upsolvedCount: number
+    rank?: number | null
+    ratingDelta?: number | null
+  }>,
+): Promise<{ contest: AcademyContestRecord }> {
+  return apiFetch(`/api/academy/contests/${contestId}/participation`, {
+    method: "PUT",
+    body: JSON.stringify({ updates }),
+  })
+}
+
+export async function syncContestCodeforcesStandings(
+  contestId: string,
+): Promise<{
+  contest: AcademyContestRecord
+  matchedMembersCount: number
+  handleErrors: Array<{ handle: string; error: string }>
+}> {
+  return apiFetch(`/api/academy/contests/${contestId}/sync-codeforces`, {
+    method: "POST",
+  })
+}
+
+export async function announceContestOnSlack(
+  contestId: string,
+  input: {
+    channelIds: string[]
+    customNote?: string | null
+    includeTopPerformers?: boolean
+  },
+): Promise<SlackBroadcastResult> {
+  return apiFetch(`/api/academy/contests/${contestId}/announce`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
 }

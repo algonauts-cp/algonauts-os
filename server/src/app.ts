@@ -11,6 +11,7 @@ import express, {
 import helmet from "helmet"
 import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
+import { academyRouter } from "./modules/academy/academy.routes.js"
 import { auditRouter } from "./modules/audit/audit.routes.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
@@ -82,6 +83,7 @@ export function createApp() {
   app.use("/api/roles", rolesRouter)
   app.use("/api/departments", departmentsRouter)
   app.use("/api/meetings", meetingsRouter)
+  app.use("/api/academy", academyRouter)
   app.use("/api/slack", slackRouter)
   app.use("/api/audit-logs", auditRouter)
 
