@@ -1,9 +1,15 @@
 import { z } from "zod"
 import { env } from "../../config/env.js"
-import { BaseRole, type Prisma, type User } from "../../generated/prisma/client.js"
+import { BaseRole, type Prisma } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
-import { type AuthUser, isAdminRole } from "../auth/auth.service.js"
+import {
+  type AssignedRoleSummary,
+  type AuthUser,
+  isAdminRole,
+  type UserWithRoles,
+  userWithRolesInclude,
+} from "../auth/auth.service.js"
 import { parseCsvRows } from "./csv.js"
 
 const ADMIN_ROLES: BaseRole[] = [
@@ -136,6 +142,7 @@ export interface MemberRecord {
   linkedinUrl: string | null
   lastLoginAt: string | null
   createdAt: string
+  roles: AssignedRoleSummary[]
 }
 
 export interface DirectoryResponse {
@@ -189,7 +196,7 @@ function normalizeHandle(value: string | null | undefined): string | null {
   return normalized.startsWith("@") ? normalized.slice(1) : normalized
 }
 
-export function serializeMember(user: User): MemberRecord {
+export function serializeMember(user: UserWithRoles): MemberRecord {
   return {
     id: user.id,
     name: user.name,
@@ -208,6 +215,11 @@ export function serializeMember(user: User): MemberRecord {
     linkedinUrl: user.linkedinUrl,
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     createdAt: user.createdAt.toISOString(),
+    roles: user.userRoles.map((entry) => ({
+      id: entry.role.id,
+      slug: entry.role.slug,
+      name: entry.role.name,
+    })),
   }
 }
 
@@ -311,6 +323,7 @@ export async function listMembers(params: {
     await Promise.all([
       prisma.user.findMany({
         where,
+        include: userWithRolesInclude,
         orderBy: [{ isActive: "desc" }, { name: "asc" }],
       }),
       prisma.user.count({ where: { isActive: true } }),
@@ -382,6 +395,7 @@ export async function updateSelfProfile(params: {
           ? { linkedinUrl: normalizeOptionalText(params.input.linkedinUrl) }
           : {}),
       },
+      include: userWithRolesInclude,
     })
 
     await tx.auditLog.create({
@@ -430,6 +444,7 @@ export async function createMember(params: {
         batch: normalizeOptionalText(params.input.batch),
         cfHandle: normalizeHandle(params.input.cfHandle),
       },
+      include: userWithRolesInclude,
     })
 
     await tx.auditLog.create({
@@ -535,6 +550,7 @@ export async function updateMember(params: {
           ? { linkedinUrl: normalizeOptionalText(params.input.linkedinUrl) }
           : {}),
       },
+      include: userWithRolesInclude,
     })
 
     await tx.auditLog.create({
@@ -594,6 +610,7 @@ export async function updateMemberStatus(params: {
     const saved = await tx.user.update({
       where: { id: target.id },
       data: { isActive: params.isActive },
+      include: userWithRolesInclude,
     })
 
     if (!params.isActive) {
@@ -895,7 +912,7 @@ export async function commitMemberCsvImport(params: {
   const prisma = requirePrismaClient()
 
   const createdUsers = await prisma.$transaction(async (tx) => {
-    const inserted: User[] = []
+    const inserted: UserWithRoles[] = []
     for (const row of validRows) {
       const user = await tx.user.create({
         data: {
@@ -908,6 +925,7 @@ export async function commitMemberCsvImport(params: {
           batch: row.batch,
           cfHandle: row.cfHandle,
         },
+        include: userWithRolesInclude,
       })
       inserted.push(user)
     }

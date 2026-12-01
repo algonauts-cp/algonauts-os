@@ -10,8 +10,9 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev && prisma generate",
+    "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsx src/scripts/seed-roles.ts",
     "admin:bootstrap": "tsx src/scripts/bootstrap-admins.ts"
   },
   "dependencies": {

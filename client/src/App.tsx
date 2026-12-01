@@ -62,6 +62,16 @@ function App() {
     setSession({ kind: "unauthenticated", config })
   }, [])
 
+  const handleRefreshCurrentUser = useCallback(async () => {
+    const user = await getCurrentUser()
+    if (user) {
+      setSession({ kind: "authenticated", user })
+    } else {
+      const config = await getAuthConfig()
+      setSession({ kind: "unauthenticated", config })
+    }
+  }, [])
+
   const handleUserSynced = useCallback((member: MemberRecord) => {
     setSession((prev) => {
       if (prev.kind !== "authenticated") {
@@ -83,6 +93,7 @@ function App() {
           codechefHandle: member.codechefHandle,
           githubHandle: member.githubHandle,
           linkedinUrl: member.linkedinUrl,
+          roles: member.roles,
         },
       }
     })
@@ -122,6 +133,7 @@ function App() {
     <WorkspaceShell
       user={session.user}
       onUserSynced={handleUserSynced}
+      onRefreshCurrentUser={handleRefreshCurrentUser}
       onLogout={handleLogout}
     />
   )

@@ -1,13 +1,24 @@
 import crypto from "node:crypto"
 import { OAuth2Client } from "google-auth-library"
 import { env } from "../../config/env.js"
-import { BaseRole, type User } from "../../generated/prisma/client.js"
+import { BaseRole, type Prisma } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
+import {
+  isTopAdminRole,
+  type PermissionKey,
+  resolveEffectivePermissions,
+} from "../roles/permissions.js"
 
 export const SESSION_COOKIE_NAME = "algonauts_session"
 
 const oauthClient = new OAuth2Client()
+
+export interface AssignedRoleSummary {
+  id: string
+  slug: string
+  name: string
+}
 
 export interface AuthUser {
   id: string
@@ -26,26 +37,54 @@ export interface AuthUser {
   githubHandle: string | null
   linkedinUrl: string | null
   lastLoginAt: string | null
+  roles: AssignedRoleSummary[]
+  permissions: PermissionKey[]
 }
+
+export const userWithRolesInclude = {
+  userRoles: {
+    include: {
+      role: {
+        include: {
+          permissions: {
+            select: { permissionKey: true },
+          },
+        },
+      },
+    },
+    orderBy: {
+      role: { name: "asc" as const },
+    },
+  },
+} satisfies Prisma.UserInclude
+
+export type UserWithRoles = Prisma.UserGetPayload<{
+  include: typeof userWithRolesInclude
+}>
 
 export const AuthHttpError = HttpError
 
 export function isAdminRole(role: BaseRole): boolean {
-  return (
-    role === BaseRole.SUPER_ADMIN ||
-    role === BaseRole.PRESIDENT ||
-    role === BaseRole.COORDINATOR
-  )
+  return isTopAdminRole(role)
 }
 
-export function serializeAuthUser(user: User): AuthUser {
+export function serializeAuthUser(user: UserWithRoles): AuthUser {
+  const roles: AssignedRoleSummary[] = user.userRoles.map((entry) => ({
+    id: entry.role.id,
+    slug: entry.role.slug,
+    name: entry.role.name,
+  }))
+  const rawPermissions = user.userRoles.flatMap((entry) =>
+    entry.role.permissions.map((perm) => perm.permissionKey),
+  )
+
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     avatarUrl: user.avatarUrl,
     baseRole: user.baseRole,
-    isAdmin: isAdminRole(user.baseRole),
+    isAdmin: isTopAdminRole(user.baseRole),
     allowPersonalEmail: user.allowPersonalEmail,
     isActive: user.isActive,
     graduationYear: user.graduationYear,
@@ -56,6 +95,8 @@ export function serializeAuthUser(user: User): AuthUser {
     githubHandle: user.githubHandle,
     linkedinUrl: user.linkedinUrl,
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
+    roles,
+    permissions: resolveEffectivePermissions(user.baseRole, rawPermissions),
   }
 }
 
@@ -187,6 +228,7 @@ export async function verifyGoogleLogin(params: {
         avatarUrl: payload.picture ?? user.avatarUrl,
         lastLoginAt: new Date(),
       },
+      include: userWithRolesInclude,
     })
 
     await tx.session.create({
@@ -231,7 +273,11 @@ export async function getSessionContext(
   const tokenHash = hashSessionToken(rawToken)
   const session = await prisma.session.findUnique({
     where: { tokenHash },
-    include: { user: true },
+    include: {
+      user: {
+        include: userWithRolesInclude,
+      },
+    },
   })
 
   if (!session) {

@@ -34,12 +34,54 @@ model User {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  sessions        Session[]
-  actorAuditLogs  AuditLog[] @relation("AuditActor")
-  targetAuditLogs AuditLog[] @relation("AuditTarget")
+  sessions          Session[]
+  actorAuditLogs    AuditLog[] @relation("AuditActor")
+  targetAuditLogs   AuditLog[] @relation("AuditTarget")
+  userRoles         UserRole[] @relation("UserAssignedRoles")
+  assignedUserRoles UserRole[] @relation("UserAssignedBy")
+  createdRoles      Role[]     @relation("RoleCreatedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
+}
+
+model Role {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String   @unique
+  description     String?
+  createdByUserId String?
+  createdBy       User?    @relation("RoleCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  permissions RolePermission[]
+  userRoles   UserRole[]
+}
+
+model RolePermission {
+  id            String @id @default(cuid())
+  roleId        String
+  role          Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionKey String
+
+  @@unique([roleId, permissionKey])
+  @@index([permissionKey])
+}
+
+model UserRole {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation("UserAssignedRoles", fields: [userId], references: [id], onDelete: Cascade)
+  roleId           String
+  role             Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedByUserId String?
+  assignedBy       User?    @relation("UserAssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
+  assignedAt       DateTime @default(now())
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
 }
 
 model Session {
