@@ -8,6 +8,7 @@ const CATEGORY_PREFIX_MAP: Record<string, string> = {
   members: "MEMBER",
   roles: "ROLE_",
   departments: "DEPARTMENT_",
+  meetings: "MEETING_",
   slack: "SLACK_",
 }
 

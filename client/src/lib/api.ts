@@ -3,6 +3,14 @@ export type DepartmentMemberRole = "IN_CHARGE" | "JUNIOR"
 export type SlackWorkspaceKind = "CLUB" | "YEAR_BATCH"
 export type SlackDispatchKind = "BROADCAST" | "DIRECT_PING" | "AUDIT_ALERT"
 export type SlackDispatchStatus = "SENT" | "FAILED"
+export type MeetingAudienceKind = "CLUB_WIDE" | "DEPARTMENT" | "CUSTOM"
+export type MeetingStatus = "SCHEDULED" | "COMPLETED" | "CANCELLED"
+export type MeetingRsvpStatus = "INVITED" | "GOING" | "MAYBE" | "DECLINED"
+export type GoogleCalendarStatus =
+  | "LOCAL_ONLY"
+  | "SYNCED"
+  | "SYNC_FAILED"
+  | "CANCELLED"
 
 export interface AssignedRoleSummary {
   id: string
@@ -774,5 +782,291 @@ export async function listSlackDispatchLogs(
   return apiFetch<{ logs: SlackDispatchLogRecord[] }>(
     `/api/slack/logs?limit=${limit}`,
     { signal },
+  )
+}
+
+export interface GoogleCalendarIntegrationStatus {
+  oauthConfigured: boolean
+  redirectUri: string
+  clubEmailHint: string
+  cronConfigured: boolean
+  connected: boolean
+  connection: {
+    id: string
+    accountEmail: string
+    accountName: string | null
+    calendarId: string
+    scopes: string | null
+    connectedBy: { id: string; name: string; email: string } | null
+    lastSyncedAt: string | null
+    lastError: string | null
+    updatedAt: string
+  } | null
+}
+
+export interface GoogleCalendarSummary {
+  id: string
+  summary: string
+  primary: boolean
+  timeZone: string | null
+}
+
+export interface MeetingAttendeeRecord {
+  userId: string
+  name: string
+  email: string
+  avatarUrl: string | null
+  graduationYear: number | null
+  batch: string | null
+  rsvpStatus: MeetingRsvpStatus
+  attended: boolean
+  respondedAt: string | null
+}
+
+export interface MeetingRecord {
+  id: string
+  title: string
+  description: string | null
+  agenda: string | null
+  status: MeetingStatus
+  audienceKind: MeetingAudienceKind
+  departmentId: string | null
+  department: { id: string; slug: string; name: string } | null
+  startsAt: string
+  endsAt: string
+  timezone: string
+  location: string | null
+  meetUrl: string | null
+  googleCalendarEventId: string | null
+  googleCalendarHtmlLink: string | null
+  googleCalendarId: string | null
+  googleSyncStatus: GoogleCalendarStatus
+  googleSyncError: string | null
+  reminderChannelIds: string[]
+  reminder24hSentAt: string | null
+  reminder1hSentAt: string | null
+  notesSummary: string | null
+  createdBy: { id: string; name: string; email: string } | null
+  createdAt: string
+  updatedAt: string
+  myRsvp: MeetingRsvpStatus | null
+  counts: {
+    total: number
+    invited: number
+    going: number
+    maybe: number
+    declined: number
+    attended: number
+  }
+  attendees: MeetingAttendeeRecord[]
+}
+
+export interface MeetingSchedulerOptions {
+  departments: Array<{ id: string; slug: string; name: string }>
+  members: Array<{
+    id: string
+    name: string
+    email: string
+    graduationYear: number | null
+    batch: string | null
+  }>
+  slackChannels: Array<{
+    id: string
+    name: string
+    purpose: string | null
+    workspaceId: string
+    workspaceName: string
+    workspaceKind: SlackWorkspaceKind
+  }>
+}
+
+export interface MeetingMutationResult {
+  meeting: MeetingRecord
+  syncWarning: string | null
+}
+
+export interface MeetingReminderDispatchResult {
+  checkedAt: string
+  processedCount: number
+  processed: Array<{
+    meetingId: string
+    title: string
+    window: "1h" | "24h"
+    sentCount: number
+    failedCount: number
+  }>
+}
+
+export async function getGoogleCalendarStatus(
+  signal?: AbortSignal,
+): Promise<GoogleCalendarIntegrationStatus> {
+  return apiFetch<GoogleCalendarIntegrationStatus>(
+    "/api/meetings/google/status",
+    { signal },
+  )
+}
+
+export async function getGoogleCalendarAuthUrl(): Promise<{
+  authUrl: string
+  redirectUri: string
+}> {
+  return apiFetch<{ authUrl: string; redirectUri: string }>(
+    "/api/meetings/google/auth-url",
+  )
+}
+
+export async function listGoogleCalendars(): Promise<{
+  selectedCalendarId: string
+  calendars: GoogleCalendarSummary[]
+}> {
+  return apiFetch("/api/meetings/google/calendars")
+}
+
+export async function selectGoogleCalendar(
+  calendarId: string,
+): Promise<GoogleCalendarIntegrationStatus> {
+  return apiFetch<GoogleCalendarIntegrationStatus>(
+    "/api/meetings/google/calendar",
+    {
+      method: "PATCH",
+      body: JSON.stringify({ calendarId }),
+    },
+  )
+}
+
+export async function disconnectGoogleCalendar(): Promise<void> {
+  await apiFetch<{ ok: boolean }>("/api/meetings/google/connection", {
+    method: "DELETE",
+  })
+}
+
+export async function getMeetingSchedulerOptions(
+  signal?: AbortSignal,
+): Promise<MeetingSchedulerOptions> {
+  return apiFetch<MeetingSchedulerOptions>("/api/meetings/options", { signal })
+}
+
+export async function listMeetings(
+  filter: "upcoming" | "past" | "all" = "upcoming",
+  signal?: AbortSignal,
+): Promise<{ meetings: MeetingRecord[] }> {
+  return apiFetch<{ meetings: MeetingRecord[] }>(
+    `/api/meetings?filter=${filter}`,
+    { signal },
+  )
+}
+
+export async function createMeeting(input: {
+  title: string
+  description?: string | null
+  agenda?: string | null
+  audienceKind: MeetingAudienceKind
+  departmentId?: string | null
+  attendeeIds?: string[]
+  startsAt: string
+  endsAt: string
+  timezone: string
+  location?: string | null
+  meetUrl?: string | null
+  syncToGoogle?: boolean
+  sendGoogleInvites?: boolean
+  reminderChannelIds?: string[]
+}): Promise<MeetingMutationResult> {
+  return apiFetch<MeetingMutationResult>("/api/meetings", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateMeeting(
+  meetingId: string,
+  input: {
+    title?: string
+    description?: string | null
+    agenda?: string | null
+    notesSummary?: string | null
+    status?: "SCHEDULED" | "COMPLETED"
+    audienceKind?: MeetingAudienceKind
+    departmentId?: string | null
+    attendeeIds?: string[]
+    startsAt?: string
+    endsAt?: string
+    timezone?: string
+    location?: string | null
+    meetUrl?: string | null
+    syncToGoogle?: boolean
+    sendGoogleInvites?: boolean
+    reminderChannelIds?: string[]
+  },
+): Promise<MeetingMutationResult> {
+  return apiFetch<MeetingMutationResult>(`/api/meetings/${meetingId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function cancelMeeting(
+  meetingId: string,
+): Promise<MeetingMutationResult> {
+  return apiFetch<MeetingMutationResult>(`/api/meetings/${meetingId}/cancel`, {
+    method: "POST",
+  })
+}
+
+export async function syncMeetingToGoogle(
+  meetingId: string,
+  sendGoogleInvites = true,
+): Promise<MeetingMutationResult> {
+  return apiFetch<MeetingMutationResult>(
+    `/api/meetings/${meetingId}/sync-google`,
+    {
+      method: "POST",
+      body: JSON.stringify({ sendGoogleInvites }),
+    },
+  )
+}
+
+export async function rsvpToMeeting(
+  meetingId: string,
+  rsvpStatus: "GOING" | "MAYBE" | "DECLINED",
+): Promise<{ meeting: MeetingRecord }> {
+  return apiFetch<{ meeting: MeetingRecord }>(`/api/meetings/${meetingId}/rsvp`, {
+    method: "POST",
+    body: JSON.stringify({ rsvpStatus }),
+  })
+}
+
+export async function updateMeetingAttendance(
+  meetingId: string,
+  updates: Array<{ userId: string; attended: boolean }>,
+): Promise<{ meeting: MeetingRecord }> {
+  return apiFetch<{ meeting: MeetingRecord }>(
+    `/api/meetings/${meetingId}/attendance`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ updates }),
+    },
+  )
+}
+
+export async function announceMeetingOnSlack(
+  meetingId: string,
+  input: { channelIds: string[]; customNote?: string | null },
+): Promise<SlackBroadcastResult> {
+  return apiFetch<SlackBroadcastResult>(
+    `/api/meetings/${meetingId}/announce`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function dispatchDueMeetingReminders(): Promise<MeetingReminderDispatchResult> {
+  return apiFetch<MeetingReminderDispatchResult>(
+    "/api/meetings/reminders/dispatch",
+    {
+      method: "POST",
+    },
   )
 }
