@@ -293,6 +293,25 @@ enum FormVisibility {
   CLUB_ONLY
 }
 
+enum MailProviderType {
+  DRY_RUN
+  GMAIL_OAUTH
+  BREVO
+  RESEND
+}
+
+enum MailDispatchKind {
+  BLAST
+  TRANSACTIONAL
+  TEST
+}
+
+enum MailDispatchStatus {
+  SENT
+  DRY_RUN
+  FAILED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -360,6 +379,9 @@ model User {
   createdAiInsightReports   AiInsightReport[]          @relation("AiInsightCreatedBy")
   createdForms              ClubForm[]                 @relation("ClubFormCreatedBy")
   formSubmissions           ClubFormSubmission[]       @relation("ClubFormSubmittedBy")
+  updatedMailSettings       MailProviderSetting[]      @relation("MailSettingUpdatedBy")
+  createdMailTemplates      MailTemplate[]             @relation("MailTemplateCreatedBy")
+  mailDispatches            MailDispatchLog[]          @relation("MailDispatchActor")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -802,6 +824,7 @@ model Event {
   incidents        EventIncident[]
   insightReports   AiInsightReport[]
   forms            ClubForm[]
+  mailDispatches   MailDispatchLog[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -1094,8 +1117,9 @@ model ClubForm {
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
-  fields      ClubFormField[]
-  submissions ClubFormSubmission[]
+  fields         ClubFormField[]
+  submissions    ClubFormSubmission[]
+  mailDispatches MailDispatchLog[]
 
   @@index([status, updatedAt])
   @@index([eventId])
@@ -1137,4 +1161,57 @@ model ClubFormSubmission {
 
   @@index([formId, createdAt])
   @@index([formId, submitterEmail])
+}
+
+model MailProviderSetting {
+  id                        String           @id @default("default")
+  provider                  MailProviderType @default(DRY_RUN)
+  senderName                String           @default("Algonauts Programming Club")
+  senderEmail               String           @default("algonautscp@gmail.com")
+  replyToEmail              String?
+  apiKeyEnc                 String?
+  gmailAccountEmail         String?
+  gmailRefreshTokenEnc      String?
+  gmailAccessTokenEnc       String?
+  gmailAccessTokenExpiresAt DateTime?
+  autoSendFormPasses        Boolean          @default(true)
+  updatedByUserId           String?
+  updatedBy                 User?            @relation("MailSettingUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  updatedAt                 DateTime         @updatedAt
+}
+
+model MailTemplate {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  subject         String
+  bodyMarkdown    String
+  createdByUserId String?
+  createdBy       User?    @relation("MailTemplateCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model MailDispatchLog {
+  id              String             @id @default(cuid())
+  kind            MailDispatchKind   @default(BLAST)
+  status          MailDispatchStatus
+  provider        MailProviderType
+  actorUserId     String?
+  actor           User?              @relation("MailDispatchActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  eventId         String?
+  event           Event?             @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  formId          String?
+  form            ClubForm?          @relation(fields: [formId], references: [id], onDelete: SetNull)
+  subject         String
+  audienceSummary String
+  recipientCount  Int
+  sentCount       Int
+  failedCount     Int
+  recipientSample Json
+  errorMessage    String?
+  createdAt       DateTime           @default(now())
+
+  @@index([createdAt])
+  @@index([kind, createdAt])
 }

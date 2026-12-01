@@ -1,12 +1,14 @@
-import crypto from "node:crypto"
-import { OAuth2Client } from "google-auth-library"
 import { env } from "../../config/env.js"
-import { signSignedState, verifySignedState } from "../../lib/crypto.js"
-import { HttpError } from "../../lib/http-error.js"
+import {
+  createSignedGoogleOAuthUrl,
+  exchangeGoogleCodeForProfile,
+  fetchGoogleWithTimeout as fetchWithTimeout,
+  isGoogleOAuthConfigured,
+  refreshGoogleOAuthAccessToken,
+  verifySignedGoogleOAuthState,
+} from "../../lib/google-oauth.js"
 
 const GOOGLE_CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
-const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-const REQUEST_TIMEOUT_MS = 12_000
 
 const CALENDAR_OAUTH_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
@@ -15,13 +17,6 @@ const CALENDAR_OAUTH_SCOPES = [
   "email",
   "profile",
 ]
-
-interface GoogleOAuthStatePayload extends Record<string, unknown> {
-  purpose: string
-  actorUserId: string
-  nonce: string
-  exp: number
-}
 
 interface GoogleCalendarEntryPoint {
   entryPointType?: string
@@ -45,7 +40,7 @@ export interface GoogleCalendarSummary {
 }
 
 export function isGoogleCalendarOAuthConfigured(): boolean {
-  return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
+  return isGoogleOAuthConfigured()
 }
 
 export function getGoogleOAuthRedirectUri(): string {
@@ -55,157 +50,38 @@ export function getGoogleOAuthRedirectUri(): string {
   return `${env.CLIENT_ORIGIN.replace(/\/+$/, "")}/api/meetings/google/callback`
 }
 
-function createOAuthClient(): OAuth2Client {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-    throw new HttpError(
-      400,
-      "Google Calendar OAuth requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server/.env.",
-    )
-  }
-  return new OAuth2Client(
-    env.GOOGLE_CLIENT_ID,
-    env.GOOGLE_CLIENT_SECRET,
-    getGoogleOAuthRedirectUri(),
-  )
-}
-
 export function createGoogleCalendarAuthUrl(actorUserId: string): string {
-  const client = createOAuthClient()
-  const state = signSignedState({
-    purpose: "google_calendar_oauth",
+  return createSignedGoogleOAuthUrl({
     actorUserId,
-    nonce: crypto.randomUUID(),
-    exp: Date.now() + 10 * 60_000,
-  })
-
-  return client.generateAuthUrl({
-    access_type: "offline",
-    prompt: "consent select_account",
-    include_granted_scopes: true,
-    login_hint: env.GOOGLE_CALENDAR_CLUB_EMAIL,
-    scope: CALENDAR_OAUTH_SCOPES,
-    state,
+    purpose: "google_calendar_oauth",
+    redirectUri: getGoogleOAuthRedirectUri(),
+    scopes: CALENDAR_OAUTH_SCOPES,
+    loginHint: env.GOOGLE_CALENDAR_CLUB_EMAIL,
   })
 }
 
 export function verifyGoogleCalendarOAuthState(
   token: string,
 ): { actorUserId: string } | null {
-  const parsed = verifySignedState<GoogleOAuthStatePayload>(token)
-  if (!parsed) {
-    return null
-  }
-  if (
-    parsed.purpose !== "google_calendar_oauth" ||
-    typeof parsed.actorUserId !== "string" ||
-    !parsed.actorUserId ||
-    typeof parsed.exp !== "number" ||
-    parsed.exp <= Date.now()
-  ) {
-    return null
-  }
-  return { actorUserId: parsed.actorUserId }
+  return verifySignedGoogleOAuthState(token, "google_calendar_oauth")
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-): Promise<globalThis.Response> {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
-  try {
-    return await fetch(url, { ...init, signal: controller.signal })
-  } finally {
-    clearTimeout(timeout)
-  }
-}
-
-export async function exchangeGoogleCalendarAuthCode(code: string): Promise<{
-  email: string
-  name: string | null
-  refreshToken: string | null
-  accessToken: string | null
-  accessTokenExpiresAt: Date | null
-  scope: string | null
-}> {
-  const client = createOAuthClient()
-  const { tokens } = await client.getToken(code)
-  const accessToken = tokens.access_token ?? null
-
-  if (!accessToken) {
-    throw new Error("Google OAuth did not return an access token.")
-  }
-
-  const profileRes = await fetchWithTimeout(GOOGLE_USERINFO_URL, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+export async function exchangeGoogleCalendarAuthCode(code: string) {
+  return exchangeGoogleCodeForProfile({
+    code,
+    redirectUri: getGoogleOAuthRedirectUri(),
   })
-  if (!profileRes.ok) {
-    throw new Error(`Failed to fetch connected Google profile (${profileRes.status}).`)
-  }
-
-  const profile = (await profileRes.json()) as {
-    email?: string
-    name?: string
-    email_verified?: boolean
-  }
-
-  if (!profile.email || !profile.email_verified) {
-    throw new Error("Connected Google account does not have a verified email.")
-  }
-
-  return {
-    email: profile.email.trim().toLowerCase(),
-    name: profile.name?.trim() || null,
-    refreshToken: tokens.refresh_token ?? null,
-    accessToken,
-    accessTokenExpiresAt: tokens.expiry_date
-      ? new Date(tokens.expiry_date)
-      : null,
-    scope: tokens.scope ?? null,
-  }
 }
 
 export async function resolveGoogleAccessToken(params: {
   refreshToken: string
   accessToken: string | null
   accessTokenExpiresAt: Date | null
-}): Promise<{
-  accessToken: string
-  accessTokenExpiresAt: Date | null
-  refreshed: boolean
-}> {
-  const nowPlusBuffer = Date.now() + 90_000
-  if (
-    params.accessToken &&
-    params.accessTokenExpiresAt &&
-    params.accessTokenExpiresAt.getTime() > nowPlusBuffer
-  ) {
-    return {
-      accessToken: params.accessToken,
-      accessTokenExpiresAt: params.accessTokenExpiresAt,
-      refreshed: false,
-    }
-  }
-
-  const client = createOAuthClient()
-  client.setCredentials({ refresh_token: params.refreshToken })
-  const tokenResult = await client.getAccessToken()
-  const freshToken = tokenResult.token ?? null
-  if (!freshToken) {
-    throw new Error(
-      "Could not refresh Google access token. Reconnect the club Google account.",
-    )
-  }
-
-  const expiryMs = client.credentials.expiry_date
-  return {
-    accessToken: freshToken,
-    accessTokenExpiresAt:
-      typeof expiryMs === "number"
-        ? new Date(expiryMs)
-        : new Date(Date.now() + 50 * 60_000),
-    refreshed: true,
-  }
+}) {
+  return refreshGoogleOAuthAccessToken({
+    redirectUri: getGoogleOAuthRedirectUri(),
+    ...params,
+  })
 }
 
 async function parseGoogleApiError(res: globalThis.Response): Promise<string> {

@@ -110,6 +110,15 @@ export const PERMISSION_CATALOG = [
     isSensitive: true,
   },
   {
+    key: "mail:send",
+    label: "Send Club Emails & Blasts",
+    category: "Communication",
+    description:
+      "Send filtered announcement blasts, test emails, and manage reusable mail templates.",
+    adminOnly: false,
+    isSensitive: true,
+  },
+  {
     key: "audit:view",
     label: "View Audit Logs",
     category: "Governance",

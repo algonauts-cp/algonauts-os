@@ -16,6 +16,7 @@ import {
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
+import { sendAutomatedPassConfirmation } from "../mail/mail.service.js"
 import { parseCsvRows } from "../members/csv.js"
 import { notifyCoordinatorAuditChannels } from "../slack/slack.service.js"
 
@@ -627,7 +628,7 @@ export async function registerEventParticipant(params: {
     )
   }
 
-  await prisma.$transaction(async (tx) => {
+  const createdPassCode = await prisma.$transaction(async (tx) => {
     const existingCodes = await tx.eventCheckin.findMany({
       where: { eventId: params.eventId },
       select: { passCode: true },
@@ -687,6 +688,16 @@ export async function registerEventParticipant(params: {
         },
       },
     })
+
+    return passCode
+  })
+
+  await sendAutomatedPassConfirmation({
+    recipientName: params.input.participantName.trim(),
+    recipientEmail: emailNormalized,
+    eventId: params.eventId,
+    passCode: createdPassCode,
+    triggerSource: "DESK_REGISTER",
   })
 
   return getEventExecutionWorkspace(params)

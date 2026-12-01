@@ -14,6 +14,7 @@ import {
   formatPassCode,
   getNextPassCodeNumber,
 } from "../execution/execution.service.js"
+import { sendAutomatedPassConfirmation } from "../mail/mail.service.js"
 import { buildCsvDocument } from "../members/csv.js"
 
 const FORM_STATUS_VALUES = [
@@ -1223,6 +1224,18 @@ export async function submitPublicForm(params: {
 
     return { submission, passCode, syncedCheckinId }
   })
+
+  if (identity.participantEmail) {
+    await sendAutomatedPassConfirmation({
+      recipientName: identity.participantName,
+      recipientEmail: identity.participantEmail,
+      eventId: form.eventId,
+      formId: form.id,
+      formTitle: form.title,
+      passCode: outcome.passCode,
+      triggerSource: "FORM_SUBMIT",
+    })
+  }
 
   return {
     submission: {
