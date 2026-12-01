@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { PublicFormView } from "@/components/public-form-view"
 import { SignInView } from "@/components/sign-in-view"
 import { WorkspaceShell } from "@/components/workspace-shell"
@@ -128,8 +129,8 @@ function App() {
   if (session.kind === "loading") {
     return (
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-6">
-        <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
-          <div className="size-2 animate-pulse rounded-full bg-foreground" />
+        <div className="flex flex-col items-center gap-3 font-mono text-xs text-muted-foreground">
+          <AlgonautsLogo size="md" className="animate-pulse" />
           <span>Verifying session...</span>
         </div>
       </div>
