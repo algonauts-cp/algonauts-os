@@ -3151,3 +3151,188 @@ export async function submitPublicForm(
     body: JSON.stringify({ answers }),
   })
 }
+
+export type MailProviderType = "DRY_RUN" | "GMAIL_OAUTH" | "BREVO" | "RESEND"
+export type MailDispatchKind = "BLAST" | "TRANSACTIONAL" | "TEST"
+export type MailDispatchStatus = "SENT" | "DRY_RUN" | "FAILED"
+export type MailAudienceScope =
+  | "ALL_ACTIVE_MEMBERS"
+  | "DEPARTMENT"
+  | "EVENT_CHECKINS"
+  | "FORM_SUBMITTERS"
+  | "CUSTOM_EMAILS"
+
+export interface MailAudienceFilterInput {
+  scope: MailAudienceScope
+  graduationYear?: number | null
+  batch?: string | null
+  departmentId?: string | null
+  eventId?: string | null
+  checkinStatus?: "ALL" | "REGISTERED" | "CHECKED_IN"
+  formId?: string | null
+  customEmailsText?: string | null
+}
+
+export interface MailTemplateRecord {
+  id: string
+  slug: string
+  name: string
+  subject: string
+  bodyMarkdown: string
+  isBuiltIn: boolean
+  createdBy: { id: string; name: string } | null
+  updatedAt: string | null
+}
+
+export interface MailDispatchLogRecord {
+  id: string
+  kind: MailDispatchKind
+  status: MailDispatchStatus
+  provider: MailProviderType
+  subject: string
+  audienceSummary: string
+  recipientCount: number
+  sentCount: number
+  failedCount: number
+  errorMessage: string | null
+  actor: { id: string; name: string; email: string } | null
+  createdAt: string
+}
+
+export interface MailWorkspaceResponse {
+  settings: {
+    provider: MailProviderType
+    senderName: string
+    senderEmail: string
+    replyToEmail: string | null
+    hasApiKey: boolean
+    gmailConnected: boolean
+    gmailAccountEmail: string | null
+    autoSendFormPasses: boolean
+    oauthConfigured: boolean
+    gmailRedirectUri: string
+    clubEmailHint: string
+    updatedBy: { id: string; name: string; email: string } | null
+    updatedAt: string
+  }
+  templates: MailTemplateRecord[]
+  logs: MailDispatchLogRecord[]
+  options: {
+    departments: Array<{ id: string; name: string; slug: string }>
+    events: Array<{
+      id: string
+      title: string
+      startsAt: string
+      status: EventStatus
+    }>
+    forms: Array<{
+      id: string
+      title: string
+      slug: string
+      submissionCount: number
+    }>
+    graduationYears: number[]
+    batches: string[]
+  }
+}
+
+export interface MailAudiencePreviewResponse {
+  totalCount: number
+  audienceSummary: string
+  sample: Array<{ email: string; name: string | null; passCode: string | null }>
+}
+
+export interface MailSendResult {
+  logId: string
+  status: MailDispatchStatus
+  provider: MailProviderType
+  recipientCount: number
+  sentCount: number
+  failedCount: number
+  errorMessage: string | null
+}
+
+export async function getMailWorkspace(
+  signal?: AbortSignal,
+): Promise<MailWorkspaceResponse> {
+  return apiFetch<MailWorkspaceResponse>("/api/mail", { signal })
+}
+
+export async function updateMailSettings(input: {
+  provider?: MailProviderType
+  senderName?: string
+  senderEmail?: string
+  replyToEmail?: string | null
+  apiKey?: string | null
+  autoSendFormPasses?: boolean
+}): Promise<MailWorkspaceResponse> {
+  return apiFetch<MailWorkspaceResponse>("/api/mail/settings", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function startGmailOAuth(): Promise<{
+  authUrl: string
+  redirectUri: string
+}> {
+  return apiFetch("/api/mail/google/connect", { method: "POST" })
+}
+
+export async function disconnectGmailOAuth(): Promise<MailWorkspaceResponse> {
+  return apiFetch<MailWorkspaceResponse>("/api/mail/google/disconnect", {
+    method: "POST",
+  })
+}
+
+export async function previewMailAudience(
+  input: MailAudienceFilterInput,
+): Promise<MailAudiencePreviewResponse> {
+  return apiFetch<MailAudiencePreviewResponse>("/api/mail/preview-audience", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function sendMailBlast(input: {
+  audience: MailAudienceFilterInput
+  subject: string
+  bodyMarkdown: string
+  linkUrl?: string | null
+}): Promise<MailSendResult> {
+  return apiFetch<MailSendResult>("/api/mail/send", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function sendTestMail(input: {
+  toEmail: string
+  subject: string
+  bodyMarkdown: string
+  linkUrl?: string | null
+}): Promise<MailSendResult> {
+  return apiFetch<MailSendResult>("/api/mail/test", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function createMailTemplate(input: {
+  name: string
+  subject: string
+  bodyMarkdown: string
+}): Promise<MailWorkspaceResponse> {
+  return apiFetch<MailWorkspaceResponse>("/api/mail/templates", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteMailTemplate(
+  templateId: string,
+): Promise<MailWorkspaceResponse> {
+  return apiFetch<MailWorkspaceResponse>(`/api/mail/templates/${templateId}`, {
+    method: "DELETE",
+  })
+}

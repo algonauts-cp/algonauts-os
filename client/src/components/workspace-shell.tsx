@@ -7,6 +7,7 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Package,
   PanelLeftClose,
@@ -28,6 +29,7 @@ import { EventsView } from "@/components/events-view"
 import { FormsView } from "@/components/forms-view"
 import { InsightsView } from "@/components/insights-view"
 import { LogisticsView } from "@/components/logistics-view"
+import { MailerView } from "@/components/mailer-view"
 import { MeetingsView } from "@/components/meetings-view"
 import { MembersView } from "@/components/members-view"
 import { MyWorkflowTasksCard } from "@/components/my-workflow-tasks-card"
@@ -62,6 +64,7 @@ type WorkspaceTab =
   | "forms"
   | "logistics"
   | "slack"
+  | "mail"
   | "insights"
   | "roles"
   | "audit"
@@ -84,6 +87,7 @@ const VALID_TABS: readonly WorkspaceTab[] = [
   "forms",
   "logistics",
   "slack",
+  "mail",
   "insights",
   "roles",
   "audit",
@@ -142,6 +146,7 @@ function readInitialRouteState(): InitialRouteState {
   const rawEventId = params.get("eventId")?.trim() || null
   const rawSubtab = params.get("subtab")
   const googleSync = params.get("googleSync")
+  const gmailSync = params.get("gmailSync")
   const account = params.get("account")
   const reason = params.get("reason")
 
@@ -167,13 +172,27 @@ function readInitialRouteState(): InitialRouteState {
         ? `Google Calendar connection error: ${reason}`
         : "Google Calendar connection failed.",
     }
+  } else if (gmailSync === "connected") {
+    banner = {
+      type: "success",
+      message: account
+        ? `Connected Gmail delivery account as ${account}.`
+        : "Connected Gmail delivery account.",
+    }
+  } else if (gmailSync === "error") {
+    banner = {
+      type: "error",
+      message: reason
+        ? `Gmail connection error: ${reason}`
+        : "Gmail connection failed.",
+    }
   }
 
   return {
     tab,
     eventId: rawEventId,
     subtab,
-    hadOAuthParams: Boolean(googleSync || account || reason),
+    hadOAuthParams: Boolean(googleSync || gmailSync || account || reason),
     banner,
   }
 }
@@ -286,6 +305,7 @@ export function WorkspaceShell({
     user.isAdmin ||
     user.permissions.includes("slack:broadcast") ||
     canSendSlackPing(user)
+  const canAccessMailer = user.isAdmin || user.permissions.includes("mail:send")
 
   const navItems: NavItem[] = [
     {
@@ -336,6 +356,12 @@ export function WorkspaceShell({
       label: "Slack Hub",
       icon: Hash,
       visible: canViewSlack,
+    },
+    {
+      id: "mail",
+      label: "Club Mailer",
+      icon: Mail,
+      visible: canAccessMailer,
     },
     {
       id: "insights",
@@ -773,6 +799,10 @@ export function WorkspaceShell({
 
             {activeTab === "slack" && canViewSlack && (
               <SlackView actor={user} />
+            )}
+
+            {activeTab === "mail" && canAccessMailer && (
+              <MailerView actor={user} initialBanner={initialRoute.banner} />
             )}
 
             {activeTab === "insights" && <InsightsView />}
