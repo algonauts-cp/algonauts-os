@@ -11,6 +11,7 @@ import {
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
+import { buildCsvDocument } from "../members/csv.js"
 
 const optionalUrlSchema = z
   .string()
@@ -1392,4 +1393,140 @@ export async function listLogisticsOptions() {
   ])
 
   return { members, vendors, inventoryItems }
+}
+
+export async function exportLogisticsCsv(params: {
+  actor: AuthUser
+  type: "inventory" | "checkouts" | "procurements"
+  search?: string
+  category?: string
+  status?: string
+  mineOnly?: boolean
+  lowStockOnly?: boolean
+}): Promise<{ filename: string; csv: string }> {
+  if (params.type === "procurements") {
+    const canManage =
+      params.actor.isAdmin || params.actor.permissions.includes("logistics:manage")
+    if (!canManage) {
+      throw new HttpError(
+        403,
+        "Store management permission required to export procurements.",
+      )
+    }
+    const { procurements } = await listProcurements({
+      status: params.status,
+      search: params.search,
+    })
+    return {
+      filename: "algonauts-store-procurements.csv",
+      csv: buildCsvDocument(
+        [
+          "Title",
+          "Event",
+          "Status",
+          "Planned Item",
+          "Planned Qty",
+          "Unit",
+          "Estimated Cost (INR)",
+          "Actual Item",
+          "Actual Qty",
+          "Actual Cost (INR)",
+          "Actual Vendor",
+          "Substitution Reason",
+          "Created At",
+        ],
+        procurements.map((p) => [
+          p.title,
+          p.eventLabel ?? "",
+          p.status,
+          p.plannedItemName,
+          p.plannedQty,
+          p.unitLabel,
+          p.estimatedCostInr ?? "",
+          p.actualItemName ?? "",
+          p.actualQty ?? "",
+          p.actualCostInr ?? "",
+          p.actualVendor?.name ?? p.plannedVendor?.name ?? "",
+          p.substitutionReason ?? "",
+          p.createdAt,
+        ]),
+      ),
+    }
+  }
+
+  if (params.type === "checkouts") {
+    const { checkouts } = await listInventoryCheckouts({
+      actor: params.actor,
+      status: params.status,
+      mineOnly: params.mineOnly,
+    })
+    return {
+      filename: "algonauts-store-checkouts.csv",
+      csv: buildCsvDocument(
+        [
+          "Item",
+          "SKU",
+          "Quantity",
+          "Custodian",
+          "Custodian Email",
+          "Purpose",
+          "Status",
+          "Overdue",
+          "Checked Out At",
+          "Due At",
+          "Returned At",
+        ],
+        checkouts.map((c) => [
+          c.item.name,
+          c.item.sku ?? "",
+          c.quantity,
+          c.custodian.name,
+          c.custodian.email,
+          c.purpose ?? "",
+          c.status,
+          c.isOverdue ? "Yes" : "No",
+          c.checkedOutAt,
+          c.dueAt ?? "",
+          c.returnedAt ?? "",
+        ]),
+      ),
+    }
+  }
+
+  const { items } = await listInventoryItems({
+    search: params.search,
+    category: params.category,
+    lowStockOnly: params.lowStockOnly,
+  })
+  return {
+    filename: "algonauts-store-inventory.csv",
+    csv: buildCsvDocument(
+      [
+        "Name",
+        "SKU",
+        "Category",
+        "Kind",
+        "Condition",
+        "Available Qty",
+        "Total Qty",
+        "Checked Out Qty",
+        "Min Threshold",
+        "Low Stock",
+        "Storage Location",
+      ],
+      items.map((item) => [
+        item.name,
+        item.sku ?? "",
+        item.category,
+        item.kind,
+        item.condition,
+        item.availableQty,
+        item.totalQty,
+        item.checkedOutQty,
+        item.minThreshold,
+        item.isLowStock ? "Yes" : "No",
+        item.storageLocation ?? "",
+      ]),
+    ),
+  }
 }

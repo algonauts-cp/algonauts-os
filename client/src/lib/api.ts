@@ -3103,11 +3103,11 @@ export async function syncFormCheckins(formId: string): Promise<{
   })
 }
 
-export async function downloadFormSubmissionsCsv(
-  formId: string,
+export async function downloadCsvEndpoint(
+  url: string,
   filenameHint: string,
 ): Promise<void> {
-  const response = await fetch(`/api/forms/${formId}/export.csv`, {
+  const response = await fetch(url, {
     credentials: "include",
   })
   if (!response.ok) {
@@ -3133,6 +3133,13 @@ export async function downloadFormSubmissionsCsv(
   link.click()
   link.remove()
   URL.revokeObjectURL(objectUrl)
+}
+
+export async function downloadFormSubmissionsCsv(
+  formId: string,
+  filenameHint: string,
+): Promise<void> {
+  return downloadCsvEndpoint(`/api/forms/${formId}/export.csv`, filenameHint)
 }
 
 export async function getPublicForm(
@@ -3335,4 +3342,126 @@ export async function deleteMailTemplate(
   return apiFetch<MailWorkspaceResponse>(`/api/mail/templates/${templateId}`, {
     method: "DELETE",
   })
+}
+
+export interface ScanCheckinResponse {
+  alreadyCheckedIn: boolean
+  checkin: {
+    id: string
+    passCode: string
+    participantName: string
+    participantEmail: string
+    assignedRoom: {
+      id: string
+      roomCode: string
+      name: string
+      floorLabel: string
+    } | null
+  }
+  workspace: EventExecutionWorkspace
+}
+
+export function buildEventPassQrPayload(
+  eventId: string,
+  passCode: string,
+): string {
+  if (typeof window === "undefined") {
+    return passCode
+  }
+  const url = new URL(window.location.origin)
+  url.searchParams.set("tab", "events")
+  url.searchParams.set("eventId", eventId)
+  url.searchParams.set("subtab", "execution")
+  url.searchParams.set("scan", passCode)
+  return url.toString()
+}
+
+export async function scanEventParticipantPass(
+  eventId: string,
+  input: {
+    code: string
+    assignedRoomId?: string | null
+    autoAssignRoom?: boolean
+  },
+): Promise<ScanCheckinResponse> {
+  return apiFetch<ScanCheckinResponse>(
+    `/api/execution/events/${eventId}/checkins/scan`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function downloadEventCheckinsCsv(
+  eventId: string,
+  eventTitle: string,
+): Promise<void> {
+  const slug =
+    eventTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || eventId
+  return downloadCsvEndpoint(
+    `/api/execution/events/${eventId}/checkins/export.csv`,
+    `${slug}-attendance.csv`,
+  )
+}
+
+export async function downloadAcademyLeaderboardCsv(params: {
+  graduationYear?: number | null
+  batch?: string | null
+  sort?: string
+  search?: string
+}): Promise<void> {
+  const qs = new URLSearchParams()
+  if (params.graduationYear) qs.set("graduationYear", String(params.graduationYear))
+  if (params.batch?.trim()) qs.set("batch", params.batch.trim())
+  if (params.sort) qs.set("sort", params.sort)
+  if (params.search?.trim()) qs.set("search", params.search.trim())
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return downloadCsvEndpoint(
+    `/api/academy/export.csv${suffix}`,
+    "algonauts-academy-leaderboard.csv",
+  )
+}
+
+export async function downloadLogisticsCsv(params: {
+  type: "inventory" | "checkouts" | "procurements"
+  search?: string
+  category?: string
+  status?: string
+  mineOnly?: boolean
+  lowStockOnly?: boolean
+}): Promise<void> {
+  const qs = new URLSearchParams({ type: params.type })
+  if (params.search?.trim()) qs.set("search", params.search.trim())
+  if (params.category && params.category !== "ALL") {
+    qs.set("category", params.category)
+  }
+  if (params.status && params.status !== "ALL") {
+    qs.set("status", params.status)
+  }
+  if (params.mineOnly) qs.set("mineOnly", "true")
+  if (params.lowStockOnly) qs.set("lowStockOnly", "true")
+  return downloadCsvEndpoint(
+    `/api/logistics/export.csv?${qs.toString()}`,
+    `algonauts-store-${params.type}.csv`,
+  )
+}
+
+export async function downloadAuditLogsCsv(params: {
+  category?: string
+  search?: string
+}): Promise<void> {
+  const qs = new URLSearchParams()
+  if (params.category && params.category !== "all") {
+    qs.set("category", params.category)
+  }
+  if (params.search?.trim()) qs.set("search", params.search.trim())
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return downloadCsvEndpoint(
+    `/api/audit-logs/export.csv${suffix}`,
+    "algonauts-audit-logs.csv",
+  )
 }

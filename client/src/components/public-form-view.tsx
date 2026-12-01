@@ -11,6 +11,7 @@ import {
   MapPin,
   Ticket,
 } from "lucide-react"
+import { PassQrCodeGraphic } from "@/components/event-qr-dialogs"
 import { GoogleSignInButton } from "@/components/google-signin-button"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -35,6 +36,7 @@ import {
 import {
   ApiError,
   type AuthConfig,
+  buildEventPassQrPayload,
   getAuthConfig,
   getPublicForm,
   loginWithGoogle,
@@ -152,37 +154,52 @@ function PublicFormRenderer({
           </p>
 
           {submitted.passCode && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-4">
-              <div className="flex items-center gap-3">
-                <Ticket className="size-5 text-muted-foreground" />
-                <div>
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Event Check-In Pass
-                  </p>
-                  <p className="font-mono text-xl font-semibold tracking-wider">
-                    {submitted.passCode}
-                  </p>
+            <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Ticket className="size-5 text-muted-foreground" />
+                  <div>
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                      Event Check-In Pass
+                    </p>
+                    <p className="font-mono text-xl font-semibold tracking-wider">
+                      {submitted.passCode}
+                    </p>
+                  </div>
                 </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => void handleCopyPass(submitted.passCode!)}
+                >
+                  {copiedPass ? (
+                    <>
+                      <Check className="size-3.5" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      <span>Copy Pass</span>
+                    </>
+                  )}
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => void handleCopyPass(submitted.passCode!)}
-              >
-                {copiedPass ? (
-                  <>
-                    <Check className="size-3.5" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3.5" />
-                    <span>Copy Pass</span>
-                  </>
-                )}
-              </Button>
+
+              {data.form.event && (
+                <div className="flex justify-center pt-1">
+                  <PassQrCodeGraphic
+                    payload={buildEventPassQrPayload(
+                      data.form.event.id,
+                      submitted.passCode,
+                    )}
+                    passCode={submitted.passCode}
+                    size={156}
+                  />
+                </div>
+              )}
             </div>
           )}
 

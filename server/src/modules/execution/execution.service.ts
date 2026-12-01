@@ -17,7 +17,7 @@ import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import { sendAutomatedPassConfirmation } from "../mail/mail.service.js"
-import { parseCsvRows } from "../members/csv.js"
+import { buildCsvDocument, parseCsvRows } from "../members/csv.js"
 import { notifyCoordinatorAuditChannels } from "../slack/slack.service.js"
 
 const CHECKIN_STATUS_VALUES = [
@@ -90,6 +90,12 @@ export const updateCheckinSchema = z.object({
   teamOrHandle: z.string().trim().max(80).optional().nullable(),
   rollNumber: z.string().trim().max(40).optional().nullable(),
   notes: z.string().trim().max(400).optional().nullable(),
+})
+
+export const scanCheckinSchema = z.object({
+  code: z.string().trim().min(1, "Pass code, QR payload, or email is required.").max(400),
+  assignedRoomId: z.string().trim().optional().nullable(),
+  autoAssignRoom: z.boolean().default(true),
 })
 
 export const createRunsheetItemSchema = z.object({
@@ -967,6 +973,210 @@ export async function deleteEventCheckin(params: {
   })
 
   return getEventExecutionWorkspace(params)
+}
+
+function extractCheckinLookupToken(rawCode: string): {
+  passCode: string | null
+  fallbackRaw: string
+} {
+  const trimmed = rawCode.trim()
+  let candidate = trimmed
+
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    try {
+      const parsedUrl = new URL(trimmed)
+      const qPass =
+        parsedUrl.searchParams.get("scan") ?? parsedUrl.searchParams.get("pass")
+      if (qPass?.trim()) {
+        candidate = qPass.trim()
+      }
+    } catch {
+      // Ignore invalid URL syntax
+    }
+  } else if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsedJson = JSON.parse(trimmed) as { passCode?: unknown }
+      if (typeof parsedJson.passCode === "string" && parsedJson.passCode.trim()) {
+        candidate = parsedJson.passCode.trim()
+      }
+    } catch {
+      // Ignore non-JSON payload
+    }
+  }
+
+  const algMatch = /(ALG-\d+)/i.exec(candidate)
+  return {
+    passCode: algMatch ? algMatch[1].toUpperCase() : null,
+    fallbackRaw: candidate,
+  }
+}
+
+export async function scanEventParticipantPass(params: {
+  actor: AuthUser
+  eventId: string
+  input: z.infer<typeof scanCheckinSchema>
+}) {
+  const ctx = await loadExecutionAuthContext(params)
+  if (!ctx.canOperateCheckin) {
+    throw new HttpError(
+      403,
+      "Registration Desk, Room-In-Charge, or event manager access required.",
+    )
+  }
+
+  const { passCode, fallbackRaw } = extractCheckinLookupToken(params.input.code)
+  const prisma = requirePrismaClient()
+
+  const existing = await prisma.eventCheckin.findFirst({
+    where: {
+      eventId: params.eventId,
+      OR: [
+        ...(passCode ? [{ passCode }] : []),
+        { participantEmail: fallbackRaw.toLowerCase() },
+        { rollNumber: { equals: fallbackRaw, mode: "insensitive" } },
+      ],
+    },
+    include: {
+      assignedRoom: { select: roomSelect },
+    },
+  })
+
+  if (!existing) {
+    throw new HttpError(
+      404,
+      `No participant pass matching "${fallbackRaw}" was found on this event.`,
+    )
+  }
+
+  if (existing.status === CheckinStatus.CHECKED_IN) {
+    const workspace = await getEventExecutionWorkspace(params)
+    return {
+      alreadyCheckedIn: true,
+      checkin: {
+        id: existing.id,
+        passCode: existing.passCode,
+        participantName: existing.participantName,
+        participantEmail: existing.participantEmail,
+        assignedRoom: existing.assignedRoom,
+      },
+      workspace,
+    }
+  }
+
+  const checkedInRow = await prisma.$transaction(async (tx) => {
+    let targetRoomId =
+      normalizeOptionalId(params.input.assignedRoomId) ??
+      existing.assignedRoomId ??
+      null
+
+    if (!targetRoomId && params.input.autoAssignRoom) {
+      targetRoomId = await findAutoAssignRoomId(tx, params.eventId)
+    }
+
+    await syncRoomCheckinOccupancy(tx, {
+      eventId: params.eventId,
+      prevRoomId: null,
+      nextRoomId: targetRoomId,
+    })
+
+    const saved = await tx.eventCheckin.update({
+      where: { id: existing.id },
+      data: {
+        status: CheckinStatus.CHECKED_IN,
+        assignedRoomId: targetRoomId,
+        checkedInAt: new Date(),
+        checkedInByUserId: params.actor.id,
+      },
+      include: {
+        assignedRoom: { select: roomSelect },
+      },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "EXECUTION_PARTICIPANT_QR_CHECKIN",
+        metadata: {
+          eventId: params.eventId,
+          passCode: saved.passCode,
+          participantEmail: saved.participantEmail,
+          assignedRoomId: targetRoomId,
+        },
+      },
+    })
+
+    return saved
+  })
+
+  const workspace = await getEventExecutionWorkspace(params)
+  return {
+    alreadyCheckedIn: false,
+    checkin: {
+      id: checkedInRow.id,
+      passCode: checkedInRow.passCode,
+      participantName: checkedInRow.participantName,
+      participantEmail: checkedInRow.participantEmail,
+      assignedRoom: checkedInRow.assignedRoom,
+    },
+    workspace,
+  }
+}
+
+export async function exportEventCheckinsCsv(params: {
+  actor: AuthUser
+  eventId: string
+}): Promise<{ filename: string; csv: string }> {
+  const ctx = await loadExecutionAuthContext(params)
+  const prisma = requirePrismaClient()
+  const rows = await prisma.eventCheckin.findMany({
+    where: { eventId: params.eventId },
+    include: {
+      assignedRoom: { select: { roomCode: true, name: true, floorLabel: true } },
+      checkedInBy: { select: { name: true, email: true } },
+    },
+    orderBy: [{ passCode: "asc" }],
+  })
+
+  const safeSlug = ctx.event.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || params.eventId
+
+  const csv = buildCsvDocument(
+    [
+      "Pass Code",
+      "Participant Name",
+      "Email",
+      "Roll Number",
+      "Batch",
+      "Team / Handle",
+      "Status",
+      "Assigned Room",
+      "Floor",
+      "Checked In At",
+      "Checked In By",
+      "Notes",
+    ],
+    rows.map((r) => [
+      r.passCode,
+      r.participantName,
+      r.participantEmail,
+      r.rollNumber ?? "",
+      r.batch ?? "",
+      r.teamOrHandle ?? "",
+      r.status,
+      r.assignedRoom ? `${r.assignedRoom.roomCode} - ${r.assignedRoom.name}` : "",
+      r.assignedRoom?.floorLabel ?? "",
+      r.checkedInAt ? r.checkedInAt.toISOString() : "",
+      r.checkedInBy?.name ?? "",
+      r.notes ?? "",
+    ]),
+  )
+
+  return {
+    filename: `${safeSlug}-attendance.csv`,
+    csv,
+  }
 }
 
 export async function seedRunsheetTemplate(params: {

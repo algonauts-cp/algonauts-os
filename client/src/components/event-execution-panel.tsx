@@ -4,11 +4,14 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Download,
   FileSpreadsheet,
   MessageSquare,
   Pencil,
   Play,
   Plus,
+  QrCode,
+  ScanLine,
   Search,
   Sparkles,
   Trash2,
@@ -21,6 +24,10 @@ import {
   ExecutionIncidentDialog,
   ExecutionRunsheetDialog,
 } from "@/components/execution-dialogs"
+import {
+  EventPassQrDialog,
+  EventQrScannerDialog,
+} from "@/components/event-qr-dialogs"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -53,6 +60,7 @@ import {
   type CheckinStatus,
   deleteEventCheckin,
   deleteRunsheetItem,
+  downloadEventCheckinsCsv,
   type EventCheckinRecord,
   type EventExecutionWorkspace,
   type EventIncidentRecord,
@@ -115,6 +123,15 @@ export function EventExecutionPanel({
     "OPEN_ONLY",
   )
 
+  const [initialScanCode] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null
+    return new URLSearchParams(window.location.search).get("scan")?.trim() || null
+  })
+  const [scannerOpen, setScannerOpen] = useState(() => Boolean(initialScanCode))
+  const [qrPassTarget, setQrPassTarget] = useState<EventCheckinRecord | null>(
+    null,
+  )
+  const [exportingCsv, setExportingCsv] = useState(false)
   const [checkinDialogOpen, setCheckinDialogOpen] = useState(false)
   const [csvDialogOpen, setCsvDialogOpen] = useState(false)
   const [runsheetDialogOpen, setRunsheetDialogOpen] = useState(false)
@@ -537,27 +554,67 @@ export function EventExecutionPanel({
           </button>
         </div>
 
-        {section === "checkin" && workspace.permissions.canOperateCheckin && (
+        {section === "checkin" && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="gap-1.5 text-xs"
-              onClick={() => setCsvDialogOpen(true)}
-            >
-              <FileSpreadsheet className="size-3.5" />
-              Import CSV
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="gap-1.5 text-xs"
-              onClick={() => setCheckinDialogOpen(true)}
-            >
-              <Plus className="size-3.5" />
-              Walk-In / Check In
-            </Button>
+            {workspace.checkins.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="gap-1.5 text-xs"
+                disabled={exportingCsv}
+                onClick={() => {
+                  setExportingCsv(true)
+                  void downloadEventCheckinsCsv(event.id, event.title)
+                    .catch((err) => {
+                      setBanner({
+                        type: "error",
+                        message:
+                          err instanceof ApiError
+                            ? err.message
+                            : "CSV export failed.",
+                      })
+                    })
+                    .finally(() => setExportingCsv(false))
+                }}
+              >
+                <Download className="size-3.5" />
+                {exportingCsv ? "Exporting..." : "Export CSV"}
+              </Button>
+            )}
+            {workspace.permissions.canOperateCheckin && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs"
+                  onClick={() => setScannerOpen(true)}
+                >
+                  <ScanLine className="size-3.5" />
+                  Scan QR / Pass
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs"
+                  onClick={() => setCsvDialogOpen(true)}
+                >
+                  <FileSpreadsheet className="size-3.5" />
+                  Import CSV
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={() => setCheckinDialogOpen(true)}
+                >
+                  <Plus className="size-3.5" />
+                  Walk-In / Check In
+                </Button>
+              </>
+            )}
           </div>
         )}
 
@@ -750,6 +807,15 @@ export function EventExecutionPanel({
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            title="Show Event QR Pass"
+                            onClick={() => setQrPassTarget(row)}
+                          >
+                            <QrCode className="size-3.5" />
+                          </Button>
                           {workspace.permissions.canOperateCheckin &&
                             row.status !== "CHECKED_IN" && (
                               <Button
@@ -1204,6 +1270,25 @@ export function EventExecutionPanel({
           }
         />
       )}
+
+      <EventPassQrDialog
+        open={Boolean(qrPassTarget)}
+        onOpenChange={(open) => {
+          if (!open) setQrPassTarget(null)
+        }}
+        eventId={event.id}
+        eventTitle={event.title}
+        checkin={qrPassTarget}
+      />
+
+      <EventQrScannerDialog
+        open={scannerOpen}
+        onOpenChange={setScannerOpen}
+        eventId={event.id}
+        rooms={workspace.rooms}
+        initialCode={initialScanCode}
+        onCheckedIn={(next, msg) => applyWorkspace(next, msg, true)}
+      />
     </div>
   )
 }

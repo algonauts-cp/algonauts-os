@@ -66,6 +66,19 @@ export function createSignedGoogleOAuthUrl(params: {
   })
 }
 
+export function getSignedGoogleOAuthPurpose(token: string): string | null {
+  const parsed = verifySignedState<SignedGoogleOAuthState>(token)
+  if (
+    !parsed ||
+    typeof parsed.purpose !== "string" ||
+    typeof parsed.exp !== "number" ||
+    parsed.exp <= Date.now()
+  ) {
+    return null
+  }
+  return parsed.purpose
+}
+
 export function verifySignedGoogleOAuthState(
   token: string,
   expectedPurpose: string,

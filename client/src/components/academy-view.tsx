@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   Hash,
   Pencil,
@@ -52,6 +53,7 @@ import {
   type AcademyOptionsResponse,
   ApiError,
   type AuthUser,
+  downloadAcademyLeaderboardCsv,
   getAcademyLeaderboard,
   getAcademyOptions,
   listAcademyContests,
@@ -541,38 +543,73 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
               </Select>
             </div>
 
-            {canManageContests && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busyKey === "cf:ratings"}
-                  onClick={() => void handleSyncRatings()}
-                  className="gap-1.5 text-xs"
-                >
-                  <RefreshCw
-                    className={`size-3.5 ${busyKey === "cf:ratings" ? "animate-spin" : ""}`}
-                  />
-                  {busyKey === "cf:ratings"
-                    ? "Syncing ratings..."
-                    : "Sync All CF Ratings"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busyKey === "cf:activity"}
-                  onClick={() => void handleSyncActivityBatch()}
-                  className="gap-1.5 text-xs"
-                >
-                  <BarChart3 className="size-3.5" />
-                  {busyKey === "cf:activity"
-                    ? "Syncing solves..."
-                    : "Sync Batch Activity (15)"}
-                </Button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busyKey === "cf:export"}
+                onClick={() => {
+                  const parsedYear =
+                    selectedYear !== "all" ? Number(selectedYear) : null
+                  setBusyKey("cf:export")
+                  void downloadAcademyLeaderboardCsv({
+                    ...(parsedYear !== null && Number.isInteger(parsedYear)
+                      ? { graduationYear: parsedYear }
+                      : {}),
+                    sort: sortBy,
+                    search,
+                  })
+                    .catch((err) => {
+                      setBanner({
+                        type: "error",
+                        message:
+                          err instanceof ApiError
+                            ? err.message
+                            : "Leaderboard CSV export failed.",
+                      })
+                    })
+                    .finally(() => setBusyKey(null))
+                }}
+                className="gap-1.5 text-xs"
+              >
+                <Download className="size-3.5" />
+                {busyKey === "cf:export" ? "Exporting..." : "Export CSV"}
+              </Button>
+
+              {canManageContests && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyKey === "cf:ratings"}
+                    onClick={() => void handleSyncRatings()}
+                    className="gap-1.5 text-xs"
+                  >
+                    <RefreshCw
+                      className={`size-3.5 ${busyKey === "cf:ratings" ? "animate-spin" : ""}`}
+                    />
+                    {busyKey === "cf:ratings"
+                      ? "Syncing ratings..."
+                      : "Sync All CF Ratings"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyKey === "cf:activity"}
+                    onClick={() => void handleSyncActivityBatch()}
+                    className="gap-1.5 text-xs"
+                  >
+                    <BarChart3 className="size-3.5" />
+                    {busyKey === "cf:activity"
+                      ? "Syncing solves..."
+                      : "Sync Batch Activity (15)"}
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
 
           <Card>

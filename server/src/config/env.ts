@@ -13,6 +13,7 @@ const envSchema = z
     GOOGLE_CLIENT_ID: z.string().trim().min(1).optional(),
     GOOGLE_CLIENT_SECRET: z.string().trim().min(1).optional(),
     GOOGLE_OAUTH_REDIRECT_URI: z.string().url().optional(),
+    GMAIL_OAUTH_REDIRECT_URI: z.string().url().optional(),
     GOOGLE_CALENDAR_CLUB_EMAIL: z
       .string()
       .trim()

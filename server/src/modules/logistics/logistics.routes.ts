@@ -1,5 +1,5 @@
 import { type Request, type Response, Router } from "express"
-import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+import { getParam, handleRouteError, sendCsvDownload } from "../../lib/route-helpers.js"
 import {
   requireAuth,
   requirePermission,
@@ -15,6 +15,7 @@ import {
   createProcurementSchema,
   createVendor,
   createVendorSchema,
+  exportLogisticsCsv,
   fulfillProcurementRequest,
   fulfillProcurementSchema,
   listInventoryCheckouts,
@@ -35,6 +36,35 @@ import {
 export const logisticsRouter = Router()
 
 logisticsRouter.use(requireAuth)
+
+logisticsRouter.get("/export.csv", async (req: Request, res: Response, next) => {
+  try {
+    const rawType =
+      typeof req.query["type"] === "string" ? req.query["type"] : "inventory"
+    const type =
+      rawType === "checkouts" || rawType === "procurements"
+        ? rawType
+        : "inventory"
+
+    const { filename, csv } = await exportLogisticsCsv({
+      actor: req.authUser!,
+      type,
+      search:
+        typeof req.query["search"] === "string" ? req.query["search"] : undefined,
+      category:
+        typeof req.query["category"] === "string"
+          ? req.query["category"]
+          : undefined,
+      status:
+        typeof req.query["status"] === "string" ? req.query["status"] : undefined,
+      mineOnly: req.query["mineOnly"] === "true",
+      lowStockOnly: req.query["lowStockOnly"] === "true",
+    })
+    sendCsvDownload(res, filename, csv)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
 
 logisticsRouter.get("/inventory", async (req: Request, res: Response, next) => {
   try {

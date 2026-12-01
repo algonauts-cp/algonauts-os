@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { AlertCircle, RefreshCw, ScrollText, Search } from "lucide-react"
+import { AlertCircle, Download, RefreshCw, ScrollText, Search } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,7 +25,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { ApiError, type AuditLogRecord, listAuditLogs } from "@/lib/api"
+import {
+  ApiError,
+  type AuditLogRecord,
+  downloadAuditLogsCsv,
+  listAuditLogs,
+} from "@/lib/api"
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso)
@@ -64,6 +69,7 @@ export function AuditLogsView() {
   const [refreshTick, setRefreshTick] = useState(0)
   const [logs, setLogs] = useState<AuditLogRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const reload = useCallback(() => {
@@ -107,16 +113,40 @@ export function AuditLogsView() {
           </h1>
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={reload}
-          className="gap-1.5 font-mono text-xs"
-        >
-          <RefreshCw className="size-3.5" />
-          <span>Refresh</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={exporting}
+            onClick={() => {
+              setExporting(true)
+              void downloadAuditLogsCsv({ category, search })
+                .catch((err) => {
+                  setError(
+                    err instanceof ApiError
+                      ? err.message
+                      : "Audit log CSV export failed.",
+                  )
+                })
+                .finally(() => setExporting(false))
+            }}
+            className="gap-1.5 font-mono text-xs"
+          >
+            <Download className="size-3.5" />
+            <span>{exporting ? "Exporting..." : "Export CSV"}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={reload}
+            className="gap-1.5 font-mono text-xs"
+          >
+            <RefreshCw className="size-3.5" />
+            <span>Refresh</span>
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -158,6 +188,8 @@ export function AuditLogsView() {
                   <SelectItem value="academy">Academy</SelectItem>
                   <SelectItem value="logistics">Store & Logistics</SelectItem>
                   <SelectItem value="events">Events</SelectItem>
+                  <SelectItem value="forms">Forms</SelectItem>
+                  <SelectItem value="mail">Club Mailer</SelectItem>
                   <SelectItem value="workflows">Workflow DAG</SelectItem>
                   <SelectItem value="assets">Event Assets</SelectItem>
                   <SelectItem value="execution">Live Execution</SelectItem>
