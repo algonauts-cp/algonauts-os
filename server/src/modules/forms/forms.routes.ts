@@ -1,5 +1,9 @@
 import { type NextFunction, type Request, type Response, Router } from "express"
-import { HttpError } from "../../lib/http-error.js"
+import {
+  getParam,
+  handleRouteError,
+  sendCsvDownload,
+} from "../../lib/route-helpers.js"
 import { optionalAuth, requireAuth } from "../../middleware/require-auth.js"
 import {
   buildFormSubmissionsCsv,
@@ -15,19 +19,6 @@ import {
   updateForm,
   upsertFormSchema,
 } from "./forms.service.js"
-
-function handleRouteError(error: unknown, res: Response, next: NextFunction) {
-  if (error instanceof HttpError) {
-    res.status(error.statusCode).json({ error: error.message })
-    return
-  }
-  next(error)
-}
-
-function getParam(req: Request, key: string): string {
-  const raw = req.params[key]
-  return typeof raw === "string" ? raw : ""
-}
 
 export const formsRouter = Router()
 
@@ -184,12 +175,7 @@ formsRouter.get(
         actor: req.authUser!,
         formId: getParam(req, "id"),
       })
-      res.setHeader("Content-Type", "text/csv; charset=utf-8")
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${filename.replaceAll('"', "")}"`,
-      )
-      res.send(csv)
+      sendCsvDownload(res, filename, csv)
     } catch (error) {
       handleRouteError(error, res, next)
     }

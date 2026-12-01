@@ -1,5 +1,6 @@
 import { type Request, type Response, Router } from "express"
 import { env } from "../../config/env.js"
+import { getSignedGoogleOAuthPurpose } from "../../lib/google-oauth.js"
 import {
   authorizeCronOrPermission,
   getParam,
@@ -10,6 +11,7 @@ import {
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
+import { completeGmailOAuth } from "../mail/mail.service.js"
 import {
   announceMeetingOnSlack,
   announceMeetingSchema,
@@ -38,11 +40,12 @@ import {
 
 export const meetingsRouter = Router()
 
-function buildMeetingsRedirectUrl(
+function buildTabRedirectUrl(
+  tab: "meetings" | "mail",
   query: Record<string, string>,
 ): string {
   const base = new URL(env.CLIENT_ORIGIN)
-  base.searchParams.set("tab", "meetings")
+  base.searchParams.set("tab", tab)
   for (const [key, value] of Object.entries(query)) {
     base.searchParams.set(key, value)
   }
@@ -59,10 +62,17 @@ meetingsRouter.get(
     const stateParam =
       typeof req.query["state"] === "string" ? req.query["state"] : ""
 
+    const oauthPurpose = stateParam
+      ? getSignedGoogleOAuthPurpose(stateParam)
+      : null
+    const isGmailOAuth = oauthPurpose === "google_gmail_oauth"
+    const redirectTab = isGmailOAuth ? "mail" : "meetings"
+    const syncKey = isGmailOAuth ? "gmailSync" : "googleSync"
+
     if (errorParam) {
       res.redirect(
-        buildMeetingsRedirectUrl({
-          googleSync: "error",
+        buildTabRedirectUrl(redirectTab, {
+          [syncKey]: "error",
           reason: errorParam,
         }),
       )
@@ -71,8 +81,8 @@ meetingsRouter.get(
 
     if (!codeParam || !stateParam) {
       res.redirect(
-        buildMeetingsRedirectUrl({
-          googleSync: "error",
+        buildTabRedirectUrl(redirectTab, {
+          [syncKey]: "error",
           reason: "Missing authorization code or state parameter.",
         }),
       )
@@ -80,12 +90,26 @@ meetingsRouter.get(
     }
 
     try {
+      if (isGmailOAuth) {
+        const result = await completeGmailOAuth({
+          code: codeParam,
+          state: stateParam,
+        })
+        res.redirect(
+          buildTabRedirectUrl("mail", {
+            gmailSync: "connected",
+            account: result.accountEmail,
+          }),
+        )
+        return
+      }
+
       const result = await completeGoogleCalendarOAuth({
         code: codeParam,
         state: stateParam,
       })
       res.redirect(
-        buildMeetingsRedirectUrl({
+        buildTabRedirectUrl("meetings", {
           googleSync: "connected",
           account: result.accountEmail,
         }),
@@ -94,10 +118,12 @@ meetingsRouter.get(
       const message =
         error instanceof Error
           ? error.message
-          : "Google Calendar connection failed."
+          : isGmailOAuth
+            ? "Gmail connection failed."
+            : "Google Calendar connection failed."
       res.redirect(
-        buildMeetingsRedirectUrl({
-          googleSync: "error",
+        buildTabRedirectUrl(redirectTab, {
+          [syncKey]: "error",
           reason: message,
         }),
       )

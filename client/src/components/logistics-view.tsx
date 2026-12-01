@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Check,
   CheckCircle2,
+  Download,
   ExternalLink,
   MessageSquare,
   Pencil,
@@ -52,6 +53,7 @@ import {
   approveProcurementRequest,
   type AuthUser,
   cancelProcurementRequest,
+  downloadLogisticsCsv,
   getLogisticsOptions,
   type InventoryCheckoutRecord,
   type InventoryItemRecord,
@@ -700,15 +702,53 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
           )}
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          onClick={() => void reloadData()}
-          title="Refresh logistics data"
-        >
-          <RefreshCw className="size-3.5" />
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {subTab !== "vendors" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busyKey === "log:export"}
+              onClick={() => {
+                setBusyKey("log:export")
+                void downloadLogisticsCsv({
+                  type: subTab,
+                  search,
+                  category: itemCategory,
+                  status:
+                    subTab === "checkouts" ? checkoutStatus : procurementStatus,
+                  mineOnly,
+                  lowStockOnly,
+                })
+                  .catch((err) => {
+                    setBanner({
+                      type: "error",
+                      message:
+                        err instanceof ApiError
+                          ? err.message
+                          : "CSV export failed.",
+                    })
+                  })
+                  .finally(() => setBusyKey(null))
+              }}
+              className="gap-1.5 text-xs"
+            >
+              <Download className="size-3.5" />
+              <span>
+                {busyKey === "log:export" ? "Exporting..." : "Export CSV"}
+              </span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            onClick={() => void reloadData()}
+            title="Refresh logistics data"
+          >
+            <RefreshCw className="size-3.5" />
+          </Button>
+        </div>
       </div>
 
       {loading ? (

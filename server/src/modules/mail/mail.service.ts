@@ -125,7 +125,13 @@ export function canAccessClubMailer(actor: AuthUser): boolean {
 }
 
 export function getGmailOAuthRedirectUri(): string {
-  return `${env.CLIENT_ORIGIN.replace(/\/+$/, "")}/api/mail/google/callback`
+  if (env.GMAIL_OAUTH_REDIRECT_URI) {
+    return env.GMAIL_OAUTH_REDIRECT_URI
+  }
+  if (env.GOOGLE_OAUTH_REDIRECT_URI) {
+    return env.GOOGLE_OAUTH_REDIRECT_URI
+  }
+  return `${env.CLIENT_ORIGIN.replace(/\/+$/, "")}/api/meetings/google/callback`
 }
 
 async function getOrCreateMailSettings() {

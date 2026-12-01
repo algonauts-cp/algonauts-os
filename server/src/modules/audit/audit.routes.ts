@@ -1,7 +1,9 @@
 import { type Request, type Response, Router } from "express"
 import type { Prisma } from "../../generated/prisma/client.js"
-import { requireAuth, requirePermission } from "../../middleware/require-auth.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
+import { sendCsvDownload } from "../../lib/route-helpers.js"
+import { requireAuth, requirePermission } from "../../middleware/require-auth.js"
+import { buildCsvDocument } from "../members/csv.js"
 
 const CATEGORY_PREFIX_MAP: Record<string, string> = {
   auth: "AUTH_",
@@ -12,11 +14,40 @@ const CATEGORY_PREFIX_MAP: Record<string, string> = {
   academy: "ACADEMY_",
   logistics: "LOGISTICS_",
   events: "EVENT_",
+  forms: "FORM_",
+  mail: "MAIL_",
   workflows: "WORKFLOW_",
   assets: "ASSET_",
   execution: "EXECUTION_",
   insights: "INSIGHT_",
   slack: "SLACK_",
+}
+
+function buildAuditWhereClause(
+  query: Request["query"],
+): Prisma.AuditLogWhereInput {
+  const category =
+    typeof query["category"] === "string"
+      ? query["category"].toLowerCase()
+      : "all"
+
+  const search = typeof query["search"] === "string" ? query["search"].trim() : ""
+
+  const where: Prisma.AuditLogWhereInput = {}
+  if (category in CATEGORY_PREFIX_MAP) {
+    where.action = { startsWith: CATEGORY_PREFIX_MAP[category] }
+  }
+
+  if (search.length > 0) {
+    where.OR = [
+      { action: { contains: search, mode: "insensitive" } },
+      { actor: { name: { contains: search, mode: "insensitive" } } },
+      { actor: { email: { contains: search, mode: "insensitive" } } },
+      { target: { name: { contains: search, mode: "insensitive" } } },
+      { target: { email: { contains: search, mode: "insensitive" } } },
+    ]
+  }
+  return where
 }
 
 export const auditRouter = Router()
@@ -32,32 +63,9 @@ auditRouter.get("/", async (req: Request, res: Response, next) => {
         ? rawLimit
         : 60
 
-    const category =
-      typeof req.query["category"] === "string"
-        ? req.query["category"].toLowerCase()
-        : "all"
-
-    const search =
-      typeof req.query["search"] === "string" ? req.query["search"].trim() : ""
-
-    const where: Prisma.AuditLogWhereInput = {}
-    if (category in CATEGORY_PREFIX_MAP) {
-      where.action = { startsWith: CATEGORY_PREFIX_MAP[category] }
-    }
-
-    if (search.length > 0) {
-      where.OR = [
-        { action: { contains: search, mode: "insensitive" } },
-        { actor: { name: { contains: search, mode: "insensitive" } } },
-        { actor: { email: { contains: search, mode: "insensitive" } } },
-        { target: { name: { contains: search, mode: "insensitive" } } },
-        { target: { email: { contains: search, mode: "insensitive" } } },
-      ]
-    }
-
     const prisma = requirePrismaClient()
     const rows = await prisma.auditLog.findMany({
-      where,
+      where: buildAuditWhereClause(req.query),
       take: limit,
       orderBy: { createdAt: "desc" },
       include: {
@@ -76,6 +84,45 @@ auditRouter.get("/", async (req: Request, res: Response, next) => {
         createdAt: row.createdAt.toISOString(),
       })),
     })
+  } catch (error) {
+    next(error)
+  }
+})
+
+auditRouter.get("/export.csv", async (req: Request, res: Response, next) => {
+  try {
+    const prisma = requirePrismaClient()
+    const rows = await prisma.auditLog.findMany({
+      where: buildAuditWhereClause(req.query),
+      take: 1000,
+      orderBy: { createdAt: "desc" },
+      include: {
+        actor: { select: { name: true, email: true } },
+        target: { select: { name: true, email: true } },
+      },
+    })
+
+    const csv = buildCsvDocument(
+      [
+        "Timestamp",
+        "Action",
+        "Actor Name",
+        "Actor Email",
+        "Target Name",
+        "Target Email",
+        "Metadata JSON",
+      ],
+      rows.map((row) => [
+        row.createdAt.toISOString(),
+        row.action,
+        row.actor?.name ?? "System",
+        row.actor?.email ?? "",
+        row.target?.name ?? "",
+        row.target?.email ?? "",
+        row.metadata ? JSON.stringify(row.metadata) : "",
+      ]),
+    )
+    sendCsvDownload(res, "algonauts-audit-logs.csv", csv)
   } catch (error) {
     next(error)
   }

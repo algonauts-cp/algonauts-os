@@ -10,6 +10,7 @@ import { env } from "../../config/env.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
+import { buildCsvDocument } from "../members/csv.js"
 import { dispatchTextToSlackChannels } from "../slack/slack.service.js"
 import {
   fetchCodeforcesContestStandings,
@@ -1440,4 +1441,51 @@ export async function announceContestOnSlack(params: {
   })
 
   return dispatchResult
+}
+
+export async function exportAcademyLeaderboardCsv(params: {
+  graduationYear?: number | null
+  batch?: string | null
+  sort?: string
+  search?: string
+}): Promise<{ filename: string; csv: string }> {
+  const data = await getAcademyLeaderboard(params)
+  const csv = buildCsvDocument(
+    [
+      "Rank",
+      "Name",
+      "Email",
+      "Graduation Year",
+      "Batch",
+      "Codeforces Handle",
+      "Rating",
+      "Max Rating",
+      "Current Rank Title",
+      "Solved Total",
+      "Solved (30d)",
+      "Solved (7d)",
+      "Rating Delta (30d)",
+      "Club Contests Participated",
+    ],
+    data.leaderboard.map((entry, idx) => [
+      idx + 1,
+      entry.name,
+      entry.email,
+      entry.graduationYear ?? "",
+      entry.batch ?? "",
+      entry.cfHandle ?? "",
+      entry.cfProfile?.rating ?? "",
+      entry.cfProfile?.maxRating ?? "",
+      entry.cfProfile?.rankTitle ?? "",
+      entry.cfProfile?.problemsSolvedTotal ?? "",
+      entry.cfProfile?.problemsSolved30d ?? "",
+      entry.cfProfile?.problemsSolved7d ?? "",
+      entry.cfProfile?.ratingDelta30d ?? "",
+      entry.clubContestsParticipated,
+    ]),
+  )
+  return {
+    filename: "algonauts-academy-leaderboard.csv",
+    csv,
+  }
 }

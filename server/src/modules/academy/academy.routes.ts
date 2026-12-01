@@ -3,6 +3,7 @@ import {
   authorizeCronOrPermission,
   getParam,
   handleRouteError,
+  sendCsvDownload,
 } from "../../lib/route-helpers.js"
 import {
   requireAuth,
@@ -13,6 +14,7 @@ import {
   announceContestSchema,
   createAcademyContest,
   createContestSchema,
+  exportAcademyLeaderboardCsv,
   getAcademyLeaderboard,
   listAcademyContests,
   listAcademyOptions,
@@ -76,6 +78,35 @@ academyRouter.get("/leaderboard", async (req: Request, res: Response, next) => {
       search,
     })
     res.json(data)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+academyRouter.get("/export.csv", async (req: Request, res: Response, next) => {
+  try {
+    const rawYear =
+      typeof req.query["graduationYear"] === "string"
+        ? Number(req.query["graduationYear"])
+        : null
+    const graduationYear =
+      rawYear !== null && Number.isInteger(rawYear) ? rawYear : null
+    const batch =
+      typeof req.query["batch"] === "string" && req.query["batch"].trim()
+        ? req.query["batch"].trim()
+        : null
+    const sort =
+      typeof req.query["sort"] === "string" ? req.query["sort"] : "rating"
+    const search =
+      typeof req.query["search"] === "string" ? req.query["search"] : ""
+
+    const { filename, csv } = await exportAcademyLeaderboardCsv({
+      graduationYear,
+      batch,
+      sort,
+      search,
+    })
+    sendCsvDownload(res, filename, csv)
   } catch (error) {
     handleRouteError(error, res, next)
   }

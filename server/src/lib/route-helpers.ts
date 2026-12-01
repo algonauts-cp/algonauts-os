@@ -84,3 +84,16 @@ export async function authorizeCronOrPermission(
 
   return { authorized: true, actor: context.user }
 }
+
+export function sendCsvDownload(
+  res: Response,
+  filename: string,
+  csv: string,
+): void {
+  res.setHeader("Content-Type", "text/csv; charset=utf-8")
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${filename.replaceAll('"', "")}"`,
+  )
+  res.send(csv)
+}

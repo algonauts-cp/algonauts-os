@@ -1,12 +1,17 @@
 import { type Request, type Response, Router } from "express"
 import type { z } from "zod"
-import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+import {
+  getParam,
+  handleRouteError,
+  sendCsvDownload,
+} from "../../lib/route-helpers.js"
 import { requireAuth } from "../../middleware/require-auth.js"
 import {
   createRunsheetItem,
   createRunsheetItemSchema,
   deleteEventCheckin,
   deleteRunsheetItem,
+  exportEventCheckinsCsv,
   getEventExecutionWorkspace,
   importCheckinsCsvSchema,
   importEventCheckinsCsv,
@@ -14,6 +19,8 @@ import {
   registerParticipantSchema,
   reportEventIncident,
   reportIncidentSchema,
+  scanCheckinSchema,
+  scanEventParticipantPass,
   seedRunsheetTemplate,
   updateCheckinSchema,
   updateEventCheckin,
@@ -100,6 +107,45 @@ executionRouter.post(
         csvText: input.csvText,
       })
       res.status(201).json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+executionRouter.post(
+  "/events/:eventId/checkins/scan",
+  async (req: Request, res: Response, next) => {
+    const input = parseOr400(
+      scanCheckinSchema,
+      req.body,
+      res,
+      "Pass code or scan payload is required.",
+    )
+    if (!input) return
+
+    try {
+      const result = await scanEventParticipantPass({
+        actor: req.authUser!,
+        eventId: getParam(req, "eventId"),
+        input,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+executionRouter.get(
+  "/events/:eventId/checkins/export.csv",
+  async (req: Request, res: Response, next) => {
+    try {
+      const { filename, csv } = await exportEventCheckinsCsv({
+        actor: req.authUser!,
+        eventId: getParam(req, "eventId"),
+      })
+      sendCsvDownload(res, filename, csv)
     } catch (error) {
       handleRouteError(error, res, next)
     }
