@@ -28,6 +28,8 @@ const envSchema = z
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     APP_ENCRYPTION_KEY: z.string().trim().min(16).optional(),
     CRON_SECRET: z.string().trim().min(12).optional(),
+    GEMINI_API_KEY: z.string().trim().min(1).optional(),
+    GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && !data.DATABASE_URL) {

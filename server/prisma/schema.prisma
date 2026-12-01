@@ -257,6 +257,18 @@ enum IncidentStatus {
   RESOLVED
 }
 
+enum InsightScope {
+  CLUB_PULSE
+  EVENT_RETROSPECTIVE
+  ACADEMY_COACHING
+  STORE_FORECAST
+}
+
+enum InsightEngineMode {
+  LOCAL_SYNTHESIS
+  GEMINI_ENHANCED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -320,6 +332,8 @@ model User {
   reportedEventIncidents    EventIncident[]            @relation("EventIncidentReporter")
   assignedEventIncidents    EventIncident[]            @relation("EventIncidentAssignee")
   resolvedEventIncidents    EventIncident[]            @relation("EventIncidentResolver")
+  updatedAiSettings         AiProviderSetting[]        @relation("AiSettingUpdatedBy")
+  createdAiInsightReports   AiInsightReport[]          @relation("AiInsightCreatedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -760,6 +774,7 @@ model Event {
   checkins         EventCheckin[]
   runsheetItems    EventRunsheetItem[]
   incidents        EventIncident[]
+  insightReports   AiInsightReport[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -998,4 +1013,36 @@ model AuditLog {
   @@index([action, createdAt])
   @@index([actorUserId])
   @@index([targetUserId])
+}
+
+model AiProviderSetting {
+  id              String   @id @default("default")
+  enabled         Boolean  @default(true)
+  modelName       String   @default("gemini-2.5-flash")
+  apiKeyEnc       String?
+  updatedByUserId String?
+  updatedBy       User?    @relation("AiSettingUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  updatedAt       DateTime @updatedAt
+}
+
+model AiInsightReport {
+  id              String            @id @default(cuid())
+  scope           InsightScope      @default(CLUB_PULSE)
+  engineMode      InsightEngineMode @default(LOCAL_SYNTHESIS)
+  modelUsed       String?
+  title           String
+  summary         String
+  highlights      Json
+  risks           Json
+  recommendations Json
+  metricsSnapshot Json
+  fallbackReason  String?
+  eventId         String?
+  event           Event?            @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  createdByUserId String?
+  createdBy       User?             @relation("AiInsightCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now())
+
+  @@index([scope, createdAt])
+  @@index([eventId, createdAt])
 }
