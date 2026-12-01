@@ -35,6 +35,32 @@ enum SlackDispatchStatus {
   FAILED
 }
 
+enum MeetingAudienceKind {
+  CLUB_WIDE
+  DEPARTMENT
+  CUSTOM
+}
+
+enum MeetingStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum MeetingRsvpStatus {
+  INVITED
+  GOING
+  MAYBE
+  DECLINED
+}
+
+enum GoogleCalendarStatus {
+  LOCAL_ONLY
+  SYNCED
+  SYNC_FAILED
+  CANCELLED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -55,19 +81,22 @@ model User {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  sessions               Session[]
-  actorAuditLogs         AuditLog[]            @relation("AuditActor")
-  targetAuditLogs        AuditLog[]            @relation("AuditTarget")
-  userRoles              UserRole[]            @relation("UserAssignedRoles")
-  assignedUserRoles      UserRole[]            @relation("UserAssignedBy")
-  createdRoles           Role[]                @relation("RoleCreatedBy")
-  createdDepartments     Department[]          @relation("DepartmentCreatedBy")
-  departmentMemberships  DepartmentMember[]    @relation("UserDepartments")
-  addedDepartmentMembers DepartmentMember[]    @relation("DepartmentMemberAddedBy")
-  createdSlackWorkspaces SlackWorkspace[]      @relation("SlackWorkspaceCreatedBy")
-  slackIdentities        MemberSlackIdentity[]
-  slackSentDispatches    SlackDispatchLog[]    @relation("SlackDispatchActor")
-  slackTargetDispatches  SlackDispatchLog[]    @relation("SlackDispatchTarget")
+  sessions                  Session[]
+  actorAuditLogs            AuditLog[]                 @relation("AuditActor")
+  targetAuditLogs           AuditLog[]                 @relation("AuditTarget")
+  userRoles                 UserRole[]                 @relation("UserAssignedRoles")
+  assignedUserRoles         UserRole[]                 @relation("UserAssignedBy")
+  createdRoles              Role[]                     @relation("RoleCreatedBy")
+  createdDepartments        Department[]               @relation("DepartmentCreatedBy")
+  departmentMemberships     DepartmentMember[]         @relation("UserDepartments")
+  addedDepartmentMembers    DepartmentMember[]         @relation("DepartmentMemberAddedBy")
+  createdSlackWorkspaces    SlackWorkspace[]           @relation("SlackWorkspaceCreatedBy")
+  slackIdentities           MemberSlackIdentity[]
+  slackSentDispatches       SlackDispatchLog[]         @relation("SlackDispatchActor")
+  slackTargetDispatches     SlackDispatchLog[]         @relation("SlackDispatchTarget")
+  googleCalendarConnections GoogleCalendarConnection[] @relation("GoogleCalendarConnectedBy")
+  createdMeetings           Meeting[]                  @relation("MeetingCreatedBy")
+  meetingAttendances        MeetingAttendee[]
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -124,7 +153,8 @@ model Department {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  members DepartmentMember[]
+  members  DepartmentMember[]
+  meetings Meeting[]
 
   @@index([isActive, name])
 }
@@ -221,6 +251,77 @@ model SlackDispatchLog {
 
   @@index([createdAt])
   @@index([kind, createdAt])
+}
+
+model GoogleCalendarConnection {
+  id                   String    @id @default(cuid())
+  accountEmail         String    @unique
+  accountName          String?
+  calendarId           String    @default("primary")
+  refreshTokenEnc      String
+  accessTokenEnc       String?
+  accessTokenExpiresAt DateTime?
+  scopes               String?
+  isActive             Boolean   @default(true)
+  connectedByUserId    String?
+  connectedBy          User?     @relation("GoogleCalendarConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  lastSyncedAt         DateTime?
+  lastError            String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([isActive])
+}
+
+model Meeting {
+  id                     String               @id @default(cuid())
+  title                  String
+  description            String?
+  agenda                 String?
+  status                 MeetingStatus        @default(SCHEDULED)
+  audienceKind           MeetingAudienceKind  @default(CLUB_WIDE)
+  departmentId           String?
+  department             Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  startsAt               DateTime
+  endsAt                 DateTime
+  timezone               String               @default("Asia/Kolkata")
+  location               String?
+  meetUrl                String?
+  googleCalendarEventId  String?
+  googleCalendarHtmlLink String?
+  googleCalendarId       String?
+  googleSyncStatus       GoogleCalendarStatus @default(LOCAL_ONLY)
+  googleSyncError        String?
+  reminderChannelIds     String[]             @default([])
+  reminder24hSentAt      DateTime?
+  reminder1hSentAt       DateTime?
+  notesSummary           String?
+  createdByUserId        String?
+  createdBy              User?                @relation("MeetingCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  attendees MeetingAttendee[]
+
+  @@index([startsAt, status])
+  @@index([departmentId, startsAt])
+  @@index([audienceKind, status])
+}
+
+model MeetingAttendee {
+  id          String            @id @default(cuid())
+  meetingId   String
+  meeting     Meeting           @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rsvpStatus  MeetingRsvpStatus @default(INVITED)
+  attended    Boolean           @default(false)
+  respondedAt DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([meetingId, userId])
+  @@index([userId, rsvpStatus])
 }
 
 model Session {

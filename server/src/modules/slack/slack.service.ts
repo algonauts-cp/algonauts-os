@@ -838,11 +838,15 @@ export async function sendDirectSlackPing(params: {
   }
 }
 
-export async function broadcastToSlackChannels(params: {
-  actor: AuthUser
-  input: z.infer<typeof broadcastSchema>
+export async function dispatchTextToSlackChannels(params: {
+  channelIds: string[]
+  kind: SlackDispatchKind
+  actorUserId?: string | null
+  title: string
+  messagePreview: string
+  fullText: string
 }) {
-  const uniqueChannelIds = Array.from(new Set(params.input.channelIds))
+  const uniqueChannelIds = Array.from(new Set(params.channelIds))
   const prisma = requirePrismaClient()
 
   const channels = await prisma.slackChannel.findMany({
@@ -858,10 +862,6 @@ export async function broadcastToSlackChannels(params: {
     throw new HttpError(400, "No active Slack channels matched your selection.")
   }
 
-  const baseBody = `*${params.input.title}*\n${params.input.message}`
-  const withLink = formatSlackLinkText(baseBody, params.input.linkUrl)
-  const fullText = `${withLink}\n_Sent by ${params.actor.name} · Algonauts OS_`
-
   const results = await Promise.all(
     channels.map(async (channel) => {
       const botToken = channel.workspace.botTokenEnc
@@ -875,20 +875,20 @@ export async function broadcastToSlackChannels(params: {
         botToken,
         slackChannelId: channel.slackChannelId,
         webhookUrl,
-        text: fullText,
+        text: params.fullText,
       })
 
       await prisma.slackDispatchLog.create({
         data: {
-          kind: SlackDispatchKind.BROADCAST,
+          kind: params.kind,
           status: outcome.ok
             ? SlackDispatchStatus.SENT
             : SlackDispatchStatus.FAILED,
-          actorUserId: params.actor.id,
+          actorUserId: params.actorUserId ?? null,
           workspaceId: channel.workspaceId,
           channelId: channel.id,
-          title: params.input.title,
-          messagePreview: params.input.message.slice(0, 200),
+          title: params.title,
+          messagePreview: params.messagePreview.slice(0, 200),
           errorMessage: outcome.ok ? null : outcome.error,
         },
       })
@@ -906,24 +906,47 @@ export async function broadcastToSlackChannels(params: {
   const sentCount = results.filter((r) => r.status === "sent").length
   const failedCount = results.length - sentCount
 
+  return {
+    sentCount,
+    failedCount,
+    results,
+  }
+}
+
+export async function broadcastToSlackChannels(params: {
+  actor: AuthUser
+  input: z.infer<typeof broadcastSchema>
+}) {
+  const prisma = requirePrismaClient()
+  const baseBody = `*${params.input.title}*\n${params.input.message}`
+  const withLink = formatSlackLinkText(baseBody, params.input.linkUrl)
+  const fullText = `${withLink}\n_Sent by ${params.actor.name} · Algonauts OS_`
+
+  const dispatchResult = await dispatchTextToSlackChannels({
+    channelIds: params.input.channelIds,
+    kind: SlackDispatchKind.BROADCAST,
+    actorUserId: params.actor.id,
+    title: params.input.title,
+    messagePreview: params.input.message,
+    fullText,
+  })
+
   await prisma.auditLog.create({
     data: {
       actorUserId: params.actor.id,
       action: "SLACK_BROADCAST_SENT",
       metadata: {
         title: params.input.title,
-        sentCount,
-        failedCount,
-        targets: results.map((r) => `${r.workspaceName}/#${r.channelName}`),
+        sentCount: dispatchResult.sentCount,
+        failedCount: dispatchResult.failedCount,
+        targets: dispatchResult.results.map(
+          (r) => `${r.workspaceName}/#${r.channelName}`,
+        ),
       },
     },
   })
 
-  return {
-    sentCount,
-    failedCount,
-    results,
-  }
+  return dispatchResult
 }
 
 export async function listSlackDispatchLogs(limit = 50) {

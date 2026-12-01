@@ -1,6 +1,7 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   Building2,
+  Calendar,
   Hash,
   LayoutDashboard,
   LogOut,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
+import { MeetingsView } from "@/components/meetings-view"
 import { MembersView } from "@/components/members-view"
 import { ProfileView } from "@/components/profile-view"
 import { RolesView } from "@/components/roles-view"
@@ -38,10 +40,52 @@ type WorkspaceTab =
   | "overview"
   | "members"
   | "departments"
+  | "meetings"
   | "slack"
   | "roles"
   | "audit"
   | "profile"
+
+interface InitialRouteState {
+  tab: WorkspaceTab
+  hadParams: boolean
+  banner: { type: "success" | "error"; message: string } | null
+}
+
+function readInitialRouteState(): InitialRouteState {
+  if (typeof window === "undefined") {
+    return { tab: "overview", hadParams: false, banner: null }
+  }
+  const params = new URLSearchParams(window.location.search)
+  const rawTab = params.get("tab")
+  const googleSync = params.get("googleSync")
+  const account = params.get("account")
+  const reason = params.get("reason")
+
+  const tab: WorkspaceTab = rawTab === "meetings" ? "meetings" : "overview"
+  let banner: InitialRouteState["banner"] = null
+  if (googleSync === "connected") {
+    banner = {
+      type: "success",
+      message: account
+        ? `Connected Google Calendar as ${account}.`
+        : "Connected club Google Calendar.",
+    }
+  } else if (googleSync === "error") {
+    banner = {
+      type: "error",
+      message: reason
+        ? `Google Calendar connection error: ${reason}`
+        : "Google Calendar connection failed.",
+    }
+  }
+
+  return {
+    tab,
+    hadParams: Boolean(rawTab || googleSync || account || reason),
+    banner,
+  }
+}
 
 interface NavItem {
   id: WorkspaceTab
@@ -75,10 +119,17 @@ export function WorkspaceShell({
   onRefreshCurrentUser: () => Promise<void>
   onLogout: () => Promise<void>
 }) {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview")
+  const [initialRoute] = useState<InitialRouteState>(readInitialRouteState)
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialRoute.tab)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+
+  useEffect(() => {
+    if (initialRoute.hadParams && typeof window !== "undefined") {
+      window.history.replaceState({}, "", window.location.pathname)
+    }
+  }, [initialRoute.hadParams])
 
   const canViewAudit = user.isAdmin || user.permissions.includes("audit:view")
   const canViewDepartments = user.isAdmin || user.departments.length > 0
@@ -98,6 +149,12 @@ export function WorkspaceShell({
       label: "Departments",
       icon: Building2,
       visible: canViewDepartments,
+    },
+    {
+      id: "meetings",
+      label: "Meetings",
+      icon: Calendar,
+      visible: true,
     },
     {
       id: "slack",
@@ -334,6 +391,14 @@ export function WorkspaceShell({
                     >
                       Open Directory
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab("meetings")}
+                    >
+                      Meetings
+                    </Button>
                     {user.isAdmin && (
                       <Button
                         type="button"
@@ -469,6 +534,13 @@ export function WorkspaceShell({
               <DepartmentsView
                 actor={user}
                 onDepartmentsChanged={onRefreshCurrentUser}
+              />
+            )}
+
+            {activeTab === "meetings" && (
+              <MeetingsView
+                actor={user}
+                initialBanner={initialRoute.banner}
               />
             )}
 
