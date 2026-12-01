@@ -17,6 +17,7 @@ import { authRouter } from "./modules/auth/auth.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
 import { eventsRouter } from "./modules/events/events.routes.js"
 import { executionRouter } from "./modules/execution/execution.routes.js"
+import { financeRouter } from "./modules/finance/finance.routes.js"
 import { formsRouter } from "./modules/forms/forms.routes.js"
 import { inboxRouter } from "./modules/inbox/inbox.routes.js"
 import { insightsRouter } from "./modules/insights/insights.routes.js"
@@ -101,6 +102,7 @@ export function createApp() {
   app.use("/api/insights", insightsRouter)
   app.use("/api/slack", slackRouter)
   app.use("/api/mail", mailRouter)
+  app.use("/api/finance", financeRouter)
   app.use("/api/audit-logs", auditRouter)
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {

@@ -4,6 +4,7 @@ import {
   Calendar,
   ClipboardList,
   Hash,
+  IndianRupee,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -26,6 +27,7 @@ import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
 import { EventsView } from "@/components/events-view"
+import { FinanceView } from "@/components/finance-view"
 import { FormsView } from "@/components/forms-view"
 import { InsightsView } from "@/components/insights-view"
 import { LogisticsView } from "@/components/logistics-view"
@@ -63,6 +65,7 @@ type WorkspaceTab =
   | "events"
   | "forms"
   | "logistics"
+  | "finance"
   | "slack"
   | "mail"
   | "insights"
@@ -86,6 +89,7 @@ const VALID_TABS: readonly WorkspaceTab[] = [
   "events",
   "forms",
   "logistics",
+  "finance",
   "slack",
   "mail",
   "insights",
@@ -349,6 +353,12 @@ export function WorkspaceShell({
       id: "logistics",
       label: "Store & Vendors",
       icon: Package,
+      visible: true,
+    },
+    {
+      id: "finance",
+      label: "Finance",
+      icon: IndianRupee,
       visible: true,
     },
     {
@@ -796,6 +806,8 @@ export function WorkspaceShell({
             {activeTab === "forms" && <FormsView actor={user} />}
 
             {activeTab === "logistics" && <LogisticsView actor={user} />}
+
+            {activeTab === "finance" && <FinanceView actor={user} />}
 
             {activeTab === "slack" && canViewSlack && (
               <SlackView actor={user} />

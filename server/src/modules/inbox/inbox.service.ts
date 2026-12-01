@@ -5,6 +5,7 @@ import {
   IncidentStatus,
   MeetingRsvpStatus,
   MeetingStatus,
+  ReimbursementStatus,
   SlackDispatchKind,
   SlackDispatchStatus,
   WorkflowTaskStatus,
@@ -17,6 +18,7 @@ export type InboxItemKind =
   | "INCIDENT_OPEN"
   | "CHECKOUT_OVERDUE"
   | "STORE_OVERDUE_ALERT"
+  | "FINANCE_CLAIMS_PENDING"
   | "MEETING_RSVP"
   | "SLACK_PING_RECEIVED"
 
@@ -32,6 +34,7 @@ export interface ActionInboxItem {
       | "overview"
       | "events"
       | "logistics"
+      | "finance"
       | "meetings"
       | "slack"
       | "academy"
@@ -54,12 +57,15 @@ export async function getActionInboxForUser(actor: AuthUser) {
 
   const canManageLogistics =
     actor.isAdmin || actor.permissions.includes("logistics:manage")
+  const canManageFinance =
+    actor.isAdmin || actor.permissions.includes("finance:manage")
 
   const [
     assignedTasks,
     incidents,
     myOverdueCheckouts,
     clubOverdueCount,
+    pendingClaimsCount,
     pendingMeetings,
     recentPings,
   ] = await Promise.all([
@@ -125,6 +131,11 @@ export async function getActionInboxForUser(actor: AuthUser) {
             status: CheckoutStatus.CHECKED_OUT,
             dueAt: { lt: now },
           },
+        })
+      : Promise.resolve(0),
+    canManageFinance
+      ? prisma.reimbursementClaim.count({
+          where: { status: ReimbursementStatus.SUBMITTED },
         })
       : Promise.resolve(0),
     prisma.meetingAttendee.findMany({
@@ -202,6 +213,18 @@ export async function getActionInboxForUser(actor: AuthUser) {
       subtitle: "Open Store & Vendors to ping custodians or mark returns",
       timestamp: now.toISOString(),
       route: { tab: "logistics" },
+    })
+  }
+
+  if (canManageFinance && pendingClaimsCount > 0) {
+    items.push({
+      id: "finance:claims-pending",
+      kind: "FINANCE_CLAIMS_PENDING",
+      severity: "MEDIUM",
+      title: `${pendingClaimsCount} reimbursement claim(s) awaiting review`,
+      subtitle: "Open Finance & Reimbursements to approve or record payouts",
+      timestamp: now.toISOString(),
+      route: { tab: "finance" },
     })
   }
 

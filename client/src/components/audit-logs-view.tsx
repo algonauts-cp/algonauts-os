@@ -190,6 +190,7 @@ export function AuditLogsView() {
                   <SelectItem value="events">Events</SelectItem>
                   <SelectItem value="forms">Forms</SelectItem>
                   <SelectItem value="mail">Club Mailer</SelectItem>
+                  <SelectItem value="finance">Finance & Reimbursements</SelectItem>
                   <SelectItem value="workflows">Workflow DAG</SelectItem>
                   <SelectItem value="assets">Event Assets</SelectItem>
                   <SelectItem value="execution">Live Execution</SelectItem>
