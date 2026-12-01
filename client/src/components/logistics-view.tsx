@@ -34,6 +34,11 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import {
+  BentoStatCard,
+  PageHeader,
+  SegmentedTabs,
+} from "@/components/ui/page-header"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -405,62 +410,54 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Club Assets & Supply Chain
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Store Room, Custody & Vendors
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Track reusable hardware and consumables, assign member custody, and
-            log planned vs. substituted club procurements.
-          </p>
-        </div>
-
-        {canManage && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                setCheckoutPreselect(null)
-                setCheckoutOpen(true)
-              }}
-            >
-              <ArrowLeftRight className="size-3.5" />
-              Issue Item
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                if (subTab === "vendors") {
-                  setEditingVendor(null)
-                  setVendorDialogOpen(true)
-                } else if (subTab === "procurements") {
-                  setEditingProc(null)
-                  setProcDialogOpen(true)
-                } else {
-                  setEditingItem(null)
-                  setItemDialogOpen(true)
-                }
-              }}
-            >
-              <Plus className="size-3.5" />
-              {subTab === "vendors"
-                ? "Add Vendor"
-                : subTab === "procurements"
-                  ? "Plan Procurement"
-                  : "Add Store Item"}
-            </Button>
-          </div>
-        )}
-      </div>
+      <PageHeader
+        eyebrow="Club Assets & Supply Chain"
+        title="Store Room, Custody & Vendors"
+        description="Track reusable hardware and consumables, assign member custody, and log planned vs. substituted club procurements."
+        actions={
+          canManage && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  setCheckoutPreselect(null)
+                  setCheckoutOpen(true)
+                }}
+              >
+                <ArrowLeftRight className="size-3.5" />
+                Issue Item
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  if (subTab === "vendors") {
+                    setEditingVendor(null)
+                    setVendorDialogOpen(true)
+                  } else if (subTab === "procurements") {
+                    setEditingProc(null)
+                    setProcDialogOpen(true)
+                  } else {
+                    setEditingItem(null)
+                    setItemDialogOpen(true)
+                  }
+                }}
+              >
+                <Plus className="size-3.5" />
+                {subTab === "vendors"
+                  ? "Add Vendor"
+                  : subTab === "procurements"
+                    ? "Plan Procurement"
+                    : "Add Store Item"}
+              </Button>
+            </>
+          )
+        }
+      />
 
       {banner && (
         <div
@@ -489,111 +486,63 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="py-3">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Active Store SKUs
-            </CardDescription>
-            <CardTitle className="text-xl">
-              {items.length}
-              <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
-                ({stats.lowStockCount} low stock)
-              </span>
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="py-3">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Custody Rows Shown
-            </CardDescription>
-            <CardTitle className="text-xl">
-              {checkouts.length}
-              <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
-                ({stats.overdueCount} overdue)
-              </span>
-            </CardTitle>
-          </CardHeader>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <BentoStatCard
+          label="Active Store SKUs"
+          value={items.length}
+          badge={`${stats.lowStockCount} low stock`}
+          badgeVariant={stats.lowStockCount > 0 ? "amber" : "emerald"}
+          icon={<Store className="size-4" />}
+        />
+        <BentoStatCard
+          label="Custody Rows Shown"
+          value={checkouts.length}
+          badge={`${stats.overdueCount} overdue`}
+          badgeVariant={stats.overdueCount > 0 ? "destructive" : "outline"}
+          icon={<ArrowLeftRight className="size-4" />}
+        />
         {canManage && (
           <>
-            <Card>
-              <CardHeader className="py-3">
-                <CardDescription className="font-mono text-[11px] uppercase">
-                  Active Vendors
-                </CardDescription>
-                <CardTitle className="text-xl">{vendors.length}</CardTitle>
-              </CardHeader>
-            </Card>
-            <Card>
-              <CardHeader className="py-3">
-                <CardDescription className="font-mono text-[11px] uppercase">
-                  Spend / Substitutions
-                </CardDescription>
-                <CardTitle className="text-xl">
-                  ₹{procData?.summary.totalActualSpendInr ?? 0}
-                  <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
-                    ({procData?.summary.substitutedCount ?? 0} substituted)
-                  </span>
-                </CardTitle>
-              </CardHeader>
-            </Card>
+            <BentoStatCard
+              label="Active Vendors"
+              value={vendors.length}
+              badge="Registry"
+              badgeVariant="indigo"
+              icon={<ShoppingCart className="size-4" />}
+            />
+            <BentoStatCard
+              label="Spend / Substitutions"
+              value={`₹${procData?.summary.totalActualSpendInr ?? 0}`}
+              badge={`${procData?.summary.substitutedCount ?? 0} substituted`}
+              badgeVariant="outline"
+              icon={<CheckCircle2 className="size-4" />}
+            />
           </>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setSubTab("inventory")}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            subTab === "inventory"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Store Room ({items.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab("checkouts")}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            subTab === "checkouts"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Custody Log ({checkouts.length})
-        </button>
-        {canManage && (
-          <>
-            <button
-              type="button"
-              onClick={() => setSubTab("vendors")}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                subTab === "vendors"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Vendors ({vendors.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab("procurements")}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                subTab === "procurements"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Procurement & Substitutions (
-              {procData?.procurements.length ?? 0})
-            </button>
-          </>
-        )}
-      </div>
+      <SegmentedTabs<LogisticsSubTab>
+        value={subTab}
+        onChange={setSubTab}
+        items={[
+          { id: "inventory", label: "Store Room", count: items.length },
+          { id: "checkouts", label: "Custody Log", count: checkouts.length },
+          ...(canManage
+            ? [
+                {
+                  id: "vendors" as const,
+                  label: "Vendors",
+                  count: vendors.length,
+                },
+                {
+                  id: "procurements" as const,
+                  label: "Procurement & Substitutions",
+                  count: procData?.procurements.length ?? 0,
+                },
+              ]
+            : []),
+        ]}
+      />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">

@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { BentoStatCard, PageHeader } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -1343,68 +1344,61 @@ export function FormsView({ actor }: { actor: AuthUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Registrations &amp; Surveys
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Forms Builder
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Publish native Algonauts registration and feedback forms with `/f/`
-            links, CSV exports, and Event Check-in sync.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canManage && (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={Boolean(creatingPreset)}
-                onClick={() => void handleCreateFromPreset("event-registration")}
-              >
-                + Event Registration
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={Boolean(creatingPreset)}
-                onClick={() => void handleCreateFromPreset("workshop-feedback")}
-              >
-                + Feedback Survey
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={Boolean(creatingPreset)}
-                onClick={() => void handleCreateFromPreset()}
-                className="gap-1.5"
-              >
-                <Plus className="size-3.5" />
-                <span>Blank Form</span>
-              </Button>
-            </>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            disabled={isRefreshing}
-            onClick={() => void reloadList()}
-            title="Refresh forms and responses"
-            aria-label="Refresh forms and responses"
-          >
-            <RefreshCw
-              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
-            />
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Registrations & Surveys"
+        liveDot={publishedCount > 0}
+        title="Forms Builder"
+        description="Publish native Algonauts registration and feedback forms with /f/ links, CSV exports, and Event Check-in sync."
+        actions={
+          <>
+            {canManage && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={Boolean(creatingPreset)}
+                  onClick={() => void handleCreateFromPreset("event-registration")}
+                >
+                  + Event Registration
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={Boolean(creatingPreset)}
+                  onClick={() => void handleCreateFromPreset("workshop-feedback")}
+                >
+                  + Feedback Survey
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(creatingPreset)}
+                  onClick={() => void handleCreateFromPreset()}
+                  className="gap-1.5"
+                >
+                  <Plus className="size-3.5" />
+                  <span>Blank Form</span>
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={isRefreshing}
+              onClick={() => void reloadList()}
+              title="Refresh forms and responses"
+              aria-label="Refresh forms and responses"
+            >
+              <RefreshCw
+                className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              />
+            </Button>
+          </>
+        }
+      />
 
       {banner && (
         <div
@@ -1424,35 +1418,31 @@ export function FormsView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              {canManage ? "Total Forms" : "Open Forms"}
-            </CardDescription>
-            <CardTitle className="font-mono text-2xl">{forms.length}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Published Live
-            </CardDescription>
-            <CardTitle className="font-mono text-2xl">
-              {publishedCount}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Total Submissions
-            </CardDescription>
-            <CardTitle className="font-mono text-2xl">
-              {totalSubmissions}
-            </CardTitle>
-          </CardHeader>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <BentoStatCard
+          label={canManage ? "Total Forms" : "Open Forms"}
+          value={forms.length}
+          badge="Workspace"
+          badgeVariant="outline"
+          icon={<ClipboardList className="size-4" />}
+          footer="Active builder registry"
+        />
+        <BentoStatCard
+          label="Published Live"
+          value={publishedCount}
+          badge={publishedCount > 0 ? "Accepting" : "Drafts"}
+          badgeVariant={publishedCount > 0 ? "emerald" : "outline"}
+          icon={<Share2 className="size-4" />}
+          footer="Public /f/ URLs"
+        />
+        <BentoStatCard
+          label="Total Submissions"
+          value={totalSubmissions}
+          badge="Synced"
+          badgeVariant="indigo"
+          icon={<CheckCircle2 className="size-4" />}
+          footer="CSV & check-in ready"
+        />
       </div>
 
       {loading ? (

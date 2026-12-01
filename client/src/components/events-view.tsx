@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertCircle,
+  Boxes,
   Building2,
   CheckCircle2,
   GitBranch,
@@ -30,6 +31,7 @@ import {
   EventRosterRoleDialog,
 } from "@/components/event-dialogs"
 import { EventExecutionPanel } from "@/components/event-execution-panel"
+import { EventLogisticsPanel } from "@/components/event-logistics-panel"
 import { EventWorkflowPanel } from "@/components/event-workflow-panel"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -41,6 +43,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  PageHeader,
+  SegmentedTabs,
+} from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -77,6 +83,7 @@ import { canSendSlackPing } from "@/lib/roles"
 type EventFilter = "active" | "completed" | "all"
 type EventDetailTab =
   | "floor-map"
+  | "logistics"
   | "workflow"
   | "assets"
   | "roster"
@@ -293,6 +300,25 @@ export function EventsView({
     [],
   )
 
+  const handleLogisticsCountChange = useCallback(
+    (eventId: string, logisticsCount: number) => {
+      setEvents((prev) =>
+        prev.map((ev) =>
+          ev.id === eventId
+            ? {
+                ...ev,
+                stats: {
+                  ...ev.stats,
+                  logisticsCount,
+                },
+              }
+            : ev,
+        ),
+      )
+    },
+    [],
+  )
+
   const handleLifecycleChange = async (
     event: EventRecord,
     nextStatus: EventStatus,
@@ -424,65 +450,55 @@ export function EventsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Campus Operations & Crew Delegation
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Events & Floor Allocation Map
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Manage event lifecycles, campus room seat capacity maps, and scoped
-            temporary operational roles.
-          </p>
-        </div>
+      <PageHeader
+        eyebrow="Campus Operations · Floor & DAG Engine"
+        liveDot={events.some((e) => e.status === "LIVE")}
+        title="Events & Floor Allocation Map"
+        description="Manage event lifecycles, campus room seat capacity maps, workflow DAGs, and scoped temporary operational roles."
+        actions={
+          <>
+            <SegmentedTabs<EventFilter>
+              value={filter}
+              onChange={(item) => {
+                setLoading(true)
+                setFilter(item)
+              }}
+              items={[
+                { id: "active", label: "Active" },
+                { id: "completed", label: "Completed" },
+                { id: "all", label: "All" },
+              ]}
+            />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-border p-1">
-            {(["active", "completed", "all"] as EventFilter[]).map((item) => (
-              <Button
-                key={item}
-                type="button"
-                size="sm"
-                variant={filter === item ? "default" : "ghost"}
-                onClick={() => {
-                  setLoading(true)
-                  setFilter(item)
-                }}
-                className="h-7 px-2.5 capitalize text-xs"
-              >
-                {item}
-              </Button>
-            ))}
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            onClick={() => void reloadEvents()}
-            title="Refresh events"
-          >
-            <RefreshCw className="size-3.5" />
-          </Button>
-
-          {canCreateEvents && (
             <Button
               type="button"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                setEditingEvent(null)
-                setEventDialogOpen(true)
-              }}
+              variant="outline"
+              size="icon-sm"
+              disabled={loading}
+              onClick={() => void reloadEvents()}
+              title="Refresh events"
+              aria-label="Refresh events"
             >
-              <Plus className="size-3.5" />
-              New Event
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
             </Button>
-          )}
-        </div>
-      </div>
+
+            {canCreateEvents && (
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  setEditingEvent(null)
+                  setEventDialogOpen(true)
+                }}
+              >
+                <Plus className="size-3.5" />
+                New Event
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {banner && (
         <div
@@ -574,7 +590,7 @@ export function EventsView({
                   }}
                   className={`w-full rounded-xl border p-3.5 text-left transition-colors ${
                     selected
-                      ? "border-foreground bg-muted/40"
+                      ? "border-emerald-500/50 bg-emerald-500/[0.05] dark:bg-emerald-500/[0.08]"
                       : "border-border bg-card hover:bg-muted/20"
                   }`}
                 >
@@ -582,9 +598,13 @@ export function EventsView({
                     <span className="text-sm font-semibold">{ev.title}</span>
                     <Badge
                       variant={
-                        ev.status === "LIVE" || ev.status === "READY"
-                          ? "default"
-                          : "outline"
+                        ev.status === "LIVE"
+                          ? "emerald"
+                          : ev.status === "READY"
+                            ? "indigo"
+                            : ev.status === "PLANNING"
+                              ? "amber"
+                              : "outline"
                       }
                       className="font-mono text-[10px] shrink-0"
                     >
@@ -707,11 +727,11 @@ export function EventsView({
                       return (
                         <span
                           key={step}
-                          className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
+                          className={`rounded-md border px-2.5 py-0.5 font-mono text-[10px] ${
                             isCurrent
-                              ? "border-foreground bg-foreground text-background font-semibold"
+                              ? "border-emerald-500/45 bg-emerald-500/15 font-semibold text-emerald-700 dark:text-emerald-300"
                               : reached
-                                ? "border-foreground/50 text-foreground"
+                                ? "border-emerald-500/30 text-foreground/90"
                                 : "border-border text-muted-foreground"
                           }`}
                         >
@@ -735,7 +755,7 @@ export function EventsView({
                     </p>
                   )}
 
-                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border/60 sm:grid-cols-4 text-xs">
+                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border/60 sm:grid-cols-5 text-xs">
                     <div>
                       <span className="font-mono text-[10px] uppercase text-muted-foreground block">
                         Primary Lead
@@ -769,88 +789,87 @@ export function EventsView({
                         {selectedEvent.stats.rosterCount} ({selectedEvent.stats.leadCount} lead)
                       </span>
                     </div>
+                    <div>
+                      <span className="font-mono text-[10px] uppercase text-muted-foreground block">
+                        Event Logistics
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailTab("logistics")
+                          onSelectionSync?.(selectedEvent.id, "logistics")
+                        }}
+                        className="font-mono font-medium text-indigo-300 hover:underline underline-offset-2"
+                      >
+                        {selectedEvent.stats.logisticsCount} items
+                      </button>
+                    </div>
                   </div>
                 </CardHeader>
               </Card>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
-                  <button
+                <SegmentedTabs<EventDetailTab>
+                  value={detailTab}
+                  onChange={(nextTab) => {
+                    setDetailTab(nextTab)
+                    onSelectionSync?.(selectedEvent.id, nextTab)
+                  }}
+                  items={[
+                    {
+                      id: "floor-map",
+                      label: "Floor & Room Map",
+                      icon: <Layers className="size-3.5" />,
+                      count: selectedEvent.rooms.length,
+                    },
+                    {
+                      id: "logistics",
+                      label: "Logistics",
+                      icon: <Boxes className="size-3.5" />,
+                      count: selectedEvent.stats.logisticsCount,
+                    },
+                    {
+                      id: "workflow",
+                      label: "Workflow DAG",
+                      icon: <GitBranch className="size-3.5" />,
+                      count: selectedEvent.stats.taskCount,
+                    },
+                    {
+                      id: "assets",
+                      label: "Assets & Lock",
+                      icon: <PackageCheck className="size-3.5" />,
+                      count: selectedEvent.stats.assetCount,
+                    },
+                    {
+                      id: "roster",
+                      label: "Roster",
+                      icon: <Users className="size-3.5" />,
+                      count: selectedEvent.roster.length,
+                    },
+                    {
+                      id: "execution",
+                      label: "Execution",
+                      icon: <Radio className="size-3.5" />,
+                      count: selectedEvent.stats.checkinCount,
+                    },
+                  ]}
+                />
+
+                {detailTab !== "logistics" && (
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5 font-mono text-xs"
                     onClick={() => {
-                      setDetailTab("floor-map")
-                      onSelectionSync?.(selectedEvent.id, "floor-map")
+                      setDetailTab("logistics")
+                      onSelectionSync?.(selectedEvent.id, "logistics")
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      detailTab === "floor-map"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
                   >
-                    <Layers className="size-3.5" />
-                    Floor & Room Map ({selectedEvent.rooms.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDetailTab("workflow")
-                      onSelectionSync?.(selectedEvent.id, "workflow")
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      detailTab === "workflow"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <GitBranch className="size-3.5" />
-                    Workflow DAG ({selectedEvent.stats.taskCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDetailTab("assets")
-                      onSelectionSync?.(selectedEvent.id, "assets")
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      detailTab === "assets"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <PackageCheck className="size-3.5" />
-                    Assets & Lock ({selectedEvent.stats.assetCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDetailTab("roster")
-                      onSelectionSync?.(selectedEvent.id, "roster")
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      detailTab === "roster"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Users className="size-3.5" />
-                    Crew & Operational Roles ({selectedEvent.roster.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDetailTab("execution")
-                      onSelectionSync?.(selectedEvent.id, "execution")
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      detailTab === "execution"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Radio className="size-3.5" />
-                    Live Execution ({selectedEvent.stats.checkinCount})
-                  </button>
-                </div>
+                    <Boxes className="size-3.5" />
+                    <span>Event Logistics ({selectedEvent.stats.logisticsCount})</span>
+                  </Button>
+                )}
 
                 {detailTab === "floor-map" &&
                   selectedEvent.capabilities.canManageWorkspace && (
@@ -1166,6 +1185,14 @@ export function EventsView({
                     </div>
                   )}
                 </div>
+              ) : detailTab === "logistics" ? (
+                <EventLogisticsPanel
+                  key={selectedEvent.id}
+                  actor={actor}
+                  event={selectedEvent}
+                  candidates={candidates}
+                  onLogisticsCountChange={handleLogisticsCountChange}
+                />
               ) : detailTab === "workflow" || detailTab === "assets" ? (
                 <EventWorkflowPanel
                   key={selectedEvent.id}

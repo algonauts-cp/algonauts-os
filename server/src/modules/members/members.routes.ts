@@ -72,8 +72,7 @@ membersRouter.get(
         ? req.query["baseRole"]
         : undefined
     const baseRole =
-      rawRole &&
-      (Object.values(BaseRole) as string[]).includes(rawRole)
+      rawRole === BaseRole.SUPER_ADMIN || rawRole === BaseRole.MEMBER
         ? (rawRole as BaseRole)
         : undefined
 

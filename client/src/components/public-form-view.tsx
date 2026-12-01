@@ -523,8 +523,9 @@ export function PublicFormView({ slug }: { slug: string }) {
   }, [])
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <header className="border-b border-border/80 bg-background/95 backdrop-blur">
+    <div className="relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
+      <div className="pointer-events-none fixed inset-0 bg-dot-grid opacity-55" />
+      <header className="relative z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
           <a href="/" className="flex items-center gap-2.5">
             <div className="flex size-7 items-center justify-center rounded-md bg-foreground text-background text-xs font-semibold tracking-tight">
@@ -543,7 +544,7 @@ export function PublicFormView({ slug }: { slug: string }) {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-2xl flex-1 items-start px-4 py-8">
+      <main className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 items-start px-4 py-8">
         <div className="w-full">
           {loading ? (
             <div className="rounded-xl border border-border bg-card p-10 text-center font-mono text-xs text-muted-foreground">

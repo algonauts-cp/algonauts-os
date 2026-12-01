@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -396,19 +397,14 @@ export function InsightsView() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Intelligence
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            AI Insights & Briefings
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader
+        eyebrow="Intelligence · Club Telemetry"
+        liveDot={geminiReady}
+        title="AI Insights & Briefings"
+        description="Synthesize club operational pulse, event retrospectives, CP progress, and procurement alerts."
+        badge={
           <Badge
-            variant={geminiReady ? "default" : "outline"}
+            variant={geminiReady ? "indigo" : "outline"}
             className="gap-1 font-mono text-[11px]"
           >
             {geminiReady ? (
@@ -420,35 +416,38 @@ export function InsightsView() {
               ? `Gemini Active (${cfg.modelName})`
               : "Standard Briefings Mode"}
           </Badge>
+        }
+        actions={
+          <>
+            {cfg.canConfigure && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSettingsOpen(true)}
+                className="gap-1.5 text-xs"
+              >
+                <Settings2 className="size-3.5" />
+                Optional AI Key
+              </Button>
+            )}
 
-          {cfg.canConfigure && (
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setSettingsOpen(true)}
-              className="gap-1.5 text-xs"
+              disabled={isRefreshing}
+              onClick={() => void reload()}
+              className="gap-1.5 font-mono text-xs"
             >
-              <Settings2 className="size-3.5" />
-              Optional AI Key
+              <RefreshCw
+                className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              />
+              {isRefreshing ? "Refreshing" : "Refresh"}
             </Button>
-          )}
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={isRefreshing}
-            onClick={() => void reload()}
-            className="gap-1.5 font-mono text-xs"
-          >
-            <RefreshCw
-              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
-            />
-            {isRefreshing ? "Refreshing" : "Refresh"}
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {banner && (
         <div
@@ -625,7 +624,7 @@ export function InsightsView() {
                   onClick={() => setSelectedReportId(report.id)}
                   className={`w-full rounded-xl border p-3 text-left transition-colors ${
                     selected
-                      ? "border-foreground bg-muted/45"
+                      ? "border-indigo-500/55 bg-indigo-500/[0.06] dark:bg-indigo-500/[0.09]"
                       : "border-border bg-card hover:bg-muted/25"
                   }`}
                 >
@@ -633,7 +632,7 @@ export function InsightsView() {
                     <Badge
                       variant={
                         report.engineMode === "GEMINI_ENHANCED"
-                          ? "default"
+                          ? "indigo"
                           : "outline"
                       }
                       className="font-mono text-[9px]"
@@ -666,7 +665,7 @@ export function InsightsView() {
                       <Badge
                         variant={
                           activeReport.engineMode === "GEMINI_ENHANCED"
-                            ? "default"
+                            ? "indigo"
                             : "outline"
                         }
                         className="font-mono text-[10px]"

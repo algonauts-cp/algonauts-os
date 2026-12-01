@@ -432,7 +432,7 @@ export async function addDepartmentMember(params: {
     ) {
       throw new HttpError(
         403,
-        "Only President or Coordinators can appoint a department In-charge.",
+        "Only a Super Admin can appoint a department In-charge.",
       )
     }
 
@@ -606,7 +606,7 @@ export async function removeDepartmentMember(params: {
     ) {
       throw new HttpError(
         403,
-        "Only President or Coordinators can remove a department In-charge.",
+        "Only a Super Admin can remove a department In-charge.",
       )
     }
 

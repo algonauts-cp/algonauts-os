@@ -49,10 +49,9 @@ import {
 } from "@/lib/api"
 import { formatRoleLabel } from "@/lib/roles"
 
-const SAMPLE_CSV = [
+const CSV_TEMPLATE = [
   "name,email,graduationYear,batch,cfHandle,baseRole",
-  "Aarav Sharma,aarav.sharma@adypu.edu.in,2027,2023-27,aarav_cp,MEMBER",
-  "Priya Verma,priya.verma@adypu.edu.in,2028,2024-28,priya_v,COORDINATOR",
+  "Full Name,student@adypu.edu.in,2028,2024-28,,standard",
 ].join("\n")
 
 export function MemberFormDialog({
@@ -153,7 +152,7 @@ export function MemberFormDialog({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Aarav Sharma"
+              placeholder="Full name"
             />
           </div>
 
@@ -166,14 +165,14 @@ export function MemberFormDialog({
               disabled={isEdit}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="aarav.sharma@adypu.edu.in"
+              placeholder="student@adypu.edu.in"
               className="font-mono text-xs"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="member-role">Base Role</Label>
+              <Label htmlFor="member-role">Access Tier</Label>
               <Select
                 value={baseRole}
                 onValueChange={(value) => setBaseRole(value as BaseRole)}
@@ -182,13 +181,9 @@ export function MemberFormDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="MEMBER">Member</SelectItem>
-                  {actor.isAdmin && (
-                    <>
-                      <SelectItem value="COORDINATOR">Coordinator</SelectItem>
-                      <SelectItem value="PRESIDENT">President</SelectItem>
-                    </>
-                  )}
+                  <SelectItem value="MEMBER">
+                    Standard (Custom Roles Only)
+                  </SelectItem>
                   {actor.baseRole === "SUPER_ADMIN" && (
                     <SelectItem value="SUPER_ADMIN">Super Admin</SelectItem>
                   )}
@@ -427,11 +422,11 @@ export function CsvImportDialog({
   const [isLoading, setIsLoading] = useState(false)
 
   const handleDownloadSample = () => {
-    const blob = new Blob([SAMPLE_CSV], { type: "text/csv;charset=utf-8;" })
+    const blob = new Blob([CSV_TEMPLATE], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.href = url
-    link.download = "algonauts-members-sample.csv"
+    link.download = "algonauts-members-template.csv"
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -517,7 +512,7 @@ export function CsvImportDialog({
               className="gap-1.5 font-mono text-xs"
             >
               <Download className="size-3.5" />
-              Sample CSV
+              CSV Template
             </Button>
           </div>
 
@@ -531,7 +526,7 @@ export function CsvImportDialog({
                 setCsvText(e.target.value)
                 setPreview(null)
               }}
-              placeholder={SAMPLE_CSV}
+              placeholder={CSV_TEMPLATE}
               className="w-full rounded-lg border border-input bg-transparent px-3 py-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             />
           </div>

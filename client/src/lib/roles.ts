@@ -58,12 +58,8 @@ export function formatRoleLabel(role: BaseRole): string {
   switch (role) {
     case "SUPER_ADMIN":
       return "Super Admin"
-    case "PRESIDENT":
-      return "President"
-    case "COORDINATOR":
-      return "Coordinator"
     case "MEMBER":
-      return "Member"
+      return "Standard"
   }
 }
 

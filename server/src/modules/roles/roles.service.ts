@@ -389,7 +389,7 @@ export async function assignRolesToMember(params: {
     if (!params.actor.isAdmin && isAdminRole(targetUser.baseRole)) {
       throw new HttpError(
         403,
-        "Only leadership admins can modify roles for Coordinator, President, or Super Admin accounts.",
+        "Only a Super Admin can modify roles for a Super Admin account.",
       )
     }
 

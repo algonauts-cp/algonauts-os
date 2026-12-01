@@ -31,6 +31,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -185,54 +186,55 @@ export function MembersView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Club Roster
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Members
-          </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="font-mono text-xs">
+      <PageHeader
+        eyebrow="Club Roster · Directory"
+        liveDot
+        title="Members"
+        description="Manage provisioned club accounts, base tiers, custom delegated roles, and coding platform handles."
+        badge={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="emerald" className="font-mono text-[11px]">
               {data?.stats.activeCount ?? "—"} active
             </Badge>
-            <Badge variant="outline" className="font-mono text-xs">
+            <Badge variant="indigo" className="font-mono text-[11px]">
               {data?.stats.adminCount ?? "—"} admins
             </Badge>
             {canManageMembers && (data?.stats.inactiveCount ?? 0) > 0 && (
-              <Badge variant="secondary" className="font-mono text-xs">
+              <Badge variant="secondary" className="font-mono text-[11px]">
                 {data?.stats.inactiveCount} deactivated
               </Badge>
             )}
           </div>
-        </div>
-
-        {canManageMembers && (
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setCsvOpen(true)}
-              className="gap-1.5"
-            >
-              <Upload className="size-4" />
-              <span>Import CSV</span>
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                setEditingMember(null)
-                setFormOpen(true)
-              }}
-              className="gap-1.5"
-            >
-              <UserPlus className="size-4" />
-              <span>Add Member</span>
-            </Button>
-          </div>
-        )}
-      </div>
+        }
+        actions={
+          canManageMembers && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCsvOpen(true)}
+                className="gap-1.5"
+              >
+                <Upload className="size-3.5" />
+                <span>Import CSV</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setEditingMember(null)
+                  setFormOpen(true)
+                }}
+                className="gap-1.5"
+              >
+                <UserPlus className="size-3.5" />
+                <span>Add Member</span>
+              </Button>
+            </>
+          )
+        }
+      />
 
       <Card>
         <CardHeader className="border-b border-border/70 pb-4">
@@ -271,15 +273,13 @@ export function MembersView({
               </Select>
 
               <Select value={baseRole} onValueChange={setBaseRole}>
-                <SelectTrigger className="w-36 text-xs">
-                  <SelectValue placeholder="All roles" />
+                <SelectTrigger className="w-40 text-xs">
+                  <SelectValue placeholder="All access tiers" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All roles</SelectItem>
-                  <SelectItem value="MEMBER">Member</SelectItem>
-                  <SelectItem value="COORDINATOR">Coordinator</SelectItem>
-                  <SelectItem value="PRESIDENT">President</SelectItem>
+                  <SelectItem value="all">All tiers</SelectItem>
                   <SelectItem value="SUPER_ADMIN">Super Admin</SelectItem>
+                  <SelectItem value="MEMBER">Standard (No Role)</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -417,7 +417,7 @@ export function MembersView({
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge
-                            variant={member.isAdmin ? "default" : "outline"}
+                            variant={member.isAdmin ? "emerald" : "outline"}
                             className="font-mono"
                           >
                             {formatRoleLabel(member.baseRole)}

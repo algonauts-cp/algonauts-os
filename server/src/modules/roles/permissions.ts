@@ -290,11 +290,13 @@ export function isAdminOnlyPermission(key: string): boolean {
 }
 
 export function isTopAdminRole(role: BaseRole): boolean {
-  return (
-    role === BaseRole.SUPER_ADMIN ||
-    role === BaseRole.PRESIDENT ||
-    role === BaseRole.COORDINATOR
-  )
+  return role === BaseRole.SUPER_ADMIN
+}
+
+export function hasFullLeadershipPermissions(
+  permissions: readonly string[],
+): boolean {
+  return ALL_PERMISSION_KEYS.every((key) => permissions.includes(key))
 }
 
 export function resolveEffectivePermissions(

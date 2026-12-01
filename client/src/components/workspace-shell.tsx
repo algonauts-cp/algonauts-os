@@ -3,6 +3,7 @@ import {
   Building2,
   Calendar,
   ClipboardList,
+  Code2,
   Hash,
   IndianRupee,
   Layers,
@@ -14,6 +15,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
+  Search,
   ShieldCheck,
   Sparkles,
   Trophy,
@@ -25,6 +27,10 @@ import {
 import { ActionInboxMenu } from "@/components/action-inbox-menu"
 import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
+import {
+  CommandPalette,
+  type CommandRouteItem,
+} from "@/components/command-palette"
 import { DepartmentsView } from "@/components/departments-view"
 import { EventsView } from "@/components/events-view"
 import { FinanceView } from "@/components/finance-view"
@@ -46,9 +52,15 @@ import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  BentoStatCard,
+  LivePulseDot,
+  PageHeader,
+} from "@/components/ui/page-header"
 import {
   type ActionInboxItem,
   type AuthUser,
@@ -75,6 +87,7 @@ type WorkspaceTab =
 
 type EventSubTab =
   | "floor-map"
+  | "logistics"
   | "workflow"
   | "assets"
   | "roster"
@@ -100,6 +113,7 @@ const VALID_TABS: readonly WorkspaceTab[] = [
 
 const VALID_EVENT_SUBTABS: readonly EventSubTab[] = [
   "floor-map",
+  "logistics",
   "workflow",
   "assets",
   "roster",
@@ -204,6 +218,7 @@ function readInitialRouteState(): InitialRouteState {
 interface NavItem {
   id: WorkspaceTab
   label: string
+  group: "Core" | "Operations"
   icon: typeof LayoutDashboard
   visible: boolean
 }
@@ -246,6 +261,7 @@ export function WorkspaceShell({
   })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [commandOpen, setCommandOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
   useEffect(() => {
@@ -261,6 +277,19 @@ export function WorkspaceShell({
       )
     }
   }, [initialRoute])
+
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [mobileMenuOpen])
 
   const navigateToTab = (tab: WorkspaceTab) => {
     setActiveTab(tab)
@@ -322,91 +351,123 @@ export function WorkspaceShell({
     {
       id: "overview",
       label: "Overview",
+      group: "Core",
       icon: LayoutDashboard,
+      visible: true,
+    },
+    {
+      id: "academy",
+      label: "Academy",
+      group: "Core",
+      icon: Trophy,
+      visible: true,
+    },
+    {
+      id: "meetings",
+      label: "Meetings",
+      group: "Core",
+      icon: Calendar,
+      visible: canViewMeetings,
+    },
+    {
+      id: "insights",
+      label: "AI Insights",
+      group: "Core",
+      icon: Sparkles,
+      visible: canViewInsights,
+    },
+    {
+      id: "profile",
+      label: "My Profile",
+      group: "Core",
+      icon: UserCog,
       visible: true,
     },
     {
       id: "members",
       label: "Members",
+      group: "Operations",
       icon: Users,
       visible: canViewMembers,
     },
     {
       id: "departments",
       label: "Departments",
+      group: "Operations",
       icon: Building2,
       visible: canViewDepartments,
     },
     {
-      id: "meetings",
-      label: "Meetings",
-      icon: Calendar,
-      visible: canViewMeetings,
-    },
-    {
-      id: "academy",
-      label: "Academy",
-      icon: Trophy,
-      visible: true,
-    },
-    {
       id: "events",
       label: "Events",
+      group: "Operations",
       icon: Layers,
       visible: canViewEvents,
     },
     {
       id: "forms",
       label: "Forms",
+      group: "Operations",
       icon: ClipboardList,
       visible: canViewForms,
     },
     {
       id: "logistics",
       label: "Store & Vendors",
+      group: "Operations",
       icon: Package,
       visible: canViewLogistics,
     },
     {
       id: "finance",
       label: "Finance",
+      group: "Operations",
       icon: IndianRupee,
       visible: canViewFinance,
     },
     {
       id: "slack",
       label: "Slack Hub",
+      group: "Operations",
       icon: Hash,
       visible: canViewSlack,
     },
     {
       id: "mail",
       label: "Club Mailer",
+      group: "Operations",
       icon: Mail,
       visible: canAccessMailer,
     },
     {
-      id: "insights",
-      label: "AI Insights",
-      icon: Sparkles,
-      visible: canViewInsights,
-    },
-    {
       id: "roles",
       label: "Roles & Permissions",
+      group: "Operations",
       icon: ShieldCheck,
       visible: canManageRoles,
     },
     {
       id: "audit",
       label: "Audit Log",
+      group: "Operations",
       icon: ScrollText,
       visible: canViewAudit,
     },
-    { id: "profile", label: "My Profile", icon: UserCog, visible: true },
   ]
 
   const visibleNavItems = navItems.filter((item) => item.visible)
+  const coreNavItems = visibleNavItems.filter((item) => item.group === "Core")
+  const operationsNavItems = visibleNavItems.filter(
+    (item) => item.group === "Operations",
+  )
+
+  const commandItems: CommandRouteItem[] = visibleNavItems.map((item) => ({
+    id: item.id,
+    label: item.label,
+    group: item.group,
+    icon: item.icon,
+  }))
+
   const effectiveTab: WorkspaceTab = visibleNavItems.some(
     (item) => item.id === activeTab,
   )
@@ -427,46 +488,36 @@ export function WorkspaceShell({
   const activeNavLabel =
     visibleNavItems.find((item) => item.id === effectiveTab)?.label ?? "Overview"
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground">
-      <div className="space-y-4 p-3">
-        <div
-          className={`flex h-9 items-center ${sidebarCollapsed ? "justify-center" : "justify-between px-1.5"}`}
-        >
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background text-xs font-semibold tracking-tight">
-              A
-            </div>
-            {!sidebarCollapsed && (
-              <span className="text-sm font-semibold tracking-tight">
-                Algonauts OS
-              </span>
-            )}
-          </div>
+  const linkedHandleCount = [
+    user.cfHandle,
+    user.leetcodeHandle,
+    user.codechefHandle,
+    user.githubHandle,
+    user.linkedinUrl,
+  ].filter(Boolean).length
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setSidebarCollapsed((prev) => !prev)}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="hidden md:inline-flex"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="size-4" />
-            ) : (
-              <PanelLeftClose className="size-4" />
-            )}
-          </Button>
-        </div>
+  const renderNavSection = ({
+    label,
+    items,
+    collapsed,
+  }: {
+    label: string
+    items: NavItem[]
+    collapsed: boolean
+  }) => {
+    if (items.length === 0) {
+      return null
+    }
 
-        <nav className="space-y-1">
-          {!sidebarCollapsed && (
-            <p className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-              Workspace
-            </p>
-          )}
-          {visibleNavItems.map((item) => {
+    return (
+      <div className="space-y-1">
+        {!collapsed && (
+          <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground/80">
+            {label}
+          </p>
+        )}
+        <div className="space-y-0.5">
+          {items.map((item) => {
             const Icon = item.icon
             const isActive = effectiveTab === item.id
             return (
@@ -477,24 +528,108 @@ export function WorkspaceShell({
                   navigateToTab(item.id)
                   setMobileMenuOpen(false)
                 }}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                title={collapsed ? item.label : undefined}
+                className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-all ${
                   isActive
-                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                    : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-                } ${sidebarCollapsed ? "justify-center" : ""}`}
+                    ? "border border-border/80 bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-xs dark:border-white/[0.1]"
+                    : "border border-transparent text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                } ${collapsed ? "justify-center" : ""}`}
               >
-                <Icon className="size-4 shrink-0" />
-                {!sidebarCollapsed && <span>{item.label}</span>}
+                <Icon
+                  className={`size-4 shrink-0 transition-colors ${
+                    isActive
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-muted-foreground group-hover:text-sidebar-foreground"
+                  }`}
+                />
+                {!collapsed && <span className="truncate">{item.label}</span>}
               </button>
             )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  const renderSidebarContent = ({
+    collapsed,
+    showMobileClose = false,
+  }: {
+    collapsed: boolean
+    showMobileClose?: boolean
+  }) => (
+    <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          className={`flex h-14 shrink-0 items-center border-b border-sidebar-border px-3 ${
+            collapsed ? "justify-center" : "justify-between"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-xs font-semibold tracking-tight text-background shadow-xs">
+              A
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold tracking-tight">
+                  Algonauts OS
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              aria-label={
+                sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+              }
+              className="hidden md:inline-flex"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="size-4" />
+              ) : (
+                <PanelLeftClose className="size-4" />
+              )}
+            </Button>
+
+            {showMobileClose && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="md:hidden"
+              >
+                <X className="size-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-5 overflow-y-auto p-3">
+          {renderNavSection({
+            label: "Core",
+            items: coreNavItems,
+            collapsed,
+          })}
+          {renderNavSection({
+            label: "Operations",
+            items: operationsNavItems,
+            collapsed,
           })}
         </nav>
       </div>
 
-      <div className="border-t border-sidebar-border p-3 space-y-2.5">
+      <div className="shrink-0 space-y-2.5 border-t border-sidebar-border p-3">
         <div
-          className={`flex items-center gap-2.5 ${sidebarCollapsed ? "justify-center" : ""}`}
+          className={`flex items-center gap-2.5 rounded-lg border border-sidebar-border/80 bg-card/60 p-2 ${
+            collapsed ? "justify-center" : ""
+          }`}
         >
           {user.avatarUrl ? (
             <img
@@ -509,10 +644,10 @@ export function WorkspaceShell({
             </div>
           )}
 
-          {!sidebarCollapsed && (
+          {!collapsed && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium">{user.name}</p>
-              <p className="truncate font-mono text-[11px] text-muted-foreground">
+              <p className="truncate font-mono text-[10px] text-muted-foreground">
                 {user.email}
               </p>
             </div>
@@ -525,11 +660,11 @@ export function WorkspaceShell({
           size="sm"
           disabled={isLoggingOut}
           onClick={() => void handleSignOut()}
-          className={`w-full gap-1.5 font-mono text-xs ${sidebarCollapsed ? "px-0" : ""}`}
+          className={`w-full gap-1.5 font-mono text-xs ${collapsed ? "px-0" : ""}`}
           title="Sign out"
         >
           <LogOut className="size-3.5 shrink-0" />
-          {!sidebarCollapsed && (
+          {!collapsed && (
             <span>{isLoggingOut ? "Signing out..." : "Sign out"}</span>
           )}
         </Button>
@@ -538,41 +673,36 @@ export function WorkspaceShell({
   )
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex">
+    <div className="flex min-h-screen bg-background text-foreground">
       <aside
-        className={`hidden md:block shrink-0 border-r border-sidebar-border transition-[width] duration-150 ${
+        className={`hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 md:block ${
           sidebarCollapsed ? "w-16" : "w-64"
         }`}
       >
-        <div className="sticky top-0 h-screen">{sidebarContent}</div>
+        <div className="sticky top-0 h-screen">
+          {renderSidebarContent({ collapsed: sidebarCollapsed })}
+        </div>
       </aside>
 
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 flex md:hidden">
           <div
-            className="fixed inset-0 bg-background/80 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative z-50 w-64 border-r border-sidebar-border bg-sidebar">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-label="Close navigation menu"
-              className="absolute right-2.5 top-3"
-            >
-              <X className="size-4" />
-            </Button>
-            {sidebarContent}
+            {renderSidebarContent({
+              collapsed: false,
+              showMobileClose: true,
+            })}
           </aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 border-b border-border/80 bg-background/95 backdrop-blur-xs">
-          <div className="flex h-14 items-center justify-between px-4 sm:px-6">
-            <div className="flex items-center gap-2.5">
+        <header className="sticky top-0 z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
+          <div className="flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5">
               <Button
                 type="button"
                 variant="outline"
@@ -583,88 +713,173 @@ export function WorkspaceShell({
               >
                 <Menu className="size-4" />
               </Button>
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="truncate font-mono text-xs text-muted-foreground">
                 Algonauts OS
               </span>
               <span className="text-border">/</span>
-              <span className="text-sm font-medium">{activeNavLabel}</span>
+              <span className="truncate text-sm font-medium">
+                {activeNavLabel}
+              </span>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <ActionInboxMenu onNavigate={navigateFromInbox} />
-              <Badge
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
                 variant="outline"
-                className="hidden sm:inline-flex font-mono"
+                size="sm"
+                onClick={() => setCommandOpen(true)}
+                className="hidden h-8 gap-2 px-2.5 text-xs text-muted-foreground sm:inline-flex"
               >
-                {roleLabel}
+                <Search className="size-3.5" />
+                <span>Jump to...</span>
+                <kbd className="rounded border border-border bg-muted/60 px-1 py-0.2 font-mono text-[10px]">
+                  ⌘K
+                </kbd>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Open quick jump command palette"
+                className="sm:hidden"
+              >
+                <Search className="size-3.5" />
+              </Button>
+
+              <ActionInboxMenu onNavigate={navigateFromInbox} />
+
+              <Badge
+                variant={user.isAdmin ? "emerald" : "outline"}
+                className="hidden sm:inline-flex gap-1.5 font-mono text-[11px]"
+              >
+                {user.isAdmin && <LivePulseDot />}
+                <span>{roleLabel}</span>
               </Badge>
+
               <ThemeToggle />
             </div>
           </div>
         </header>
 
-        <main className="flex-1 p-6 sm:p-8">
+        <main className="flex-1 p-5 sm:p-8">
           <div className="mx-auto max-w-6xl">
             {effectiveTab === "overview" && (
               <div className="space-y-6">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-                      Authenticated Session
-                    </p>
-                    <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-                      Welcome back, {firstName}
-                    </h1>
-                  </div>
+                <PageHeader
+                  eyebrow="Authenticated Session"
+                  liveDot
+                  meta="NST-ADYPU WORKSPACE"
+                  title={`Welcome back, ${firstName}`}
+                  description="Role-scoped operational telemetry, competitive programming readiness, and assigned deliverables."
+                  actions={
+                    <>
+                      {canViewMembers && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigateToTab("members")}
+                        >
+                          Open Directory
+                        </Button>
+                      )}
+                      {canViewMeetings && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigateToTab("meetings")}
+                        >
+                          Meetings
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigateToTab("academy")}
+                      >
+                        Academy
+                      </Button>
+                      {canManageRoles && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigateToTab("roles")}
+                        >
+                          Manage Roles
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => navigateToTab("profile")}
+                      >
+                        Edit Handles
+                      </Button>
+                    </>
+                  }
+                />
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canViewMembers && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => navigateToTab("members")}
-                      >
-                        Open Directory
-                      </Button>
-                    )}
-                    {canViewMeetings && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => navigateToTab("meetings")}
-                      >
-                        Meetings
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => navigateToTab("academy")}
-                    >
-                      Academy
-                    </Button>
-                    {canManageRoles && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => navigateToTab("roles")}
-                      >
-                        Manage Roles
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => navigateToTab("profile")}
-                    >
-                      Edit Handles
-                    </Button>
-                  </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <BentoStatCard
+                    label="Base Clearance"
+                    sublabel="Primary RBAC tier"
+                    value={roleLabel}
+                    badge={user.isAdmin ? "Admin" : "Scoped"}
+                    badgeVariant={user.isAdmin ? "emerald" : "outline"}
+                    icon={<ShieldCheck className="size-4" />}
+                    footer={
+                      user.isAdmin
+                        ? "Full club admin privileges"
+                        : `${user.permissions.length} granted permission(s)`
+                    }
+                  />
+                  <BentoStatCard
+                    label="Custom Roles"
+                    sublabel="Delegated access sets"
+                    value={user.roles.length}
+                    badge={user.roles[0]?.name ?? "Base only"}
+                    badgeVariant={user.roles.length > 0 ? "indigo" : "outline"}
+                    icon={<Layers className="size-4" />}
+                    footer={
+                      user.roles.length > 0
+                        ? user.roles.map((r) => r.name).join(" · ")
+                        : "Standard base role tier"
+                    }
+                  />
+                  <BentoStatCard
+                    label="Department Wings"
+                    sublabel="Assigned club teams"
+                    value={user.departments.length}
+                    badge={
+                      user.departments.some((d) => d.role === "IN_CHARGE")
+                        ? "In-charge"
+                        : user.departments.length > 0
+                          ? "Member"
+                          : "None"
+                    }
+                    badgeVariant={
+                      user.departments.length > 0 ? "emerald" : "outline"
+                    }
+                    icon={<Building2 className="size-4" />}
+                    footer={
+                      user.departments.length > 0
+                        ? user.departments.map((d) => d.name).join(" · ")
+                        : "No squad assignment yet"
+                    }
+                  />
+                  <BentoStatCard
+                    label="Linked Handles"
+                    sublabel="Coding & dev profiles"
+                    value={`${linkedHandleCount} / 5`}
+                    badge={linkedHandleCount > 0 ? "Synced" : "Setup"}
+                    badgeVariant={linkedHandleCount > 0 ? "emerald" : "amber"}
+                    icon={<Code2 className="size-4" />}
+                    footer="CF · LeetCode · CodeChef · GitHub"
+                  />
                 </div>
 
                 <div
@@ -676,10 +891,18 @@ export function WorkspaceShell({
                 >
                   <Card>
                     <CardHeader className="border-b border-border/70 pb-4">
-                      <CardTitle className="flex items-center gap-2 text-sm font-medium">
-                        <UserCheck className="size-4 text-muted-foreground" />
-                        Account & Access
-                      </CardTitle>
+                      <div className="flex items-center justify-between gap-2">
+                        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                          <UserCheck className="size-4 text-emerald-500" />
+                          Account &amp; Access Credentials
+                        </CardTitle>
+                        <Badge
+                          variant="emerald"
+                          className="font-mono text-[10px]"
+                        >
+                          ACTIVE SESSION
+                        </Badge>
+                      </div>
                       <CardDescription className="text-xs">
                         Verified Google identity, assigned roles, and effective
                         permissions.
@@ -687,21 +910,26 @@ export function WorkspaceShell({
                     </CardHeader>
 
                     <CardContent className="divide-y divide-border/70 px-0">
-                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">Name</span>
                         <span className="font-medium">{user.name}</span>
                       </div>
-                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">Email</span>
-                        <span className="font-mono text-xs">{user.email}</span>
+                        <span className="truncate font-mono text-xs">
+                          {user.email}
+                        </span>
                       </div>
-                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">Base Role</span>
-                        <Badge variant="outline" className="font-mono">
+                        <Badge
+                          variant={user.isAdmin ? "emerald" : "outline"}
+                          className="font-mono text-[11px]"
+                        >
                           {roleLabel}
                         </Badge>
                       </div>
-                      <div className="flex items-start justify-between gap-2 px-4 py-3 text-sm">
+                      <div className="flex items-start justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">
                           Custom Roles
                         </span>
@@ -723,7 +951,7 @@ export function WorkspaceShell({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-start justify-between gap-2 px-4 py-3 text-sm">
+                      <div className="flex items-start justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">
                           Departments
                         </span>
@@ -748,26 +976,31 @@ export function WorkspaceShell({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">
                           Privileges
                         </span>
                         <span className="flex items-center gap-1.5 font-mono text-xs">
-                          <ShieldCheck className="size-3.5 text-muted-foreground" />
+                          <ShieldCheck className="size-3.5 text-emerald-500" />
                           {user.isAdmin
                             ? "Full club admin"
                             : `${user.permissions.length} granted permission(s)`}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                         <span className="text-muted-foreground">
                           Last Sign-In
                         </span>
-                        <span className="font-mono text-xs text-muted-foreground">
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
                           {formatDateTime(user.lastLoginAt)}
                         </span>
                       </div>
                     </CardContent>
+
+                    <CardFooter className="justify-between py-3 font-mono text-[11px] text-muted-foreground">
+                      <span>Verified institutional directory</span>
+                      <span>session active</span>
+                    </CardFooter>
                   </Card>
 
                   {isSuperAdmin && <SystemHealthCard />}
@@ -869,6 +1102,14 @@ export function WorkspaceShell({
           </div>
         </main>
       </div>
+
+      <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        items={commandItems}
+        activeId={effectiveTab}
+        onSelectTab={(id) => navigateToTab(id as WorkspaceTab)}
+      />
     </div>
   )
 }

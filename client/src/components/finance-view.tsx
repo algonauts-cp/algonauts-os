@@ -31,6 +31,11 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  BentoStatCard,
+  PageHeader,
+  SegmentedTabs,
+} from "@/components/ui/page-header"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -432,57 +437,49 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Treasury &amp; Payouts
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Finance &amp; Reimbursements
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Track sponsorships, event allocations, receipts, and audited member
-            reimbursement payouts.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setClaimDialogOpen(true)}
-            className="gap-1.5 text-xs"
-          >
-            <Plus className="size-3.5" />
-            <span>Submit Reimbursement</span>
-          </Button>
-          {canManage && (
+      <PageHeader
+        eyebrow="Treasury & Payouts"
+        title="Finance & Reimbursements"
+        description="Track sponsorships, event allocations, receipts, and audited member reimbursement payouts."
+        actions={
+          <>
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              onClick={() => setTxDialogOpen(true)}
+              onClick={() => setClaimDialogOpen(true)}
               className="gap-1.5 text-xs"
             >
-              <IndianRupee className="size-3.5" />
-              <span>Record Ledger Entry</span>
+              <Plus className="size-3.5" />
+              <span>Submit Reimbursement</span>
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            disabled={isRefreshing}
-            onClick={() => void reload()}
-            title="Refresh finance workspace"
-            aria-label="Refresh finance workspace"
-          >
-            <RefreshCw
-              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
-            />
-          </Button>
-        </div>
-      </div>
+            {canManage && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setTxDialogOpen(true)}
+                className="gap-1.5 text-xs"
+              >
+                <IndianRupee className="size-3.5" />
+                <span>Record Ledger Entry</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={isRefreshing}
+              onClick={() => void reload()}
+              title="Refresh finance workspace"
+              aria-label="Refresh finance workspace"
+            >
+              <RefreshCw
+                className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              />
+            </Button>
+          </>
+        }
+      />
 
       {banner && (
         <div
@@ -509,107 +506,87 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
       ) : (
         <>
           {canManage ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[11px] uppercase">
-                    Total Income &amp; Grants
-                  </CardDescription>
-                  <CardTitle className="font-mono text-2xl">
-                    {formatInr(workspace.summary.totalIncomeInr)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[11px] uppercase">
-                    Total Recorded Spend
-                  </CardDescription>
-                  <CardTitle className="font-mono text-2xl">
-                    {formatInr(workspace.summary.totalExpenseInr)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[11px] uppercase">
-                    Net Club Balance
-                  </CardDescription>
-                  <CardTitle className="font-mono text-2xl">
-                    {formatInr(workspace.summary.netBalanceInr)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[11px] uppercase">
-                    Pending Reimbursements
-                  </CardDescription>
-                  <CardTitle className="font-mono text-2xl">
-                    {formatInr(
-                      workspace.summary.submittedAmountInr +
-                        workspace.summary.approvedUnpaidInr,
-                    )}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <BentoStatCard
+                label="Income & Grants"
+                value={formatInr(workspace.summary.totalIncomeInr)}
+                badge="Inflow"
+                badgeVariant="emerald"
+                icon={<IndianRupee className="size-4" />}
+              />
+              <BentoStatCard
+                label="Recorded Spend"
+                value={formatInr(workspace.summary.totalExpenseInr)}
+                badge="Outflow"
+                badgeVariant="outline"
+                icon={<IndianRupee className="size-4" />}
+              />
+              <BentoStatCard
+                label="Net Club Balance"
+                value={formatInr(workspace.summary.netBalanceInr)}
+                badge={
+                  workspace.summary.netBalanceInr >= 0 ? "Healthy" : "Deficit"
+                }
+                badgeVariant={
+                  workspace.summary.netBalanceInr >= 0
+                    ? "emerald"
+                    : "destructive"
+                }
+                icon={<CheckCircle2 className="size-4" />}
+              />
+              <BentoStatCard
+                label="Pending Payouts"
+                value={formatInr(
+                  workspace.summary.submittedAmountInr +
+                    workspace.summary.approvedUnpaidInr,
+                )}
+                badge="Queue"
+                badgeVariant="amber"
+                icon={<AlertCircle className="size-4" />}
+              />
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[11px] uppercase">
-                    My Pending Claims
-                  </CardDescription>
-                  <CardTitle className="font-mono text-2xl">
-                    {formatInr(workspace.summary.myPendingInr)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[11px] uppercase">
-                    My Reimbursed Total
-                  </CardDescription>
-                  <CardTitle className="font-mono text-2xl">
-                    {formatInr(workspace.summary.myReimbursedInr)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <BentoStatCard
+                label="My Pending Claims"
+                value={formatInr(workspace.summary.myPendingInr)}
+                badge="Submitted"
+                badgeVariant="amber"
+                icon={<AlertCircle className="size-4" />}
+              />
+              <BentoStatCard
+                label="My Reimbursed Total"
+                value={formatInr(workspace.summary.myReimbursedInr)}
+                badge="Paid"
+                badgeVariant="emerald"
+                icon={<CheckCircle2 className="size-4" />}
+              />
             </div>
           )}
 
           {canManage && (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 rounded-lg border border-border p-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={subTab === "claims" ? "default" : "ghost"}
-                  onClick={() => setSubTab("claims")}
-                  className="text-xs"
-                >
-                  Reimbursement Claims ({workspace.claims.length})
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={subTab === "ledger" ? "default" : "ghost"}
-                  onClick={() => setSubTab("ledger")}
-                  className="text-xs"
-                >
-                  Income &amp; Expense Ledger ({workspace.transactions.length})
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={subTab === "events" ? "default" : "ghost"}
-                  onClick={() => setSubTab("events")}
-                  className="text-xs"
-                >
-                  Per-Event Budget ({workspace.eventBreakdown.length})
-                </Button>
-              </div>
+              <SegmentedTabs<"claims" | "ledger" | "events">
+                value={subTab}
+                onChange={setSubTab}
+                items={[
+                  {
+                    id: "claims",
+                    label: "Reimbursement Claims",
+                    count: workspace.claims.length,
+                  },
+                  {
+                    id: "ledger",
+                    label: "Income & Expense Ledger",
+                    count: workspace.transactions.length,
+                  },
+                  {
+                    id: "events",
+                    label: "Per-Event Budget",
+                    count: workspace.eventBreakdown.length,
+                  },
+                ]}
+              />
 
               {subTab !== "events" && (
                 <Button

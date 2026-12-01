@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PageHeader, SegmentedTabs } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -407,7 +408,7 @@ function ChannelFormDialog({
               id="ch-purpose"
               value={purpose}
               onChange={(e) => setPurpose(e.target.value)}
-              placeholder="Contest announcements / Coordinator audit"
+              placeholder="Contest announcements / Admin audit"
             />
           </div>
 
@@ -419,7 +420,7 @@ function ChannelFormDialog({
               className="size-3.5 accent-foreground"
             />
             <span>
-              Send Coordinator audit alerts here (e.g. delegated team changes)
+              Send Admin audit alerts here (e.g. delegated team changes)
             </span>
           </label>
 
@@ -624,71 +625,57 @@ export function SlackView({ actor }: { actor: AuthUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Multi-Workspace Automation
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Slack Hub
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Connect Algonauts and all 4 Year Slack workspaces for broadcasts,
-            direct member pings, and delegated audit alerts.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border p-1">
-          {canBroadcast && (
-            <Button
-              type="button"
-              variant={subTab === "broadcast" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setSubTab("broadcast")}
-              className="gap-1.5"
-            >
-              <Megaphone className="size-3.5" />
-              <span>Broadcast</span>
-            </Button>
-          )}
-          {canDirectPing && (
-            <Button
-              type="button"
-              variant={subTab === "direct-ping" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setSubTab("direct-ping")}
-              className="gap-1.5"
-            >
-              <Send className="size-3.5" />
-              <span>Direct Ping</span>
-            </Button>
-          )}
-          {canViewWorkspaces && (
-            <Button
-              type="button"
-              variant={subTab === "workspaces" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setSubTab("workspaces")}
-              className="gap-1.5"
-            >
-              <Webhook className="size-3.5" />
-              <span>Workspaces ({workspaces.length})</span>
-            </Button>
-          )}
-          {actor.isAdmin && (
-            <Button
-              type="button"
-              variant={subTab === "sync" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setSubTab("sync")}
-              className="gap-1.5"
-            >
-              <Users className="size-3.5" />
-              <span>Sync & Logs</span>
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Multi-Workspace Automation"
+        liveDot={workspaces.length > 0}
+        title="Slack Hub"
+        description="Connect Algonauts and all 4 Year Slack workspaces for broadcasts, direct member pings, and delegated audit alerts."
+        actions={
+          <SegmentedTabs<SlackSubTab>
+            value={subTab}
+            onChange={setSubTab}
+            items={[
+              ...(canBroadcast
+                ? [
+                    {
+                      id: "broadcast" as const,
+                      label: "Broadcast",
+                      icon: <Megaphone className="size-3.5" />,
+                    },
+                  ]
+                : []),
+              ...(canDirectPing
+                ? [
+                    {
+                      id: "direct-ping" as const,
+                      label: "Direct Ping",
+                      icon: <Send className="size-3.5" />,
+                    },
+                  ]
+                : []),
+              ...(canViewWorkspaces
+                ? [
+                    {
+                      id: "workspaces" as const,
+                      label: "Workspaces",
+                      icon: <Webhook className="size-3.5" />,
+                      count: workspaces.length,
+                    },
+                  ]
+                : []),
+              ...(actor.isAdmin
+                ? [
+                    {
+                      id: "sync" as const,
+                      label: "Sync & Logs",
+                      icon: <Users className="size-3.5" />,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        }
+      />
 
       {error && (
         <div
@@ -751,7 +738,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                   No Slack channels configured yet.{" "}
                   {actor.isAdmin
                     ? "Switch to Workspaces to connect your workspaces and channels."
-                    : "Ask a Coordinator to connect channels."}
+                    : "Ask a Super Admin to connect channels."}
                 </p>
               ) : (
                 activeWorkspaces

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   ApiError,
   type AuthUser,
@@ -64,14 +65,19 @@ export function ProfileView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-          Self-Service
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-          My Profile
-        </h1>
-      </div>
+      <PageHeader
+        eyebrow="Self-Service · Identity"
+        title="My Profile"
+        description="Manage your Codeforces, LeetCode, CodeChef, GitHub, and LinkedIn developer handles."
+        badge={
+          <Badge
+            variant={user.isAdmin ? "emerald" : "outline"}
+            className="font-mono text-[11px]"
+          >
+            {formatRoleLabel(user.baseRole)}
+          </Badge>
+        }
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card>

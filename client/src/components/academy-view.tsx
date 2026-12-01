@@ -33,6 +33,11 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import {
+  BentoStatCard,
+  PageHeader,
+  SegmentedTabs,
+} from "@/components/ui/page-header"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -91,6 +96,25 @@ function formatContestRange(
   } catch {
     return `${start.toLocaleString()} – ${end.toLocaleTimeString()}`
   }
+}
+
+function getCfRankBadgeVariant(
+  rankTitle: string | null | undefined,
+): "emerald" | "indigo" | "amber" | "destructive" | "outline" {
+  const lower = rankTitle?.toLowerCase() ?? ""
+  if (lower.includes("grandmaster") || lower.includes("international master")) {
+    return "destructive"
+  }
+  if (lower.includes("candidate master") || lower.includes("master")) {
+    return "amber"
+  }
+  if (lower.includes("expert") || lower.includes("specialist")) {
+    return "indigo"
+  }
+  if (lower.includes("pupil")) {
+    return "emerald"
+  }
+  return "outline"
 }
 
 export function AcademyView({ actor }: { actor: AuthUser }) {
@@ -339,54 +363,47 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Competitive Programming Training
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Academy & Codeforces Leaderboard
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Track member ratings, 7d/30d solve velocity, batch growth insights,
-            and internal or Codeforces club contests.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {actor.cfHandle && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5 text-xs"
-              disabled={busyKey === "cf:self"}
-              onClick={() => void handleSyncSelf()}
-            >
-              <RefreshCw
-                className={`size-3.5 ${busyKey === "cf:self" ? "animate-spin" : ""}`}
-              />
-              {busyKey === "cf:self"
-                ? "Syncing CF..."
-                : `Refresh CF (${actor.cfHandle})`}
-            </Button>
-          )}
-          {canManageContests && (
-            <Button
-              type="button"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                setEditingContest(null)
-                setEditorOpen(true)
-              }}
-            >
-              <Plus className="size-3.5" />
-              Schedule Contest
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Competitive Programming · CF & Contest Telemetry"
+        liveDot
+        title="Algonauts Academy"
+        description="Track member ratings, 7d/30d solve velocity, batch growth insights, and internal or Codeforces club contests."
+        actions={
+          <>
+            {actor.cfHandle && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                disabled={busyKey === "cf:self"}
+                onClick={() => void handleSyncSelf()}
+              >
+                <RefreshCw
+                  className={`size-3.5 ${busyKey === "cf:self" ? "animate-spin" : ""}`}
+                />
+                {busyKey === "cf:self"
+                  ? "Syncing CF..."
+                  : `Refresh CF (${actor.cfHandle})`}
+              </Button>
+            )}
+            {canManageContests && (
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  setEditingContest(null)
+                  setEditorOpen(true)
+                }}
+              >
+                <Plus className="size-3.5" />
+                Schedule Contest
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {banner && (
         <div
@@ -415,91 +432,62 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="py-3">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Club Avg / Peak CF Rating
-            </CardDescription>
-            <CardTitle className="text-xl">
-              {summary?.avgRating ?? "—"}
-              <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
-                Peak {summary?.highestRating ?? "—"}
-              </span>
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="py-3">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Linked CF Handles
-            </CardDescription>
-            <CardTitle className="text-xl">
-              {summary?.linkedHandlesCount ?? 0}
-              <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">
-                / {summary?.totalActiveMembers ?? 0} active
-              </span>
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="py-3">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Club Solves (30d / 7d)
-            </CardDescription>
-            <CardTitle className="text-xl">
-              {summary?.totalSolved30d ?? 0}
-              <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
-                ({summary?.totalSolved7d ?? 0} in 7d)
-              </span>
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="py-3">
-            <CardDescription className="font-mono text-[11px] uppercase">
-              Academy Contests
-            </CardDescription>
-            <CardTitle className="text-xl">{contests.length}</CardTitle>
-          </CardHeader>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <BentoStatCard
+          label="Club Avg CF"
+          sublabel="Cohort rating median/mean"
+          value={summary?.avgRating ?? "—"}
+          badge={`Peak ${summary?.highestRating ?? "—"}`}
+          badgeVariant="indigo"
+          icon={<Trophy className="size-4" />}
+          footer="Codeforces verified pool"
+        />
+        <BentoStatCard
+          label="Synced Handles"
+          sublabel="Linked competitive accounts"
+          value={`${summary?.linkedHandlesCount ?? 0} / ${summary?.totalActiveMembers ?? 0}`}
+          badge="Active"
+          badgeVariant="emerald"
+          icon={<Users className="size-4" />}
+          footer="Automated rating sync"
+        />
+        <BentoStatCard
+          label="Club Solves (30d)"
+          sublabel="Cumulative problem velocity"
+          value={summary?.totalSolved30d ?? 0}
+          badge={`${summary?.totalSolved7d ?? 0} in 7d`}
+          badgeVariant="emerald"
+          icon={<BarChart3 className="size-4" />}
+          footer="Rolling 30-day window"
+        />
+        <BentoStatCard
+          label="Academy Contests"
+          sublabel="Internal & CF gyms"
+          value={contests.length}
+          badge="Scheduled"
+          badgeVariant="outline"
+          icon={<Hash className="size-4" />}
+          footer="Standings synced"
+        />
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setSubTab("leaderboard")}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            subTab === "leaderboard"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Codeforces Leaderboard
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab("contests")}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            subTab === "contests"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Contests & Results ({contests.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab("insights")}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            subTab === "insights"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Batch Growth Insights
-        </button>
-      </div>
+      <SegmentedTabs<AcademySubTab>
+        value={subTab}
+        onChange={setSubTab}
+        items={[
+          {
+            id: "leaderboard",
+            label: "Codeforces Leaderboard",
+            count: leaderboard.length,
+          },
+          {
+            id: "contests",
+            label: "Contests & Results",
+            count: contests.length,
+          },
+          { id: "insights", label: "Batch Growth Insights" },
+        ]}
+      />
 
       {subTab === "leaderboard" && (
         <div className="space-y-4">
@@ -675,7 +663,7 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
                                 {cf?.rankTitle && (
                                   <div>
                                     <Badge
-                                      variant="outline"
+                                      variant={getCfRankBadgeVariant(cf.rankTitle)}
                                       className="font-mono text-[10px] capitalize"
                                     >
                                       {cf.rankTitle}
@@ -710,7 +698,15 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
                           </TableCell>
                           <TableCell className="text-right font-mono text-xs">
                             {cf ? (
-                              <span>
+                              <span
+                                className={
+                                  cf.ratingDelta30d > 0
+                                    ? "text-emerald-600 dark:text-emerald-400"
+                                    : cf.ratingDelta30d < 0
+                                      ? "text-red-500"
+                                      : "text-muted-foreground"
+                                }
+                              >
                                 {cf.ratingDelta30d > 0
                                   ? `+${cf.ratingDelta30d}`
                                   : cf.ratingDelta30d}

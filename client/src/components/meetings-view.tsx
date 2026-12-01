@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -509,28 +510,23 @@ export function MeetingsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Club Calendar & Video
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Meetings & Google Sync
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Schedule club and department sessions, auto-generate Google Meet
-            links via {googleStatus?.clubEmailHint ?? "algonautscp@gmail.com"},
-            and track RSVPs & attendance.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className="font-mono text-xs">
+      <PageHeader
+        eyebrow="Club Calendar & Video"
+        liveDot={Boolean(googleStatus?.connected)}
+        title="Meetings & Google Sync"
+        description={`Schedule club and department sessions, auto-generate Google Meet links via ${googleStatus?.clubEmailHint ?? "algonautscp@gmail.com"}, and track RSVPs & attendance.`}
+        badge={
+          <Badge
+            variant={googleStatus?.connected ? "emerald" : "outline"}
+            className="font-mono text-[11px]"
+          >
             {googleStatus?.connected
               ? `Google Sync: ${googleStatus.connection?.accountEmail}`
               : "Google Sync: Not connected"}
           </Badge>
-          {canSchedule && (
+        }
+        actions={
+          canSchedule && (
             <Button
               type="button"
               size="sm"
@@ -543,9 +539,9 @@ export function MeetingsView({
               <Plus className="size-3.5" />
               Schedule Meeting
             </Button>
-          )}
-        </div>
-      </div>
+          )
+        }
+      />
 
       {banner && (
         <div

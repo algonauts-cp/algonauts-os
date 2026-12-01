@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   ApiError,
   type AuthUser,
@@ -51,99 +52,6 @@ const IMPLIED_WORKSPACE_VIEW: Record<string, string> = {
   "slack:broadcast": "view:slack",
   "mail:send": "view:mail",
 }
-
-const ROLE_QUICK_PRESETS: Array<{
-  id: string
-  label: string
-  defaultName: string
-  defaultDescription: string
-  permissions: string[]
-}> = [
-  {
-    id: "vice-president",
-    label: "Vice President",
-    defaultName: "Vice President",
-    defaultDescription:
-      "Cross-club leadership role with delegated member, role, event, and operations access.",
-    permissions: [
-      "view:members",
-      "view:departments",
-      "view:meetings",
-      "view:events",
-      "view:forms",
-      "view:logistics",
-      "view:finance",
-      "view:slack",
-      "view:mail",
-      "view:insights",
-      "members:manage",
-      "roles:manage",
-      "team:manage_members",
-      "meetings:schedule",
-      "events:create",
-      "events:manage_roles",
-      "tasks:manage",
-      "forms:manage",
-      "finance:manage",
-      "audit:view",
-    ],
-  },
-  {
-    id: "event-lead",
-    label: "Event Lead",
-    defaultName: "Event Lead",
-    defaultDescription:
-      "Runs event workspaces, floor maps, workflow DAGs, and registration forms.",
-    permissions: [
-      "view:events",
-      "view:forms",
-      "events:create",
-      "events:manage_roles",
-      "tasks:manage",
-      "forms:manage",
-      "meetings:schedule",
-    ],
-  },
-  {
-    id: "store-custodian",
-    label: "Store & Vendors",
-    defaultName: "Logistics In-charge",
-    defaultDescription:
-      "Manages club storeroom inventory, checkouts, custody, vendors, and procurement.",
-    permissions: ["view:logistics", "logistics:manage", "team:manage_members", "view:departments"],
-  },
-  {
-    id: "finance-lead",
-    label: "Finance Lead",
-    defaultName: "Finance Treasurer",
-    defaultDescription:
-      "Manages club ledgers, reimbursements, payouts, and financial exports.",
-    permissions: ["view:finance", "finance:manage"],
-  },
-  {
-    id: "comms-forms",
-    label: "Comms & Forms",
-    defaultName: "Outreach & Forms",
-    defaultDescription:
-      "Handles forms builder, Slack broadcasts, club mailer blasts, and meeting invites.",
-    permissions: [
-      "view:forms",
-      "view:slack",
-      "view:mail",
-      "forms:manage",
-      "slack:broadcast",
-      "mail:send",
-    ],
-  },
-  {
-    id: "academy-lead",
-    label: "Academy Lead",
-    defaultName: "Academy Lead",
-    defaultDescription:
-      "Runs CP contests, Codeforces syncs, and Slack contest announcements.",
-    permissions: ["view:slack", "academy:manage_contests", "slack:broadcast"],
-  },
-]
 
 function RoleFormDialog({
   open,
@@ -224,17 +132,6 @@ function RoleFormDialog({
     })
   }
 
-  const applyPreset = (preset: (typeof ROLE_QUICK_PRESETS)[number]) => {
-    const validKeys = preset.permissions.filter((k) => assignableKeys.has(k))
-    setSelectedPermissions(validKeys)
-    if (!name.trim()) {
-      setName(preset.defaultName)
-    }
-    if (!description.trim()) {
-      setDescription(preset.defaultDescription)
-    }
-  }
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
@@ -274,9 +171,9 @@ function RoleFormDialog({
             {editingRole ? "Edit Custom Role" : "Create Custom Role"}
           </DialogTitle>
           <DialogDescription>
-            Choose which restricted workspaces and capabilities members with
-            this role unlock. Plain members only see Overview, Academy, and My
-            Profile by default.
+            Choose which restricted workspaces and capabilities accounts with
+            this role unlock. Standard accounts without custom roles only see
+            Overview, Academy, and My Profile.
           </DialogDescription>
         </DialogHeader>
 
@@ -289,7 +186,7 @@ function RoleFormDialog({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Logistics In-charge"
+                placeholder="Custom Role Name"
               />
             </div>
 
@@ -299,31 +196,15 @@ function RoleFormDialog({
                 id="role-desc"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Manages inventory, vendors, and event setup"
+                placeholder="Describe what this role unlocks"
               />
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/20 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                Quick Presets:
-              </span>
-              {ROLE_QUICK_PRESETS.filter(
-                (preset) => canGrantAll || preset.id !== "vice-president",
-              ).map((preset) => (
-                <Button
-                  key={preset.id}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => applyPreset(preset)}
-                  className="h-6 px-2 text-[11px]"
-                >
-                  {preset.label}
-                </Button>
-              ))}
-            </div>
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+              Permission Selection
+            </span>
             <div className="flex items-center gap-2">
               <Badge variant="secondary" className="font-mono text-[10px]">
                 {selectedPermissions.length} selected
@@ -384,9 +265,9 @@ function RoleFormDialog({
                     return (
                       <label
                         key={perm.key}
-                        className={`flex cursor-pointer items-start gap-2 rounded-md border p-2 transition-colors ${
+                        className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 transition-colors ${
                           checked
-                            ? "border-foreground bg-background shadow-xs"
+                            ? "border-emerald-500/50 bg-emerald-500/[0.06] shadow-xs dark:bg-emerald-500/[0.08]"
                             : "border-border/80 bg-background/50 hover:bg-muted/30"
                         }`}
                       >
@@ -460,9 +341,9 @@ function RoleFormDialog({
                         return (
                           <label
                             key={perm.key}
-                            className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 transition-colors ${
+                            className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors ${
                               checked
-                                ? "border-foreground bg-muted/40"
+                                ? "border-emerald-500/50 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08]"
                                 : "border-border hover:bg-muted/20"
                             }`}
                           >
@@ -479,7 +360,7 @@ function RoleFormDialog({
                                 </span>
                                 {perm.isSensitive && (
                                   <Badge
-                                    variant="secondary"
+                                    variant="amber"
                                     className="font-mono text-[10px]"
                                   >
                                     Sensitive
@@ -606,6 +487,9 @@ export function RolesView({
   }, [refreshTick])
 
   const permissionLabelMap = new Map(catalog.map((p) => [p.key, p.label]))
+  const sensitivePermissionKeys = new Set(
+    catalog.filter((p) => p.isSensitive).map((p) => p.key),
+  )
   const governanceKeys = new Set(
     catalog.filter((p) => p.adminOnly).map((p) => p.key),
   )
@@ -633,35 +517,36 @@ export function RolesView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Access Control
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Roles & Permissions
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {actor.baseRole === "SUPER_ADMIN"
-              ? "As Super Admin, you can delegate any permission—including Manage Members and Manage Roles—to custom roles."
-              : "Configure scoped workspace and operational permissions for custom club roles."}
-          </p>
-        </div>
-
-        {canManageRoles && (
-          <Button
-            type="button"
-            onClick={() => {
-              setEditingRole(null)
-              setFormOpen(true)
-            }}
-            className="gap-1.5"
-          >
-            <Plus className="size-4" />
-            <span>Create Role</span>
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        eyebrow="Access Governance · RBAC Matrix"
+        title="Roles & Permissions"
+        description={
+          actor.baseRole === "SUPER_ADMIN"
+            ? "As Super Admin, you can delegate any permission—including Manage Members and Manage Roles—to custom roles."
+            : "Configure scoped workspace and operational permissions for custom club roles."
+        }
+        badge={
+          <Badge variant="outline" className="font-mono text-[11px]">
+            {roles.length} Role{roles.length === 1 ? "" : "s"}
+          </Badge>
+        }
+        actions={
+          canManageRoles && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setEditingRole(null)
+                setFormOpen(true)
+              }}
+              className="gap-1.5"
+            >
+              <Plus className="size-3.5" />
+              <span>Create Role</span>
+            </Button>
+          )
+        }
+      />
 
       {error && (
         <div
@@ -680,10 +565,11 @@ export function RolesView({
       ) : roles.length === 0 ? (
         <Card>
           <CardContent className="p-10 text-center space-y-2">
-            <p className="text-sm font-medium">No custom roles yet</p>
+            <p className="text-sm font-medium">No custom roles configured</p>
             <p className="text-xs text-muted-foreground">
-              Create your first custom role (for example Logistics In-charge,
-              Academy Lead, or Instructor).
+              Only Super Admin access is active right now. Create a custom role
+              when you want to delegate specific workspace visibility or
+              capabilities.
             </p>
           </CardContent>
         </Card>
@@ -703,7 +589,7 @@ export function RolesView({
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1">
                       <CardTitle className="flex items-center gap-2 text-base">
-                        <ShieldCheck className="size-4 text-muted-foreground" />
+                        <ShieldCheck className="size-4 text-emerald-500" />
                         <span>{role.name}</span>
                       </CardTitle>
                       <CardDescription className="text-xs">
@@ -750,7 +636,9 @@ export function RolesView({
                         <Badge
                           key={perm}
                           variant={
-                            perm === "slack:broadcast" ? "default" : "outline"
+                            sensitivePermissionKeys.has(perm)
+                              ? "amber"
+                              : "outline"
                           }
                           className="font-mono text-[11px]"
                         >

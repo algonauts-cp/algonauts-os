@@ -24,6 +24,11 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  LivePulseDot,
+  PageHeader,
+  SegmentedTabs,
+} from "@/components/ui/page-header"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -247,14 +252,28 @@ function MailTransportSettingsForm({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-3.5">
-            <div>
-              <p className="text-xs font-medium">
-                Gmail OAuth (`gmail.send` HTTPS)
-              </p>
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3.5 ${
+              settings.gmailConnected
+                ? "border-emerald-500/30 bg-emerald-500/[0.05]"
+                : "border-border bg-muted/20"
+            }`}
+          >
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                {settings.gmailConnected && <LivePulseDot />}
+                <p className="text-xs font-medium">
+                  Gmail OAuth (`gmail.send` HTTPS)
+                </p>
+                {settings.gmailConnected && (
+                  <Badge variant="emerald" className="font-mono text-[10px]">
+                    CONNECTED
+                  </Badge>
+                )}
+              </div>
               <p className="font-mono text-[11px] text-muted-foreground">
                 {settings.gmailConnected
-                  ? `Connected as ${settings.gmailAccountEmail}`
+                  ? `Authenticated as ${settings.gmailAccountEmail}`
                   : settings.oauthConfigured
                     ? `Not connected · Callback: ${settings.gmailRedirectUri}`
                     : "Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET to enable Gmail OAuth"}
@@ -553,76 +572,64 @@ export function MailerView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Communications &amp; Passes
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">
-              Club Mailer
-            </h1>
-            {workspace && (
-              <Badge variant="outline" className="font-mono text-[11px]">
-                Provider: {workspace.settings.provider}
-              </Badge>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Target members, event pass holders, or form respondents over HTTPS
-            email APIs and inspect automatic registration pass confirmations.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-border p-1">
-            <Button
-              type="button"
-              size="sm"
-              variant={subTab === "compose" ? "default" : "ghost"}
-              onClick={() => setSubTab("compose")}
-              className="gap-1.5 text-xs"
+      <PageHeader
+        eyebrow="Communications & Passes"
+        liveDot={Boolean(workspace && workspace.settings.provider !== "DRY_RUN")}
+        title="Club Mailer"
+        description="Target members, event pass holders, or form respondents over HTTPS email APIs and inspect automatic registration pass confirmations."
+        badge={
+          workspace && (
+            <Badge
+              variant={
+                workspace.settings.provider === "DRY_RUN" ? "outline" : "emerald"
+              }
+              className="font-mono text-[11px]"
             >
-              <Mail className="size-3.5" />
-              <span>Compose</span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={subTab === "templates" ? "default" : "ghost"}
-              onClick={() => setSubTab("templates")}
-              className="gap-1.5 text-xs"
-            >
-              <FileText className="size-3.5" />
-              <span>Templates</span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={subTab === "logs-settings" ? "default" : "ghost"}
-              onClick={() => setSubTab("logs-settings")}
-              className="gap-1.5 text-xs"
-            >
-              <Settings className="size-3.5" />
-              <span>Settings &amp; Logs</span>
-            </Button>
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            disabled={isRefreshing}
-            onClick={() => void reload()}
-            title="Refresh mailer workspace"
-            aria-label="Refresh mailer workspace"
-          >
-            <RefreshCw
-              className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              Provider: {workspace.settings.provider}
+            </Badge>
+          )
+        }
+        actions={
+          <>
+            <SegmentedTabs<MailSubTab>
+              value={subTab}
+              onChange={setSubTab}
+              items={[
+                {
+                  id: "compose",
+                  label: "Compose",
+                  icon: <Mail className="size-3.5" />,
+                },
+                {
+                  id: "templates",
+                  label: "Templates",
+                  icon: <FileText className="size-3.5" />,
+                  count: workspace?.templates.length,
+                },
+                {
+                  id: "logs-settings",
+                  label: "Settings & Logs",
+                  icon: <Settings className="size-3.5" />,
+                },
+              ]}
             />
-          </Button>
-        </div>
-      </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={isRefreshing}
+              onClick={() => void reload()}
+              title="Refresh mailer workspace"
+              aria-label="Refresh mailer workspace"
+            >
+              <RefreshCw
+                className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              />
+            </Button>
+          </>
+        }
+      />
 
       {banner && (
         <div
@@ -1205,7 +1212,9 @@ export function MailerView({
                               variant={
                                 row.status === "FAILED"
                                   ? "destructive"
-                                  : "secondary"
+                                  : row.status === "SENT"
+                                    ? "emerald"
+                                    : "outline"
                               }
                               className="font-mono text-[10px]"
                             >

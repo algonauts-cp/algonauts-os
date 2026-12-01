@@ -1,10 +1,12 @@
 import type http from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { BaseRole } from "../generated/prisma/client.js"
+import { BaseRole, EventLogisticsStatus } from "../generated/prisma/client.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
   actorCanAccessWorkspace,
+  ALL_PERMISSION_KEYS,
+  hasFullLeadershipPermissions,
   PERMISSION_CATALOG,
   resolveEffectivePermissions,
 } from "../modules/roles/permissions.js"
@@ -12,6 +14,30 @@ import {
 const testState = vi.hoisted(() => ({
   sessions: new Map<string, AuthUser>(),
   inventoryItems: [] as unknown[],
+  eventLogisticsItems: [] as Array<{
+    id: string
+    eventId: string
+    itemName: string
+    category: string
+    requiredQty: number
+    securedQty: number
+    unitLabel: string
+    status: string
+    estimatedUnitCostInr: number | null
+    assignedRoomId: string | null
+    assigneeUserId: string | null
+    notes: string | null
+    createdByUserId: string | null
+    assignedRoom: {
+      id: string
+      roomCode: string
+      name: string
+      floorLabel: string
+    } | null
+    assignee: { id: string; name: string; email: string } | null
+    createdAt: Date
+    updatedAt: Date
+  }>,
   aiSetting: null as {
     id: string
     enabled: boolean
@@ -67,6 +93,110 @@ vi.mock("../lib/prisma.js", () => ({
       },
       event: {
         findMany: vi.fn(async () => []),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "evt-1"
+            ? {
+                id: "evt-1",
+                slug: "algonauts-hackathon",
+                title: "Algonauts Hackathon",
+                leadUserId: null,
+                roster: [],
+                rooms: [
+                  {
+                    id: "room-301",
+                    roomCode: "301",
+                    name: "Lab 301",
+                    floorLabel: "Third Floor",
+                  },
+                ],
+              }
+            : null,
+        ),
+      },
+      eventLogisticsItem: {
+        findMany: vi.fn(async ({ where }: { where: { eventId: string } }) =>
+          testState.eventLogisticsItems.filter(
+            (i) => i.eventId === where.eventId,
+          ),
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `eli-${testState.eventLogisticsItems.length + 1}`,
+            eventId: String(data["eventId"]),
+            itemName: String(data["itemName"]),
+            category: String(data["category"] ?? "General"),
+            requiredQty: Number(data["requiredQty"] ?? 1),
+            securedQty: Number(data["securedQty"] ?? 0),
+            unitLabel: String(data["unitLabel"] ?? "pcs"),
+            status: String(data["status"] ?? EventLogisticsStatus.NEEDED),
+            estimatedUnitCostInr:
+              (data["estimatedUnitCostInr"] as number | null) ?? null,
+            assignedRoomId: (data["assignedRoomId"] as string | null) ?? null,
+            assigneeUserId: (data["assigneeUserId"] as string | null) ?? null,
+            notes: (data["notes"] as string | null) ?? null,
+            createdByUserId:
+              (data["createdByUserId"] as string | null) ?? null,
+            assignedRoom:
+              data["assignedRoomId"] === "room-301"
+                ? {
+                    id: "room-301",
+                    roomCode: "301",
+                    name: "Lab 301",
+                    floorLabel: "Third Floor",
+                  }
+                : null,
+            assignee: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }
+          testState.eventLogisticsItems.push(created)
+          return created
+        }),
+        createMany: vi.fn(
+          async ({
+            data,
+          }: {
+            data: Array<Record<string, unknown>>
+          }) => {
+            for (const row of data) {
+              testState.eventLogisticsItems.push({
+                id: `eli-${testState.eventLogisticsItems.length + 1}`,
+                eventId: String(row["eventId"]),
+                itemName: String(row["itemName"]),
+                category: String(row["category"] ?? "General"),
+                requiredQty: Number(row["requiredQty"] ?? 1),
+                securedQty: Number(row["securedQty"] ?? 0),
+                unitLabel: String(row["unitLabel"] ?? "pcs"),
+                status: String(row["status"] ?? EventLogisticsStatus.NEEDED),
+                estimatedUnitCostInr:
+                  (row["estimatedUnitCostInr"] as number | null) ?? null,
+                assignedRoomId:
+                  (row["assignedRoomId"] as string | null) ?? null,
+                assigneeUserId:
+                  (row["assigneeUserId"] as string | null) ?? null,
+                notes: (row["notes"] as string | null) ?? null,
+                createdByUserId:
+                  (row["createdByUserId"] as string | null) ?? null,
+                assignedRoom:
+                  row["assignedRoomId"] === "room-301"
+                    ? {
+                        id: "room-301",
+                        roomCode: "301",
+                        name: "Lab 301",
+                        floorLabel: "Third Floor",
+                      }
+                    : null,
+                assignee: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              })
+            }
+            return { count: data.length }
+          },
+        ),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          testState.eventLogisticsItems.find((i) => i.id === where.id) ?? null,
+        ),
       },
       inventoryItem: {
         findMany: vi.fn(async () => testState.inventoryItems),
@@ -125,14 +255,13 @@ import { SESSION_COOKIE_NAME } from "../modules/auth/auth.service.js"
 
 function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
   const baseRole = overrides.baseRole ?? BaseRole.MEMBER
-  const isAdmin =
-    overrides.isAdmin ??
-    (baseRole === BaseRole.SUPER_ADMIN ||
-      baseRole === BaseRole.PRESIDENT ||
-      baseRole === BaseRole.COORDINATOR)
   const permissions =
     overrides.permissions ??
     resolveEffectivePermissions(baseRole, [])
+  const isAdmin =
+    overrides.isAdmin ??
+    (baseRole === BaseRole.SUPER_ADMIN ||
+      hasFullLeadershipPermissions(permissions))
 
   return {
     id: overrides.id ?? "user-1",
@@ -180,6 +309,7 @@ describe("Workspace RBAC & Hardening", () => {
 
   beforeEach(() => {
     testState.sessions.clear()
+    testState.eventLogisticsItems = []
     testState.aiSetting = null
   })
 
@@ -277,11 +407,33 @@ describe("Workspace RBAC & Hardening", () => {
     )
     testState.sessions.set(
       "tok-coord",
-      makeUser({ id: "u-c", baseRole: BaseRole.COORDINATOR }),
+      makeUser({
+        id: "u-c",
+        baseRole: BaseRole.MEMBER,
+        permissions: [...ALL_PERMISSION_KEYS],
+        roles: [
+          {
+            id: "role-coord",
+            slug: "coordinator",
+            name: "Coordinator",
+          },
+        ],
+      }),
     )
     testState.sessions.set(
       "tok-pres",
-      makeUser({ id: "u-p", baseRole: BaseRole.PRESIDENT }),
+      makeUser({
+        id: "u-p",
+        baseRole: BaseRole.MEMBER,
+        permissions: [...ALL_PERMISSION_KEYS],
+        roles: [
+          {
+            id: "role-pres",
+            slug: "president",
+            name: "President",
+          },
+        ],
+      }),
     )
     testState.sessions.set(
       "tok-super",
@@ -380,7 +532,7 @@ describe("Workspace RBAC & Hardening", () => {
       "tok-admin",
       makeUser({
         id: "u-admin",
-        baseRole: BaseRole.PRESIDENT,
+        baseRole: BaseRole.SUPER_ADMIN,
       }),
     )
 
@@ -431,10 +583,18 @@ describe("Workspace RBAC & Hardening", () => {
     })
   })
 
-  it("allows only SUPER_ADMIN to create roles granting members:manage and roles:manage", async () => {
+  it("allows only SUPER_ADMIN to grant members:manage/roles:manage and rejects removed leadership base roles", async () => {
     testState.sessions.set(
-      "tok-coord",
-      makeUser({ id: "u-coord", baseRole: BaseRole.COORDINATOR }),
+      "tok-standard-mgr",
+      makeUser({
+        id: "u-mgr",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["roles:manage", "view:members"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-untrusted-member",
+      makeUser({ id: "u-untrusted", baseRole: BaseRole.MEMBER }),
     )
     testState.sessions.set(
       "tok-super",
@@ -449,27 +609,37 @@ describe("Workspace RBAC & Hardening", () => {
       }),
     )
 
-    const coordAttempt = await apiRequest("/api/roles", {
+    const nonSuperAttempt = await apiRequest("/api/roles", {
       method: "POST",
-      token: "tok-coord",
+      token: "tok-standard-mgr",
       body: {
-        name: "Vice President",
+        name: "Delegated Officer",
         permissions: ["members:manage", "roles:manage", "view:members"],
       },
     })
-    expect(coordAttempt.status).toBe(403)
+    expect(nonSuperAttempt.status).toBe(403)
+
+    const untrustedAttempt = await apiRequest("/api/roles", {
+      method: "POST",
+      token: "tok-untrusted-member",
+      body: {
+        name: "Unauthorized Role",
+        permissions: ["view:members"],
+      },
+    })
+    expect(untrustedAttempt.status).toBe(403)
 
     const superAttempt = await apiRequest("/api/roles", {
       method: "POST",
       token: "tok-super",
       body: {
-        name: "Vice President",
+        name: "Operations Lead",
         permissions: ["members:manage", "roles:manage", "view:members"],
       },
     })
     expect(superAttempt.status).toBe(201)
     expect(superAttempt.data?.["role"]).toMatchObject({
-      name: "Vice President",
+      name: "Operations Lead",
       permissions: expect.arrayContaining([
         "members:manage",
         "roles:manage",
@@ -477,15 +647,183 @@ describe("Workspace RBAC & Hardening", () => {
       ]),
     })
 
+    const removedRoleAttempt = await apiRequest("/api/members", {
+      method: "POST",
+      token: "tok-super",
+      body: {
+        name: "Removed Role Attempt",
+        email: "removedrole@adypu.edu.in",
+        baseRole: "PRESIDENT",
+      },
+    })
+    expect(removedRoleAttempt.status).toBe(400)
+
     const vpEscalateBaseRole = await apiRequest("/api/members", {
       method: "POST",
       token: "tok-vp",
       body: {
         name: "Escalation Attempt",
         email: "escalate@adypu.edu.in",
-        baseRole: "PRESIDENT",
+        baseRole: "SUPER_ADMIN",
       },
     })
     expect(vpEscalateBaseRole.status).toBe(403)
+  })
+
+  it("grants President custom leadership role full workspace access while preserving SUPER_ADMIN boundaries", async () => {
+    testState.sessions.set(
+      "tok-president-role",
+      makeUser({
+        id: "u-pres-custom",
+        baseRole: BaseRole.MEMBER,
+        permissions: [...ALL_PERMISSION_KEYS],
+        roles: [
+          {
+            id: "role-pres",
+            slug: "president",
+            name: "President",
+          },
+        ],
+      }),
+    )
+
+    const insightsRes = await apiRequest("/api/insights", {
+      token: "tok-president-role",
+    })
+    expect(insightsRes.status).toBe(200)
+    expect(insightsRes.data?.["providerConfig"]).toMatchObject({
+      canConfigure: true,
+      canDeleteReports: true,
+    })
+
+    const logisticsRes = await apiRequest("/api/events/evt-1/logistics", {
+      token: "tok-president-role",
+    })
+    expect(logisticsRes.status).toBe(200)
+    expect(logisticsRes.data?.["canManage"]).toBe(true)
+
+    const systemRes = await apiRequest("/api/health/system", {
+      token: "tok-president-role",
+    })
+    expect(systemRes.status).toBe(403)
+
+    const roleGrantAttempt = await apiRequest("/api/roles", {
+      method: "POST",
+      token: "tok-president-role",
+      body: {
+        name: "Shadow Admin",
+        permissions: ["roles:manage", "view:members"],
+      },
+    })
+    expect(roleGrantAttempt.status).toBe(403)
+  })
+
+  it("enforces RBAC on event-specific logistics CRUD, CSV preview/commit, and CSV export", async () => {
+    testState.sessions.set(
+      "tok-evt-viewer",
+      makeUser({
+        id: "u-evt-viewer",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:events"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-log-head",
+      makeUser({
+        id: "u-log-head",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:events", "view:logistics", "logistics:manage"],
+      }),
+    )
+
+    const viewerRead = await apiRequest("/api/events/evt-1/logistics", {
+      token: "tok-evt-viewer",
+    })
+    expect(viewerRead.status).toBe(200)
+    expect(viewerRead.data?.["canManage"]).toBe(false)
+
+    const viewerWrite = await apiRequest("/api/events/evt-1/logistics", {
+      method: "POST",
+      token: "tok-evt-viewer",
+      body: {
+        itemName: "Unauthorized Mic",
+        category: "AV & Sound",
+        requiredQty: 2,
+      },
+    })
+    expect(viewerWrite.status).toBe(403)
+
+    const createRes = await apiRequest("/api/events/evt-1/logistics", {
+      method: "POST",
+      token: "tok-log-head",
+      body: {
+        itemName: "HDMI Cables",
+        category: "Cables & Power",
+        requiredQty: 10,
+        securedQty: 4,
+        unitLabel: "pcs",
+        status: "ORDERED",
+        estimatedUnitCostInr: 350,
+        assignedRoomId: "room-301",
+      },
+    })
+    expect(createRes.status).toBe(201)
+    expect(createRes.data?.["summary"]).toMatchObject({
+      totalItems: 1,
+      totalRequiredQty: 10,
+      totalSecuredQty: 4,
+      totalEstimatedCostInr: 3500,
+    })
+
+    const previewRes = await apiRequest(
+      "/api/events/evt-1/logistics/import/preview",
+      {
+        method: "POST",
+        token: "tok-log-head",
+        body: {
+          csvText: [
+            "itemName,category,requiredQty,securedQty,unitLabel,status,roomCode",
+            "Extension Cord,Cables & Power,6,6,pcs,READY,301",
+            ",General,0,0,pcs,BAD_STATUS,",
+          ].join("\n"),
+        },
+      },
+    )
+    expect(previewRes.status).toBe(200)
+    expect(previewRes.data?.["summary"]).toEqual({
+      totalRows: 2,
+      validCount: 1,
+      invalidCount: 1,
+    })
+
+    const commitRes = await apiRequest(
+      "/api/events/evt-1/logistics/import/commit",
+      {
+        method: "POST",
+        token: "tok-log-head",
+        body: {
+          csvText: [
+            "itemName,category,requiredQty,securedQty,unitLabel,status,roomCode",
+            "Extension Cord,Cables & Power,6,6,pcs,READY,301",
+          ].join("\n"),
+        },
+      },
+    )
+    expect(commitRes.status).toBe(201)
+    expect(commitRes.data?.["createdCount"]).toBe(1)
+
+    const csvRes = await fetch(
+      `${baseUrl}/api/events/evt-1/logistics/export.csv`,
+      {
+        headers: {
+          Cookie: `${SESSION_COOKIE_NAME}=tok-evt-viewer`,
+        },
+      },
+    )
+    expect(csvRes.status).toBe(200)
+    const csvText = await csvRes.text()
+    expect(csvText).toContain("itemName,category,requiredQty,securedQty")
+    expect(csvText).toContain("HDMI Cables")
+    expect(csvText).toContain("Extension Cord")
   })
 })
