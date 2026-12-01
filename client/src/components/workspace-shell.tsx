@@ -10,11 +10,13 @@ import {
   PanelLeftOpen,
   ScrollText,
   ShieldCheck,
+  Trophy,
   UserCheck,
   UserCog,
   Users,
   X,
 } from "lucide-react"
+import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
 import { MeetingsView } from "@/components/meetings-view"
@@ -41,6 +43,7 @@ type WorkspaceTab =
   | "members"
   | "departments"
   | "meetings"
+  | "academy"
   | "slack"
   | "roles"
   | "audit"
@@ -154,6 +157,12 @@ export function WorkspaceShell({
       id: "meetings",
       label: "Meetings",
       icon: Calendar,
+      visible: true,
+    },
+    {
+      id: "academy",
+      label: "Academy",
+      icon: Trophy,
       visible: true,
     },
     {
@@ -399,6 +408,14 @@ export function WorkspaceShell({
                     >
                       Meetings
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab("academy")}
+                    >
+                      Academy
+                    </Button>
                     {user.isAdmin && (
                       <Button
                         type="button"
@@ -543,6 +560,8 @@ export function WorkspaceShell({
                 initialBanner={initialRoute.banner}
               />
             )}
+
+            {activeTab === "academy" && <AcademyView actor={user} />}
 
             {activeTab === "slack" && canViewSlack && (
               <SlackView actor={user} />

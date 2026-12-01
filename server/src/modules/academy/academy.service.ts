@@ -1,0 +1,1443 @@
+import { z } from "zod"
+import {
+  ContestParticipationSource,
+  ContestPlatform,
+  ContestStatus,
+  type Prisma,
+  SlackDispatchKind,
+} from "../../generated/prisma/client.js"
+import { env } from "../../config/env.js"
+import { HttpError } from "../../lib/http-error.js"
+import { requirePrismaClient } from "../../lib/prisma.js"
+import type { AuthUser } from "../auth/auth.service.js"
+import { dispatchTextToSlackChannels } from "../slack/slack.service.js"
+import {
+  fetchCodeforcesContestStandings,
+  fetchCodeforcesHandleActivity,
+  fetchCodeforcesUserInfos,
+  sleep,
+} from "./codeforces-client.js"
+
+const SELF_SYNC_COOLDOWN_MS = 120_000
+
+const optionalUrlSchema = z
+  .string()
+  .trim()
+  .max(400)
+  .refine(
+    (val) => {
+      if (!val) {
+        return true
+      }
+      try {
+        const parsed = new URL(val)
+        return parsed.protocol === "https:" || parsed.protocol === "http:"
+      } catch {
+        return false
+      }
+    },
+    "Enter a valid http:// or https:// URL.",
+  )
+  .optional()
+  .nullable()
+
+export const createContestSchema = z.object({
+  title: z.string().trim().min(2, "Contest title is required.").max(140),
+  platform: z
+    .enum([
+      ContestPlatform.CODEFORCES,
+      ContestPlatform.VJUDGE,
+      ContestPlatform.LEETCODE,
+      ContestPlatform.ATCODER,
+      ContestPlatform.CODECHEF,
+      ContestPlatform.OTHER,
+    ])
+    .default(ContestPlatform.CODEFORCES),
+  externalContestId: z.string().trim().max(40).optional().nullable(),
+  contestUrl: optionalUrlSchema,
+  editorialUrl: optionalUrlSchema,
+  divisionOrTrack: z.string().trim().max(80).optional().nullable(),
+  description: z.string().trim().max(2000).optional().nullable(),
+  startsAt: z.string().trim().min(1, "Start time is required."),
+  endsAt: z.string().trim().min(1, "End time is required."),
+  timezone: z.string().trim().min(2).max(64).default("Asia/Kolkata"),
+  status: z
+    .enum([
+      ContestStatus.UPCOMING,
+      ContestStatus.LIVE,
+      ContestStatus.COMPLETED,
+    ])
+    .optional(),
+  targetYears: z
+    .array(z.number().int().min(2020).max(2035))
+    .max(10)
+    .optional()
+    .default([]),
+  problemCount: z.number().int().min(1).max(50).optional().nullable(),
+})
+
+export const updateContestSchema = z.object({
+  title: z.string().trim().min(2).max(140).optional(),
+  platform: z
+    .enum([
+      ContestPlatform.CODEFORCES,
+      ContestPlatform.VJUDGE,
+      ContestPlatform.LEETCODE,
+      ContestPlatform.ATCODER,
+      ContestPlatform.CODECHEF,
+      ContestPlatform.OTHER,
+    ])
+    .optional(),
+  externalContestId: z.string().trim().max(40).optional().nullable(),
+  contestUrl: optionalUrlSchema,
+  editorialUrl: optionalUrlSchema,
+  divisionOrTrack: z.string().trim().max(80).optional().nullable(),
+  description: z.string().trim().max(2000).optional().nullable(),
+  startsAt: z.string().trim().min(1).optional(),
+  endsAt: z.string().trim().min(1).optional(),
+  timezone: z.string().trim().min(2).max(64).optional(),
+  status: z
+    .enum([
+      ContestStatus.UPCOMING,
+      ContestStatus.LIVE,
+      ContestStatus.COMPLETED,
+      ContestStatus.CANCELLED,
+    ])
+    .optional(),
+  targetYears: z
+    .array(z.number().int().min(2020).max(2035))
+    .max(10)
+    .optional(),
+  problemCount: z.number().int().min(1).max(50).optional().nullable(),
+})
+
+export const syncActivitySchema = z.object({
+  graduationYear: z.number().int().min(2020).max(2035).optional().nullable(),
+  userId: z.string().trim().min(1).optional().nullable(),
+  limit: z.number().int().min(1).max(25).optional().default(15),
+})
+
+export const upsertParticipationSchema = z.object({
+  updates: z
+    .array(
+      z.object({
+        userId: z.string().trim().min(1),
+        participated: z.boolean().default(true),
+        problemsSolved: z.number().int().min(0).max(100),
+        upsolvedCount: z.number().int().min(0).max(100).default(0),
+        rank: z.number().int().min(1).max(500000).optional().nullable(),
+        ratingDelta: z.number().int().min(-1500).max(1500).optional().nullable(),
+      }),
+    )
+    .min(1, "Provide at least one participant update.")
+    .max(250),
+})
+
+export const announceContestSchema = z.object({
+  channelIds: z
+    .array(z.string().trim().min(1))
+    .min(1, "Select at least one Slack channel.")
+    .max(20),
+  customNote: z.string().trim().max(1000).optional().nullable(),
+  includeTopPerformers: z.boolean().optional().default(true),
+})
+
+function validateTimeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date())
+    return timeZone
+  } catch {
+    throw new HttpError(400, `Invalid timezone: ${timeZone}`)
+  }
+}
+
+function parseContestRange(startsAtRaw: string, endsAtRaw: string) {
+  const startsAt = new Date(startsAtRaw)
+  const endsAt = new Date(endsAtRaw)
+  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+    throw new HttpError(400, "Enter valid contest start and end timestamps.")
+  }
+  if (endsAt <= startsAt) {
+    throw new HttpError(400, "Contest end time must be after start time.")
+  }
+  return { startsAt, endsAt }
+}
+
+function formatContestWindowText(
+  startsAt: Date,
+  endsAt: Date,
+  timezone: string,
+): string {
+  try {
+    const startFmt = new Intl.DateTimeFormat("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: timezone,
+    }).format(startsAt)
+    const endFmt = new Intl.DateTimeFormat("en-IN", {
+      timeStyle: "short",
+      timeZone: timezone,
+    }).format(endsAt)
+    return `${startFmt} – ${endFmt} (${timezone})`
+  } catch {
+    return `${startsAt.toISOString()} – ${endsAt.toISOString()}`
+  }
+}
+
+export async function getAcademyLeaderboard(params: {
+  graduationYear?: number | null
+  batch?: string | null
+  sort?: string
+  search?: string
+}) {
+  const prisma = requirePrismaClient()
+  const users = await prisma.user.findMany({
+    where: { isActive: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      avatarUrl: true,
+      graduationYear: true,
+      batch: true,
+      cfHandle: true,
+      codeforcesProfile: true,
+      contestParticipations: {
+        where: { participated: true },
+        select: { id: true },
+      },
+    },
+    orderBy: { name: "asc" },
+  })
+
+  const yearSet = new Set<number>()
+  const batchSet = new Set<string>()
+  const yearAggMap = new Map<
+    number | null,
+    {
+      graduationYear: number | null
+      memberCount: number
+      linkedCount: number
+      ratedCount: number
+      ratingSum: number
+      maxRating: number | null
+      totalSolved30d: number
+    }
+  >()
+
+  let linkedHandlesCount = 0
+  let syncedRatingsCount = 0
+  let ratedMembersCount = 0
+  let ratingSum = 0
+  let highestRating: number | null = null
+  let totalSolved7d = 0
+  let totalSolved30d = 0
+  let lastGlobalRatingsSyncAt: Date | null = null
+  let lastActivitySyncAt: Date | null = null
+
+  const allEntries = users.map((user) => {
+    if (user.graduationYear !== null) {
+      yearSet.add(user.graduationYear)
+    }
+    if (user.batch) {
+      batchSet.add(user.batch)
+    }
+
+    const cfHandle = user.cfHandle?.trim() || null
+    const freshProfile =
+      user.codeforcesProfile &&
+      cfHandle &&
+      user.codeforcesProfile.handle.toLowerCase() === cfHandle.toLowerCase()
+        ? user.codeforcesProfile
+        : null
+
+    if (cfHandle) {
+      linkedHandlesCount += 1
+    }
+    if (freshProfile?.ratingsSyncedAt) {
+      syncedRatingsCount += 1
+      if (
+        !lastGlobalRatingsSyncAt ||
+        freshProfile.ratingsSyncedAt > lastGlobalRatingsSyncAt
+      ) {
+        lastGlobalRatingsSyncAt = freshProfile.ratingsSyncedAt
+      }
+    }
+    if (freshProfile?.activitySyncedAt) {
+      if (
+        !lastActivitySyncAt ||
+        freshProfile.activitySyncedAt > lastActivitySyncAt
+      ) {
+        lastActivitySyncAt = freshProfile.activitySyncedAt
+      }
+    }
+
+    const rating = freshProfile?.rating ?? null
+    if (rating !== null) {
+      ratedMembersCount += 1
+      ratingSum += rating
+      highestRating =
+        highestRating === null ? rating : Math.max(highestRating, rating)
+    }
+    if (freshProfile) {
+      totalSolved7d += freshProfile.problemsSolved7d
+      totalSolved30d += freshProfile.problemsSolved30d
+    }
+
+    const bucketKey = user.graduationYear ?? null
+    const bucket = yearAggMap.get(bucketKey) ?? {
+      graduationYear: bucketKey,
+      memberCount: 0,
+      linkedCount: 0,
+      ratedCount: 0,
+      ratingSum: 0,
+      maxRating: null,
+      totalSolved30d: 0,
+    }
+    bucket.memberCount += 1
+    if (cfHandle) {
+      bucket.linkedCount += 1
+    }
+    if (rating !== null) {
+      bucket.ratedCount += 1
+      bucket.ratingSum += rating
+      bucket.maxRating =
+        bucket.maxRating === null ? rating : Math.max(bucket.maxRating, rating)
+    }
+    if (freshProfile) {
+      bucket.totalSolved30d += freshProfile.problemsSolved30d
+    }
+    yearAggMap.set(bucketKey, bucket)
+
+    return {
+      userId: user.id,
+      name: user.name,
+      email: user.email,
+      avatarUrl: user.avatarUrl,
+      graduationYear: user.graduationYear,
+      batch: user.batch,
+      cfHandle,
+      clubContestsParticipated: user.contestParticipations.length,
+      cfProfile: freshProfile
+        ? {
+            rating: freshProfile.rating,
+            maxRating: freshProfile.maxRating,
+            rankTitle: freshProfile.rankTitle,
+            maxRankTitle: freshProfile.maxRankTitle,
+            ratingDelta30d: freshProfile.ratingDelta30d,
+            problemsSolvedTotal: freshProfile.problemsSolvedTotal,
+            problemsSolved7d: freshProfile.problemsSolved7d,
+            problemsSolved30d: freshProfile.problemsSolved30d,
+            recentRatedContests: freshProfile.recentRatedContests,
+            lastOnlineAt: freshProfile.lastOnlineAt
+              ? freshProfile.lastOnlineAt.toISOString()
+              : null,
+            lastSubmissionAt: freshProfile.lastSubmissionAt
+              ? freshProfile.lastSubmissionAt.toISOString()
+              : null,
+            ratingsSyncedAt: freshProfile.ratingsSyncedAt
+              ? freshProfile.ratingsSyncedAt.toISOString()
+              : null,
+            activitySyncedAt: freshProfile.activitySyncedAt
+              ? freshProfile.activitySyncedAt.toISOString()
+              : null,
+            syncError: freshProfile.syncError,
+          }
+        : null,
+    }
+  })
+
+  const searchLower = params.search?.trim().toLowerCase() ?? ""
+  const filtered = allEntries.filter((entry) => {
+    if (
+      params.graduationYear !== undefined &&
+      params.graduationYear !== null &&
+      entry.graduationYear !== params.graduationYear
+    ) {
+      return false
+    }
+    if (params.batch && entry.batch !== params.batch) {
+      return false
+    }
+    if (searchLower) {
+      const hit =
+        entry.name.toLowerCase().includes(searchLower) ||
+        entry.email.toLowerCase().includes(searchLower) ||
+        (entry.cfHandle ?? "").toLowerCase().includes(searchLower)
+      if (!hit) {
+        return false
+      }
+    }
+    return true
+  })
+
+  const sortKey = params.sort ?? "rating"
+  filtered.sort((a, b) => {
+    if (sortKey === "maxRating") {
+      const diff = (b.cfProfile?.maxRating ?? -1) - (a.cfProfile?.maxRating ?? -1)
+      if (diff !== 0) return diff
+    } else if (sortKey === "solved30d") {
+      const diff =
+        (b.cfProfile?.problemsSolved30d ?? -1) -
+        (a.cfProfile?.problemsSolved30d ?? -1)
+      if (diff !== 0) return diff
+    } else if (sortKey === "delta30d") {
+      const diff =
+        (b.cfProfile?.ratingDelta30d ?? -9999) -
+        (a.cfProfile?.ratingDelta30d ?? -9999)
+      if (diff !== 0) return diff
+    } else if (sortKey === "contests") {
+      const diff = b.clubContestsParticipated - a.clubContestsParticipated
+      if (diff !== 0) return diff
+    } else {
+      const diff = (b.cfProfile?.rating ?? -1) - (a.cfProfile?.rating ?? -1)
+      if (diff !== 0) return diff
+    }
+    if (Boolean(b.cfHandle) !== Boolean(a.cfHandle)) {
+      return b.cfHandle ? 1 : -1
+    }
+    return a.name.localeCompare(b.name)
+  })
+
+  const yearBreakdown = Array.from(yearAggMap.values())
+    .map((item) => ({
+      graduationYear: item.graduationYear,
+      memberCount: item.memberCount,
+      linkedCount: item.linkedCount,
+      ratedCount: item.ratedCount,
+      avgRating:
+        item.ratedCount > 0 ? Math.round(item.ratingSum / item.ratedCount) : null,
+      maxRating: item.maxRating,
+      totalSolved30d: item.totalSolved30d,
+    }))
+    .sort((a, b) => {
+      if (a.graduationYear === null) return 1
+      if (b.graduationYear === null) return -1
+      return b.graduationYear - a.graduationYear
+    })
+
+  return {
+    leaderboard: filtered,
+    summary: {
+      totalActiveMembers: users.length,
+      linkedHandlesCount,
+      syncedRatingsCount,
+      ratedMembersCount,
+      avgRating:
+        ratedMembersCount > 0 ? Math.round(ratingSum / ratedMembersCount) : null,
+      highestRating,
+      totalSolved7d,
+      totalSolved30d,
+      lastGlobalRatingsSyncAt: lastGlobalRatingsSyncAt
+        ? (lastGlobalRatingsSyncAt as Date).toISOString()
+        : null,
+      lastActivitySyncAt: lastActivitySyncAt
+        ? (lastActivitySyncAt as Date).toISOString()
+        : null,
+      cronConfigured: Boolean(env.CRON_SECRET),
+    },
+    yearBreakdown,
+    availableYears: Array.from(yearSet).sort((a, b) => b - a),
+    availableBatches: Array.from(batchSet).sort(),
+  }
+}
+
+export async function syncCodeforcesRatings(params?: {
+  actor?: AuthUser | null
+}) {
+  const prisma = requirePrismaClient()
+  const members = await prisma.user.findMany({
+    where: {
+      isActive: true,
+      cfHandle: { not: null },
+    },
+    select: { id: true, name: true, cfHandle: true },
+  })
+
+  const validMembers = members.filter(
+    (m): m is typeof m & { cfHandle: string } => Boolean(m.cfHandle?.trim()),
+  )
+  if (validMembers.length === 0) {
+    return {
+      totalHandles: 0,
+      syncedCount: 0,
+      errorCount: 0,
+      errors: [] as Array<{ userId: string; handle: string; error: string }>,
+    }
+  }
+
+  const { profilesByLowerHandle, errorsByLowerHandle } =
+    await fetchCodeforcesUserInfos(validMembers.map((m) => m.cfHandle.trim()))
+
+  const now = new Date()
+  let syncedCount = 0
+  const errors: Array<{ userId: string; handle: string; error: string }> = []
+
+  for (const member of validMembers) {
+    const cleanHandle = member.cfHandle.trim()
+    const lower = cleanHandle.toLowerCase()
+    const info = profilesByLowerHandle.get(lower)
+    const errMsg = errorsByLowerHandle.get(lower) ?? null
+
+    if (info) {
+      await prisma.codeforcesProfile.upsert({
+        where: { userId: member.id },
+        create: {
+          userId: member.id,
+          handle: info.handle,
+          rating: info.rating,
+          maxRating: info.maxRating,
+          rankTitle: info.rankTitle,
+          maxRankTitle: info.maxRankTitle,
+          lastOnlineAt: info.lastOnlineAt,
+          ratingsSyncedAt: now,
+          syncError: null,
+        },
+        update: {
+          handle: info.handle,
+          rating: info.rating,
+          maxRating: info.maxRating,
+          rankTitle: info.rankTitle,
+          maxRankTitle: info.maxRankTitle,
+          lastOnlineAt: info.lastOnlineAt,
+          ratingsSyncedAt: now,
+          syncError: null,
+        },
+      })
+      syncedCount += 1
+    } else {
+      const errorText = errMsg ?? "Handle not returned by Codeforces API."
+      errors.push({ userId: member.id, handle: cleanHandle, error: errorText })
+      await prisma.codeforcesProfile.upsert({
+        where: { userId: member.id },
+        create: {
+          userId: member.id,
+          handle: cleanHandle,
+          ratingsSyncedAt: now,
+          syncError: errorText,
+        },
+        update: {
+          handle: cleanHandle,
+          ratingsSyncedAt: now,
+          syncError: errorText,
+        },
+      })
+    }
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params?.actor?.id ?? null,
+      action: "ACADEMY_CF_RATINGS_SYNCED",
+      metadata: {
+        triggeredBy: params?.actor ? "manual" : "cron",
+        totalHandles: validMembers.length,
+        syncedCount,
+        errorCount: errors.length,
+      },
+    },
+  })
+
+  return {
+    totalHandles: validMembers.length,
+    syncedCount,
+    errorCount: errors.length,
+    errors: errors.slice(0, 20),
+  }
+}
+
+export async function syncCodeforcesActivityBatch(params?: {
+  actor?: AuthUser | null
+  input?: z.infer<typeof syncActivitySchema>
+}) {
+  const prisma = requirePrismaClient()
+  const input = params?.input ?? { limit: 15 }
+
+  const members = await prisma.user.findMany({
+    where: {
+      isActive: true,
+      cfHandle: { not: null },
+      ...(input.graduationYear !== undefined && input.graduationYear !== null
+        ? { graduationYear: input.graduationYear }
+        : {}),
+      ...(input.userId ? { id: input.userId } : {}),
+    },
+    select: {
+      id: true,
+      name: true,
+      cfHandle: true,
+      codeforcesProfile: {
+        select: { activitySyncedAt: true },
+      },
+    },
+  })
+
+  const candidates = members
+    .filter((m): m is typeof m & { cfHandle: string } =>
+      Boolean(m.cfHandle?.trim()),
+    )
+    .sort((a, b) => {
+      const aTime = a.codeforcesProfile?.activitySyncedAt?.getTime() ?? 0
+      const bTime = b.codeforcesProfile?.activitySyncedAt?.getTime() ?? 0
+      return aTime - bTime
+    })
+    .slice(0, input.limit)
+
+  const results: Array<{
+    userId: string
+    name: string
+    handle: string
+    status: "synced" | "failed"
+    problemsSolved30d?: number
+    error?: string
+  }> = []
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (i > 0) {
+      await sleep(260)
+    }
+    const candidate = candidates[i]
+    const cleanHandle = candidate.cfHandle.trim()
+    const now = new Date()
+
+    try {
+      const activity = await fetchCodeforcesHandleActivity(cleanHandle)
+      await prisma.codeforcesProfile.upsert({
+        where: { userId: candidate.id },
+        create: {
+          userId: candidate.id,
+          handle: activity.handle,
+          ratingDelta30d: activity.ratingDelta30d,
+          recentRatedContests: activity.recentRatedContests,
+          problemsSolvedTotal: activity.problemsSolvedTotal,
+          problemsSolved7d: activity.problemsSolved7d,
+          problemsSolved30d: activity.problemsSolved30d,
+          lastSubmissionAt: activity.lastSubmissionAt,
+          activitySyncedAt: now,
+          syncError: null,
+        },
+        update: {
+          handle: activity.handle,
+          ratingDelta30d: activity.ratingDelta30d,
+          recentRatedContests: activity.recentRatedContests,
+          problemsSolvedTotal: activity.problemsSolvedTotal,
+          problemsSolved7d: activity.problemsSolved7d,
+          problemsSolved30d: activity.problemsSolved30d,
+          lastSubmissionAt: activity.lastSubmissionAt,
+          activitySyncedAt: now,
+          syncError: null,
+        },
+      })
+      results.push({
+        userId: candidate.id,
+        name: candidate.name,
+        handle: activity.handle,
+        status: "synced",
+        problemsSolved30d: activity.problemsSolved30d,
+      })
+    } catch (error) {
+      const errorText =
+        error instanceof Error ? error.message : "Codeforces sync failed"
+      await prisma.codeforcesProfile.upsert({
+        where: { userId: candidate.id },
+        create: {
+          userId: candidate.id,
+          handle: cleanHandle,
+          activitySyncedAt: now,
+          syncError: errorText,
+        },
+        update: {
+          activitySyncedAt: now,
+          syncError: errorText,
+        },
+      })
+      results.push({
+        userId: candidate.id,
+        name: candidate.name,
+        handle: cleanHandle,
+        status: "failed",
+        error: errorText,
+      })
+    }
+  }
+
+  const syncedCount = results.filter((r) => r.status === "synced").length
+  const errorCount = results.length - syncedCount
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params?.actor?.id ?? null,
+      action: "ACADEMY_CF_ACTIVITY_SYNCED",
+      metadata: {
+        triggeredBy: params?.actor ? "manual" : "cron",
+        attemptedCount: results.length,
+        syncedCount,
+        errorCount,
+      },
+    },
+  })
+
+  return {
+    attemptedCount: results.length,
+    syncedCount,
+    errorCount,
+    results,
+  }
+}
+
+export async function syncSelfCodeforcesStats(actor: AuthUser) {
+  const prisma = requirePrismaClient()
+  const user = await prisma.user.findUnique({
+    where: { id: actor.id },
+    select: {
+      id: true,
+      cfHandle: true,
+      codeforcesProfile: true,
+    },
+  })
+
+  if (!user || !user.cfHandle?.trim()) {
+    throw new HttpError(
+      400,
+      "Add your Codeforces handle under My Profile before refreshing stats.",
+    )
+  }
+
+  const cleanHandle = user.cfHandle.trim()
+  const hasManageAccess =
+    actor.isAdmin || actor.permissions.includes("academy:manage_contests")
+  if (
+    !hasManageAccess &&
+    user.codeforcesProfile?.activitySyncedAt &&
+    user.codeforcesProfile.handle.toLowerCase() === cleanHandle.toLowerCase()
+  ) {
+    const elapsed =
+      Date.now() - user.codeforcesProfile.activitySyncedAt.getTime()
+    if (elapsed < SELF_SYNC_COOLDOWN_MS) {
+      throw new HttpError(
+        429,
+        "Codeforces stats were synced recently. Wait 2 minutes before refreshing again.",
+      )
+    }
+  }
+
+  const [{ profilesByLowerHandle, errorsByLowerHandle }, activity] =
+    await Promise.all([
+      fetchCodeforcesUserInfos([cleanHandle]),
+      fetchCodeforcesHandleActivity(cleanHandle),
+    ])
+
+  const info = profilesByLowerHandle.get(cleanHandle.toLowerCase())
+  const infoError = errorsByLowerHandle.get(cleanHandle.toLowerCase())
+  if (!info) {
+    throw new HttpError(
+      400,
+      infoError ?? `Codeforces handle "${cleanHandle}" was not found.`,
+    )
+  }
+
+  const now = new Date()
+  const profile = await prisma.codeforcesProfile.upsert({
+    where: { userId: user.id },
+    create: {
+      userId: user.id,
+      handle: info.handle,
+      rating: info.rating,
+      maxRating: info.maxRating,
+      rankTitle: info.rankTitle,
+      maxRankTitle: info.maxRankTitle,
+      lastOnlineAt: info.lastOnlineAt,
+      ratingDelta30d: activity.ratingDelta30d,
+      recentRatedContests: activity.recentRatedContests,
+      problemsSolvedTotal: activity.problemsSolvedTotal,
+      problemsSolved7d: activity.problemsSolved7d,
+      problemsSolved30d: activity.problemsSolved30d,
+      lastSubmissionAt: activity.lastSubmissionAt,
+      ratingsSyncedAt: now,
+      activitySyncedAt: now,
+      syncError: null,
+    },
+    update: {
+      handle: info.handle,
+      rating: info.rating,
+      maxRating: info.maxRating,
+      rankTitle: info.rankTitle,
+      maxRankTitle: info.maxRankTitle,
+      lastOnlineAt: info.lastOnlineAt,
+      ratingDelta30d: activity.ratingDelta30d,
+      recentRatedContests: activity.recentRatedContests,
+      problemsSolvedTotal: activity.problemsSolvedTotal,
+      problemsSolved7d: activity.problemsSolved7d,
+      problemsSolved30d: activity.problemsSolved30d,
+      lastSubmissionAt: activity.lastSubmissionAt,
+      ratingsSyncedAt: now,
+      activitySyncedAt: now,
+      syncError: null,
+    },
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: actor.id,
+      action: "ACADEMY_CF_SELF_SYNCED",
+      metadata: { handle: profile.handle, rating: profile.rating },
+    },
+  })
+
+  return { profile }
+}
+
+export async function runCodeforcesCronSync(actor?: AuthUser | null) {
+  const ratings = await syncCodeforcesRatings({ actor: actor ?? null })
+  const activity = await syncCodeforcesActivityBatch({
+    actor: actor ?? null,
+    input: { limit: 12 },
+  })
+  return {
+    checkedAt: new Date().toISOString(),
+    ratings,
+    activity,
+  }
+}
+
+const contestInclude = {
+  createdBy: {
+    select: { id: true, name: true, email: true },
+  },
+  participations: {
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          graduationYear: true,
+          batch: true,
+          cfHandle: true,
+        },
+      },
+    },
+    orderBy: [
+      { participated: "desc" as const },
+      { problemsSolved: "desc" as const },
+      { rank: "asc" as const },
+      { user: { name: "asc" as const } },
+    ],
+  },
+} satisfies Prisma.AcademyContestInclude
+
+type ContestWithRelations = Prisma.AcademyContestGetPayload<{
+  include: typeof contestInclude
+}>
+
+function formatContestRecord(contest: ContestWithRelations, actorId: string) {
+  let participatedCount = 0
+  let totalProblemsSolved = 0
+  let totalUpsolved = 0
+  let myParticipation: {
+    participated: boolean
+    problemsSolved: number
+    upsolvedCount: number
+    rank: number | null
+    ratingDelta: number | null
+    source: ContestParticipationSource
+  } | null = null
+
+  const participations = contest.participations.map((row) => {
+    if (row.participated) {
+      participatedCount += 1
+    }
+    totalProblemsSolved += row.problemsSolved
+    totalUpsolved += row.upsolvedCount
+
+    if (row.userId === actorId) {
+      myParticipation = {
+        participated: row.participated,
+        problemsSolved: row.problemsSolved,
+        upsolvedCount: row.upsolvedCount,
+        rank: row.rank,
+        ratingDelta: row.ratingDelta,
+        source: row.source,
+      }
+    }
+
+    return {
+      userId: row.userId,
+      name: row.user.name,
+      email: row.user.email,
+      graduationYear: row.user.graduationYear,
+      batch: row.user.batch,
+      cfHandle: row.user.cfHandle,
+      participated: row.participated,
+      problemsSolved: row.problemsSolved,
+      upsolvedCount: row.upsolvedCount,
+      rank: row.rank,
+      ratingDelta: row.ratingDelta,
+      source: row.source,
+    }
+  })
+
+  return {
+    id: contest.id,
+    title: contest.title,
+    platform: contest.platform,
+    externalContestId: contest.externalContestId,
+    contestUrl: contest.contestUrl,
+    editorialUrl: contest.editorialUrl,
+    divisionOrTrack: contest.divisionOrTrack,
+    description: contest.description,
+    startsAt: contest.startsAt.toISOString(),
+    endsAt: contest.endsAt.toISOString(),
+    timezone: contest.timezone,
+    status: contest.status,
+    targetYears: contest.targetYears,
+    problemCount: contest.problemCount,
+    createdBy: contest.createdBy,
+    lastCfSyncAt: contest.lastCfSyncAt
+      ? contest.lastCfSyncAt.toISOString()
+      : null,
+    lastCfSyncError: contest.lastCfSyncError,
+    createdAt: contest.createdAt.toISOString(),
+    updatedAt: contest.updatedAt.toISOString(),
+    myParticipation,
+    counts: {
+      recordedRows: participations.length,
+      participatedCount,
+      totalProblemsSolved,
+      totalUpsolved,
+    },
+    participations,
+  }
+}
+
+export async function listAcademyOptions() {
+  const prisma = requirePrismaClient()
+  const [members, channels] = await Promise.all([
+    prisma.user.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        graduationYear: true,
+        batch: true,
+        cfHandle: true,
+      },
+      orderBy: { name: "asc" },
+    }),
+    prisma.slackChannel.findMany({
+      where: { isActive: true, workspace: { isActive: true } },
+      include: {
+        workspace: { select: { id: true, name: true, kind: true } },
+      },
+      orderBy: [{ workspace: { kind: "asc" } }, { name: "asc" }],
+    }),
+  ])
+
+  const yearSet = new Set<number>()
+  for (const m of members) {
+    if (m.graduationYear !== null) {
+      yearSet.add(m.graduationYear)
+    }
+  }
+
+  return {
+    members,
+    availableYears: Array.from(yearSet).sort((a, b) => b - a),
+    slackChannels: channels.map((c) => ({
+      id: c.id,
+      name: c.name,
+      workspaceId: c.workspace.id,
+      workspaceName: c.workspace.name,
+      workspaceKind: c.workspace.kind,
+    })),
+  }
+}
+
+export async function listAcademyContests(params: {
+  actor: AuthUser
+  filter?: string
+}) {
+  const prisma = requirePrismaClient()
+  const filter = params.filter ?? "all"
+
+  const where: Prisma.AcademyContestWhereInput =
+    filter === "upcoming"
+      ? { status: { in: [ContestStatus.UPCOMING, ContestStatus.LIVE] } }
+      : filter === "completed"
+        ? { status: ContestStatus.COMPLETED }
+        : {}
+
+  const orderBy: Prisma.AcademyContestOrderByWithRelationInput =
+    filter === "upcoming" ? { startsAt: "asc" } : { startsAt: "desc" }
+
+  const rows = await prisma.academyContest.findMany({
+    where,
+    include: contestInclude,
+    orderBy,
+    take: 100,
+  })
+
+  return {
+    contests: rows.map((row) => formatContestRecord(row, params.actor.id)),
+  }
+}
+
+export async function createAcademyContest(params: {
+  actor: AuthUser
+  input: z.infer<typeof createContestSchema>
+}) {
+  const timezone = validateTimeZone(params.input.timezone)
+  const { startsAt, endsAt } = parseContestRange(
+    params.input.startsAt,
+    params.input.endsAt,
+  )
+  const prisma = requirePrismaClient()
+
+  const now = new Date()
+  const derivedStatus =
+    params.input.status ??
+    (endsAt < now
+      ? ContestStatus.COMPLETED
+      : startsAt <= now
+        ? ContestStatus.LIVE
+        : ContestStatus.UPCOMING)
+
+  const targetYears = Array.from(new Set(params.input.targetYears)).sort(
+    (a, b) => a - b,
+  )
+
+  const created = await prisma.academyContest.create({
+    data: {
+      title: params.input.title,
+      platform: params.input.platform,
+      externalContestId: params.input.externalContestId?.trim() || null,
+      contestUrl: params.input.contestUrl?.trim() || null,
+      editorialUrl: params.input.editorialUrl?.trim() || null,
+      divisionOrTrack: params.input.divisionOrTrack?.trim() || null,
+      description: params.input.description?.trim() || null,
+      startsAt,
+      endsAt,
+      timezone,
+      status: derivedStatus,
+      targetYears,
+      problemCount: params.input.problemCount ?? null,
+      createdByUserId: params.actor.id,
+    },
+    include: contestInclude,
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params.actor.id,
+      action: "ACADEMY_CONTEST_CREATED",
+      metadata: {
+        contestId: created.id,
+        title: created.title,
+        platform: created.platform,
+      },
+    },
+  })
+
+  return {
+    contest: formatContestRecord(created, params.actor.id),
+  }
+}
+
+export async function updateAcademyContest(params: {
+  actor: AuthUser
+  contestId: string
+  input: z.infer<typeof updateContestSchema>
+}) {
+  const prisma = requirePrismaClient()
+  const existing = await prisma.academyContest.findUnique({
+    where: { id: params.contestId },
+  })
+  if (!existing) {
+    throw new HttpError(404, "Contest not found.")
+  }
+
+  const timezone = params.input.timezone
+    ? validateTimeZone(params.input.timezone)
+    : existing.timezone
+
+  const range =
+    params.input.startsAt || params.input.endsAt
+      ? parseContestRange(
+          params.input.startsAt ?? existing.startsAt.toISOString(),
+          params.input.endsAt ?? existing.endsAt.toISOString(),
+        )
+      : { startsAt: existing.startsAt, endsAt: existing.endsAt }
+
+  const updated = await prisma.academyContest.update({
+    where: { id: existing.id },
+    data: {
+      ...(params.input.title !== undefined ? { title: params.input.title } : {}),
+      ...(params.input.platform !== undefined
+        ? { platform: params.input.platform }
+        : {}),
+      ...(params.input.externalContestId !== undefined
+        ? {
+            externalContestId:
+              params.input.externalContestId?.trim() || null,
+          }
+        : {}),
+      ...(params.input.contestUrl !== undefined
+        ? { contestUrl: params.input.contestUrl?.trim() || null }
+        : {}),
+      ...(params.input.editorialUrl !== undefined
+        ? { editorialUrl: params.input.editorialUrl?.trim() || null }
+        : {}),
+      ...(params.input.divisionOrTrack !== undefined
+        ? { divisionOrTrack: params.input.divisionOrTrack?.trim() || null }
+        : {}),
+      ...(params.input.description !== undefined
+        ? { description: params.input.description?.trim() || null }
+        : {}),
+      startsAt: range.startsAt,
+      endsAt: range.endsAt,
+      timezone,
+      ...(params.input.status !== undefined
+        ? { status: params.input.status }
+        : {}),
+      ...(params.input.targetYears !== undefined
+        ? {
+            targetYears: Array.from(new Set(params.input.targetYears)).sort(
+              (a, b) => a - b,
+            ),
+          }
+        : {}),
+      ...(params.input.problemCount !== undefined
+        ? { problemCount: params.input.problemCount }
+        : {}),
+    },
+    include: contestInclude,
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params.actor.id,
+      action:
+        params.input.status === ContestStatus.CANCELLED
+          ? "ACADEMY_CONTEST_CANCELLED"
+          : "ACADEMY_CONTEST_UPDATED",
+      metadata: {
+        contestId: updated.id,
+        title: updated.title,
+        status: updated.status,
+      },
+    },
+  })
+
+  return {
+    contest: formatContestRecord(updated, params.actor.id),
+  }
+}
+
+export async function upsertContestParticipations(params: {
+  actor: AuthUser
+  contestId: string
+  updates: z.infer<typeof upsertParticipationSchema>["updates"]
+}) {
+  const prisma = requirePrismaClient()
+  const existing = await prisma.academyContest.findUnique({
+    where: { id: params.contestId },
+    select: { id: true, title: true },
+  })
+  if (!existing) {
+    throw new HttpError(404, "Contest not found.")
+  }
+
+  const deduped = new Map<
+    string,
+    z.infer<typeof upsertParticipationSchema>["updates"][number]
+  >()
+  for (const row of params.updates) {
+    deduped.set(row.userId, row)
+  }
+
+  const targetIds = Array.from(deduped.keys())
+  const validUsers = await prisma.user.findMany({
+    where: { id: { in: targetIds }, isActive: true },
+    select: { id: true },
+  })
+  const validSet = new Set(validUsers.map((u) => u.id))
+
+  await prisma.$transaction(
+    targetIds
+      .filter((id) => validSet.has(id))
+      .map((userId) => {
+        const entry = deduped.get(userId)!
+        return prisma.contestParticipation.upsert({
+          where: {
+            contestId_userId: { contestId: existing.id, userId },
+          },
+          create: {
+            contestId: existing.id,
+            userId,
+            participated: entry.participated,
+            problemsSolved: entry.problemsSolved,
+            upsolvedCount: entry.upsolvedCount,
+            rank: entry.rank ?? null,
+            ratingDelta: entry.ratingDelta ?? null,
+            source: ContestParticipationSource.MANUAL,
+          },
+          update: {
+            participated: entry.participated,
+            problemsSolved: entry.problemsSolved,
+            upsolvedCount: entry.upsolvedCount,
+            rank: entry.rank ?? null,
+            ratingDelta: entry.ratingDelta ?? null,
+            source: ContestParticipationSource.MANUAL,
+          },
+        })
+      }),
+  )
+
+  const updated = await prisma.academyContest.findUniqueOrThrow({
+    where: { id: existing.id },
+    include: contestInclude,
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params.actor.id,
+      action: "ACADEMY_CONTEST_PARTICIPATION_UPDATED",
+      metadata: {
+        contestId: existing.id,
+        title: existing.title,
+        updatedCount: targetIds.filter((id) => validSet.has(id)).length,
+      },
+    },
+  })
+
+  return {
+    contest: formatContestRecord(updated, params.actor.id),
+  }
+}
+
+export async function syncContestFromCodeforces(params: {
+  actor: AuthUser
+  contestId: string
+}) {
+  const prisma = requirePrismaClient()
+  const contest = await prisma.academyContest.findUnique({
+    where: { id: params.contestId },
+  })
+  if (!contest) {
+    throw new HttpError(404, "Contest not found.")
+  }
+  if (contest.platform !== ContestPlatform.CODEFORCES) {
+    throw new HttpError(
+      400,
+      "Automatic standings sync is only available for Codeforces contests.",
+    )
+  }
+  if (!contest.externalContestId?.trim()) {
+    throw new HttpError(
+      400,
+      "Set a numeric Codeforces Contest ID on this contest before syncing standings.",
+    )
+  }
+
+  const candidateMembers = await prisma.user.findMany({
+    where: {
+      isActive: true,
+      cfHandle: { not: null },
+      ...(contest.targetYears.length > 0
+        ? { graduationYear: { in: contest.targetYears } }
+        : {}),
+    },
+    select: { id: true, cfHandle: true },
+  })
+
+  const withHandles = candidateMembers.filter(
+    (m): m is typeof m & { cfHandle: string } => Boolean(m.cfHandle?.trim()),
+  )
+  if (withHandles.length === 0) {
+    throw new HttpError(
+      400,
+      "No active members in this target scope have a Codeforces handle linked.",
+    )
+  }
+
+  const handleToUserIds = new Map<string, string[]>()
+  for (const m of withHandles) {
+    const lower = m.cfHandle.trim().toLowerCase()
+    const list = handleToUserIds.get(lower) ?? []
+    list.push(m.id)
+    handleToUserIds.set(lower, list)
+  }
+
+  const now = new Date()
+  try {
+    const standings = await fetchCodeforcesContestStandings({
+      externalContestId: contest.externalContestId.trim(),
+      handles: withHandles.map((m) => m.cfHandle.trim()),
+    })
+
+    const operations: Prisma.PrismaPromise<unknown>[] = []
+    let matchedMembersCount = 0
+
+    for (const [lowerHandle, row] of standings.standingsByLowerHandle.entries()) {
+      const userIds = handleToUserIds.get(lowerHandle) ?? []
+      for (const userId of userIds) {
+        matchedMembersCount += 1
+        operations.push(
+          prisma.contestParticipation.upsert({
+            where: {
+              contestId_userId: { contestId: contest.id, userId },
+            },
+            create: {
+              contestId: contest.id,
+              userId,
+              participated: row.participated,
+              problemsSolved: row.problemsSolved,
+              upsolvedCount: row.upsolvedCount,
+              rank: row.rank,
+              source: ContestParticipationSource.CODEFORCES_SYNC,
+            },
+            update: {
+              participated: row.participated,
+              problemsSolved: row.problemsSolved,
+              upsolvedCount: row.upsolvedCount,
+              rank: row.rank,
+              source: ContestParticipationSource.CODEFORCES_SYNC,
+            },
+          }),
+        )
+      }
+    }
+
+    await prisma.$transaction([
+      ...operations,
+      prisma.academyContest.update({
+        where: { id: contest.id },
+        data: { lastCfSyncAt: now, lastCfSyncError: null },
+      }),
+    ])
+
+    const updated = await prisma.academyContest.findUniqueOrThrow({
+      where: { id: contest.id },
+      include: contestInclude,
+    })
+
+    await prisma.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "ACADEMY_CONTEST_CF_SYNCED",
+        metadata: {
+          contestId: contest.id,
+          externalContestId: contest.externalContestId,
+          matchedMembersCount,
+        },
+      },
+    })
+
+    return {
+      contest: formatContestRecord(updated, params.actor.id),
+      matchedMembersCount,
+      handleErrors: Array.from(standings.errorsByLowerHandle.entries()).map(
+        ([handle, error]) => ({ handle, error }),
+      ),
+    }
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Failed to sync Codeforces contest standings."
+    await prisma.academyContest.update({
+      where: { id: contest.id },
+      data: { lastCfSyncAt: now, lastCfSyncError: message },
+    })
+    throw new HttpError(502, `Codeforces standings sync failed: ${message}`)
+  }
+}
+
+export async function announceContestOnSlack(params: {
+  actor: AuthUser
+  contestId: string
+  input: z.infer<typeof announceContestSchema>
+}) {
+  const prisma = requirePrismaClient()
+  const contest = await prisma.academyContest.findUnique({
+    where: { id: params.contestId },
+    include: contestInclude,
+  })
+  if (!contest) {
+    throw new HttpError(404, "Contest not found.")
+  }
+
+  const lines = [
+    `*Academy Contest (${contest.platform}): ${contest.title}*`,
+    `*Window:* ${formatContestWindowText(contest.startsAt, contest.endsAt, contest.timezone)}`,
+  ]
+  if (contest.divisionOrTrack) {
+    lines.push(`*Track:* ${contest.divisionOrTrack}`)
+  }
+  if (contest.targetYears.length > 0) {
+    lines.push(`*Target Years:* ${contest.targetYears.join(", ")}`)
+  }
+  if (contest.contestUrl) {
+    lines.push(`*Contest Link:* ${contest.contestUrl}`)
+  }
+  if (contest.editorialUrl) {
+    lines.push(`*Editorial:* ${contest.editorialUrl}`)
+  }
+
+  if (
+    params.input.includeTopPerformers &&
+    contest.status === ContestStatus.COMPLETED &&
+    contest.participations.length > 0
+  ) {
+    const top = contest.participations
+      .filter((p) => p.participated)
+      .slice(0, 5)
+    if (top.length > 0) {
+      lines.push("", "*Top Performers:*")
+      for (const entry of top) {
+        const rankPart = entry.rank ? ` (Rank #${entry.rank})` : ""
+        const upsolvePart =
+          entry.upsolvedCount > 0 ? ` + ${entry.upsolvedCount} upsolved` : ""
+        lines.push(
+          `• ${entry.user.name}: ${entry.problemsSolved} solved${upsolvePart}${rankPart}`,
+        )
+      }
+    }
+  }
+
+  if (params.input.customNote?.trim()) {
+    lines.push("", params.input.customNote.trim())
+  } else if (contest.description?.trim()) {
+    lines.push("", contest.description.trim())
+  }
+  lines.push("", `_Sent by ${params.actor.name} · Algonauts OS Academy_`)
+
+  const dispatchResult = await dispatchTextToSlackChannels({
+    channelIds: params.input.channelIds,
+    kind: SlackDispatchKind.BROADCAST,
+    actorUserId: params.actor.id,
+    title: `Academy Contest: ${contest.title}`,
+    messagePreview: formatContestWindowText(
+      contest.startsAt,
+      contest.endsAt,
+      contest.timezone,
+    ),
+    fullText: lines.join("\n"),
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params.actor.id,
+      action: "ACADEMY_CONTEST_ANNOUNCED",
+      metadata: {
+        contestId: contest.id,
+        title: contest.title,
+        sentCount: dispatchResult.sentCount,
+        failedCount: dispatchResult.failedCount,
+      },
+    },
+  })
+
+  return dispatchResult
+}

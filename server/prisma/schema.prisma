@@ -61,6 +61,27 @@ enum GoogleCalendarStatus {
   CANCELLED
 }
 
+enum ContestPlatform {
+  CODEFORCES
+  VJUDGE
+  LEETCODE
+  ATCODER
+  CODECHEF
+  OTHER
+}
+
+enum ContestStatus {
+  UPCOMING
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ContestParticipationSource {
+  MANUAL
+  CODEFORCES_SYNC
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -97,6 +118,9 @@ model User {
   googleCalendarConnections GoogleCalendarConnection[] @relation("GoogleCalendarConnectedBy")
   createdMeetings           Meeting[]                  @relation("MeetingCreatedBy")
   meetingAttendances        MeetingAttendee[]
+  codeforcesProfile         CodeforcesProfile?
+  createdContests           AcademyContest[]           @relation("ContestCreatedBy")
+  contestParticipations     ContestParticipation[]
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -322,6 +346,78 @@ model MeetingAttendee {
 
   @@unique([meetingId, userId])
   @@index([userId, rsvpStatus])
+}
+
+model CodeforcesProfile {
+  id                  String    @id @default(cuid())
+  userId              String    @unique
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  handle              String
+  rating              Int?
+  maxRating           Int?
+  rankTitle           String?
+  maxRankTitle        String?
+  ratingDelta30d      Int       @default(0)
+  problemsSolvedTotal Int       @default(0)
+  problemsSolved7d    Int       @default(0)
+  problemsSolved30d   Int       @default(0)
+  recentRatedContests Int       @default(0)
+  lastOnlineAt        DateTime?
+  lastSubmissionAt    DateTime?
+  ratingsSyncedAt     DateTime?
+  activitySyncedAt    DateTime?
+  syncError           String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([rating])
+  @@index([activitySyncedAt])
+}
+
+model AcademyContest {
+  id                String          @id @default(cuid())
+  title             String
+  platform          ContestPlatform @default(CODEFORCES)
+  externalContestId String?
+  contestUrl        String?
+  editorialUrl      String?
+  divisionOrTrack   String?
+  description       String?
+  startsAt          DateTime
+  endsAt            DateTime
+  timezone          String          @default("Asia/Kolkata")
+  status            ContestStatus   @default(UPCOMING)
+  targetYears       Int[]           @default([])
+  problemCount      Int?
+  createdByUserId   String?
+  createdBy         User?           @relation("ContestCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lastCfSyncAt      DateTime?
+  lastCfSyncError   String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  participations ContestParticipation[]
+
+  @@index([startsAt, status])
+}
+
+model ContestParticipation {
+  id             String                     @id @default(cuid())
+  contestId      String
+  contest        AcademyContest             @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  participated   Boolean                    @default(true)
+  problemsSolved Int                        @default(0)
+  upsolvedCount  Int                        @default(0)
+  rank           Int?
+  ratingDelta    Int?
+  source         ContestParticipationSource @default(MANUAL)
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+
+  @@unique([contestId, userId])
+  @@index([userId])
 }
 
 model Session {
