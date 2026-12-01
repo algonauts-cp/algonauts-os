@@ -1914,6 +1914,8 @@ export interface EventRecord {
     leadCount: number
     taskCount: number
     assetCount: number
+    checkinCount: number
+    incidentCount: number
   }
   rooms: EventRoomRecord[]
   roster: EventRosterMemberRecord[]
@@ -2423,5 +2425,316 @@ export async function deleteEventAsset(
   return apiFetch<EventWorkflowWorkspace>(
     `/api/workflows/events/${eventId}/assets/${assetId}`,
     { method: "DELETE" },
+  )
+}
+
+export type CheckinStatus = "REGISTERED" | "CHECKED_IN" | "NO_SHOW"
+
+export type RunsheetStatus =
+  | "UPCOMING"
+  | "ACTIVE"
+  | "COMPLETED"
+  | "DELAYED"
+  | "SKIPPED"
+
+export type IncidentSeverity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+
+export type IncidentCategory =
+  | "TECH_AV"
+  | "NETWORK_JUDGE"
+  | "FACILITY_SEATING"
+  | "LOGISTICS_SUPPLIES"
+  | "PARTICIPANT_DISCIPLINE"
+  | "OTHER"
+
+export type IncidentStatus = "OPEN" | "INVESTIGATING" | "RESOLVED"
+
+export interface ExecutionReadinessCheck {
+  key: string
+  label: string
+  passed: boolean
+  detail: string
+}
+
+export interface ExecutionRoomSlot {
+  id: string
+  roomCode: string
+  name: string
+  floorLabel: string
+  zoneKind: RoomZoneKind
+  capacity: number
+  allocatedCount: number
+  status: RoomAllocationStatus
+}
+
+export interface EventCheckinRecord {
+  id: string
+  passCode: string
+  participantName: string
+  participantEmail: string
+  rollNumber: string | null
+  batch: string | null
+  teamOrHandle: string | null
+  status: CheckinStatus
+  assignedRoom: {
+    id: string
+    roomCode: string
+    name: string
+    floorLabel: string
+  } | null
+  checkedInAt: string | null
+  checkedInBy: { id: string; name: string; email: string } | null
+  notes: string | null
+  createdAt: string
+}
+
+export interface EventRunsheetItemRecord {
+  id: string
+  title: string
+  description: string | null
+  scheduledAt: string
+  durationMinutes: number
+  room: { id: string; roomCode: string; name: string; floorLabel: string } | null
+  owner: { id: string; name: string; email: string } | null
+  status: RunsheetStatus
+  actualStartedAt: string | null
+  actualCompletedAt: string | null
+  delayMinutes: number
+  notes: string | null
+}
+
+export interface EventIncidentRecord {
+  id: string
+  title: string
+  description: string | null
+  severity: IncidentSeverity
+  category: IncidentCategory
+  status: IncidentStatus
+  room: { id: string; roomCode: string; name: string; floorLabel: string } | null
+  reportedBy: { id: string; name: string; email: string } | null
+  assignedTo: { id: string; name: string; email: string } | null
+  resolutionNote: string | null
+  resolvedBy: { id: string; name: string; email: string } | null
+  resolvedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EventExecutionWorkspace {
+  eventId: string
+  eventTitle: string
+  eventStatus: EventStatus
+  startsAt: string
+  endsAt: string
+  timezone: string
+  permissions: {
+    isEventLead: boolean
+    canManageExecution: boolean
+    canOperateCheckin: boolean
+    canReportIncident: boolean
+    canResolveIncident: boolean
+  }
+  summary: {
+    totalCheckins: number
+    registeredCount: number
+    checkedInCount: number
+    noShowCount: number
+    totalCapacity: number
+    totalOccupiedSeats: number
+    runsheetCompleted: number
+    runsheetTotal: number
+    openIncidentsCount: number
+    criticalIncidentsCount: number
+    readinessScorePct: number
+  }
+  readinessChecks: ExecutionReadinessCheck[]
+  rooms: ExecutionRoomSlot[]
+  checkins: EventCheckinRecord[]
+  runsheet: EventRunsheetItemRecord[]
+  incidents: EventIncidentRecord[]
+  options: {
+    members: EventCandidateMember[]
+  }
+}
+
+export async function getEventExecutionWorkspace(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}`,
+    { signal },
+  )
+}
+
+export async function registerEventParticipant(
+  eventId: string,
+  input: {
+    participantName: string
+    participantEmail: string
+    rollNumber?: string | null
+    batch?: string | null
+    teamOrHandle?: string | null
+    status?: CheckinStatus
+    assignedRoomId?: string | null
+    autoAssignRoom?: boolean
+    notes?: string | null
+  },
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/checkins`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function importEventCheckinsCsv(
+  eventId: string,
+  csvText: string,
+): Promise<{
+  importedCount: number
+  skippedCount: number
+  workspace: EventExecutionWorkspace
+}> {
+  return apiFetch(`/api/execution/events/${eventId}/checkins/import-csv`, {
+    method: "POST",
+    body: JSON.stringify({ csvText }),
+  })
+}
+
+export async function updateEventCheckin(
+  eventId: string,
+  checkinId: string,
+  input: {
+    status?: CheckinStatus
+    assignedRoomId?: string | null
+    autoAssignRoom?: boolean
+    teamOrHandle?: string | null
+    rollNumber?: string | null
+    notes?: string | null
+  },
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/checkins/${checkinId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteEventCheckin(
+  eventId: string,
+  checkinId: string,
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/checkins/${checkinId}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function seedRunsheetTemplate(
+  eventId: string,
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/runsheet/seed`,
+    { method: "POST" },
+  )
+}
+
+export async function createRunsheetItem(
+  eventId: string,
+  input: {
+    title: string
+    description?: string | null
+    scheduledAt: string
+    durationMinutes?: number
+    roomId?: string | null
+    ownerUserId?: string | null
+    notes?: string | null
+  },
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/runsheet`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function updateRunsheetItem(
+  eventId: string,
+  itemId: string,
+  input: {
+    title?: string
+    description?: string | null
+    scheduledAt?: string
+    durationMinutes?: number
+    roomId?: string | null
+    ownerUserId?: string | null
+    status?: RunsheetStatus
+    delayMinutes?: number
+    notes?: string | null
+  },
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/runsheet/${itemId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteRunsheetItem(
+  eventId: string,
+  itemId: string,
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/runsheet/${itemId}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function reportEventIncident(
+  eventId: string,
+  input: {
+    title: string
+    description?: string | null
+    severity: IncidentSeverity
+    category: IncidentCategory
+    roomId?: string | null
+    assignedToUserId?: string | null
+    escalateToSlack?: boolean
+  },
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/incidents`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function updateEventIncident(
+  eventId: string,
+  incidentId: string,
+  input: {
+    status?: IncidentStatus
+    severity?: IncidentSeverity
+    assignedToUserId?: string | null
+    resolutionNote?: string | null
+  },
+): Promise<EventExecutionWorkspace> {
+  return apiFetch<EventExecutionWorkspace>(
+    `/api/execution/events/${eventId}/incidents/${incidentId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
   )
 }

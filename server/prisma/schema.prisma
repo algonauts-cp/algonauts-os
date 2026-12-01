@@ -221,6 +221,42 @@ enum AssetStage {
   LOCKED
 }
 
+enum CheckinStatus {
+  REGISTERED
+  CHECKED_IN
+  NO_SHOW
+}
+
+enum RunsheetStatus {
+  UPCOMING
+  ACTIVE
+  COMPLETED
+  DELAYED
+  SKIPPED
+}
+
+enum IncidentSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IncidentCategory {
+  TECH_AV
+  NETWORK_JUDGE
+  FACILITY_SEATING
+  LOGISTICS_SUPPLIES
+  PARTICIPANT_DISCIPLINE
+  OTHER
+}
+
+enum IncidentStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -279,6 +315,11 @@ model User {
   ownedEventAssets          EventAsset[]               @relation("EventAssetOwner")
   approvedEventAssets       EventAsset[]               @relation("EventAssetApprovedBy")
   lockedEventAssets         EventAsset[]               @relation("EventAssetLockedBy")
+  processedEventCheckins    EventCheckin[]             @relation("EventCheckinBy")
+  ownedRunsheetItems        EventRunsheetItem[]        @relation("EventRunsheetOwner")
+  reportedEventIncidents    EventIncident[]            @relation("EventIncidentReporter")
+  assignedEventIncidents    EventIncident[]            @relation("EventIncidentAssignee")
+  resolvedEventIncidents    EventIncident[]            @relation("EventIncidentResolver")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -716,6 +757,9 @@ model Event {
   tasks            EventTask[]
   taskDependencies EventTaskDependency[]
   assets           EventAsset[]
+  checkins         EventCheckin[]
+  runsheetItems    EventRunsheetItem[]
+  incidents        EventIncident[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -740,8 +784,11 @@ model EventRoom {
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 
-  assignedCrew EventRosterMember[]
-  tasks        EventTask[]
+  assignedCrew  EventRosterMember[]
+  tasks         EventTask[]
+  checkins      EventCheckin[]
+  runsheetItems EventRunsheetItem[]
+  incidents     EventIncident[]
 
   @@unique([eventId, roomCode])
   @@index([eventId, floorLabel, gridRow, gridCol])
@@ -848,6 +895,80 @@ model EventAsset {
   updatedAt        DateTime       @updatedAt
 
   @@index([eventId, stage, assetType])
+}
+
+model EventCheckin {
+  id                String        @id @default(cuid())
+  eventId           String
+  event             Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  passCode          String
+  participantName   String
+  participantEmail  String
+  rollNumber        String?
+  batch             String?
+  teamOrHandle      String?
+  status            CheckinStatus @default(REGISTERED)
+  assignedRoomId    String?
+  assignedRoom      EventRoom?    @relation(fields: [assignedRoomId], references: [id], onDelete: SetNull)
+  checkedInAt       DateTime?
+  checkedInByUserId String?
+  checkedInBy       User?         @relation("EventCheckinBy", fields: [checkedInByUserId], references: [id], onDelete: SetNull)
+  notes             String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@unique([eventId, participantEmail])
+  @@unique([eventId, passCode])
+  @@index([eventId, status])
+  @@index([assignedRoomId, status])
+}
+
+model EventRunsheetItem {
+  id                String         @id @default(cuid())
+  eventId           String
+  event             Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title             String
+  description       String?
+  scheduledAt       DateTime
+  durationMinutes   Int            @default(30)
+  roomId            String?
+  room              EventRoom?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  ownerUserId       String?
+  owner             User?          @relation("EventRunsheetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  status            RunsheetStatus @default(UPCOMING)
+  actualStartedAt   DateTime?
+  actualCompletedAt DateTime?
+  delayMinutes      Int            @default(0)
+  notes             String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([eventId, scheduledAt])
+}
+
+model EventIncident {
+  id               String           @id @default(cuid())
+  eventId          String
+  event            Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title            String
+  description      String?
+  severity         IncidentSeverity @default(MEDIUM)
+  category         IncidentCategory @default(OTHER)
+  status           IncidentStatus   @default(OPEN)
+  roomId           String?
+  room             EventRoom?       @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  reportedByUserId String?
+  reportedBy       User?            @relation("EventIncidentReporter", fields: [reportedByUserId], references: [id], onDelete: SetNull)
+  assignedToUserId String?
+  assignedTo       User?            @relation("EventIncidentAssignee", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  resolutionNote   String?
+  resolvedByUserId String?
+  resolvedBy       User?            @relation("EventIncidentResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  resolvedAt       DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([eventId, status, severity])
 }
 
 model Session {
