@@ -82,6 +82,53 @@ enum ContestParticipationSource {
   CODEFORCES_SYNC
 }
 
+enum InventoryCategory {
+  AUDIO_VIDEO
+  CABLES_ADAPTERS
+  PRINT_SIGNAGE
+  STATIONERY
+  SWAG_PRIZES
+  HARDWARE_MISC
+}
+
+enum InventoryItemKind {
+  REUSABLE_ASSET
+  CONSUMABLE
+}
+
+enum AssetCondition {
+  NEW
+  GOOD
+  FAIR
+  DAMAGED
+  RETIRED
+}
+
+enum CheckoutStatus {
+  CHECKED_OUT
+  RETURNED
+  CONSUMED
+  DAMAGED_OR_LOST
+}
+
+enum VendorCategory {
+  PRINTING
+  MERCHANDISE
+  HARDWARE
+  STATIONERY
+  REFRESHMENTS
+  AV_RENTAL
+  OTHER
+}
+
+enum ProcurementStatus {
+  PLANNED
+  APPROVED
+  PURCHASED
+  SUBSTITUTED
+  CANCELLED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -121,6 +168,14 @@ model User {
   codeforcesProfile         CodeforcesProfile?
   createdContests           AcademyContest[]           @relation("ContestCreatedBy")
   contestParticipations     ContestParticipation[]
+  createdInventoryItems     InventoryItem[]            @relation("InventoryItemCreatedBy")
+  inventoryCheckouts        InventoryCheckout[]        @relation("CheckoutCustodian")
+  issuedCheckouts           InventoryCheckout[]        @relation("CheckoutIssuedBy")
+  returnedCheckouts         InventoryCheckout[]        @relation("CheckoutReturnedBy")
+  createdVendors            Vendor[]                   @relation("VendorCreatedBy")
+  requestedProcurements     ProcurementRequest[]       @relation("ProcurementRequestedBy")
+  approvedProcurements      ProcurementRequest[]       @relation("ProcurementApprovedBy")
+  purchasedProcurements     ProcurementRequest[]       @relation("ProcurementPurchasedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -418,6 +473,118 @@ model ContestParticipation {
 
   @@unique([contestId, userId])
   @@index([userId])
+}
+
+model InventoryItem {
+  id              String            @id @default(cuid())
+  sku             String?           @unique
+  name            String
+  category        InventoryCategory @default(HARDWARE_MISC)
+  kind            InventoryItemKind @default(REUSABLE_ASSET)
+  totalQty        Int
+  availableQty    Int
+  minThreshold    Int               @default(0)
+  condition       AssetCondition    @default(GOOD)
+  storageLocation String?
+  unitLabel       String            @default("pcs")
+  notes           String?
+  isActive        Boolean           @default(true)
+  createdByUserId String?
+  createdBy       User?             @relation("InventoryItemCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  checkouts           InventoryCheckout[]
+  procurementRequests ProcurementRequest[]
+
+  @@index([isActive, category, name])
+}
+
+model InventoryCheckout {
+  id               String          @id @default(cuid())
+  itemId           String
+  item             InventoryItem   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  custodianUserId  String
+  custodian        User            @relation("CheckoutCustodian", fields: [custodianUserId], references: [id], onDelete: Cascade)
+  issuedByUserId   String?
+  issuedBy         User?           @relation("CheckoutIssuedBy", fields: [issuedByUserId], references: [id], onDelete: SetNull)
+  returnedByUserId String?
+  returnedBy       User?           @relation("CheckoutReturnedBy", fields: [returnedByUserId], references: [id], onDelete: SetNull)
+  quantity         Int
+  status           CheckoutStatus  @default(CHECKED_OUT)
+  purpose          String?
+  dueAt            DateTime?
+  checkedOutAt     DateTime        @default(now())
+  returnedAt       DateTime?
+  returnCondition  AssetCondition?
+  notes            String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([itemId, status])
+  @@index([custodianUserId, status])
+  @@index([status, dueAt])
+}
+
+model Vendor {
+  id              String         @id @default(cuid())
+  name            String         @unique
+  category        VendorCategory @default(OTHER)
+  contactPerson   String?
+  contactChannel  String?
+  email           String?
+  address         String?
+  paymentTerms    String?
+  leadTimeDays    Int?
+  isPreferred     Boolean        @default(true)
+  isActive        Boolean        @default(true)
+  notes           String?
+  createdByUserId String?
+  createdBy       User?          @relation("VendorCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  plannedProcurements ProcurementRequest[] @relation("ProcurementPlannedVendor")
+  actualProcurements  ProcurementRequest[] @relation("ProcurementActualVendor")
+
+  @@index([isActive, category, name])
+}
+
+model ProcurementRequest {
+  id                   String            @id @default(cuid())
+  title                String
+  eventLabel           String?
+  status               ProcurementStatus @default(PLANNED)
+  plannedItemName      String
+  plannedQty           Int
+  unitLabel            String            @default("pcs")
+  estimatedCostInr     Int?
+  plannedVendorId      String?
+  plannedVendor        Vendor?           @relation("ProcurementPlannedVendor", fields: [plannedVendorId], references: [id], onDelete: SetNull)
+  isSubstituted        Boolean           @default(false)
+  actualItemName       String?
+  actualQty            Int?
+  actualCostInr        Int?
+  actualVendorId       String?
+  actualVendor         Vendor?           @relation("ProcurementActualVendor", fields: [actualVendorId], references: [id], onDelete: SetNull)
+  substitutionReason   String?
+  inventoryItemId      String?
+  inventoryItem        InventoryItem?    @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+  restockedToInventory Boolean           @default(false)
+  receiptUrl           String?
+  neededBy             DateTime?
+  purchasedAt          DateTime?
+  notes                String?
+  requestedByUserId    String?
+  requestedBy          User?             @relation("ProcurementRequestedBy", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  approvedByUserId     String?
+  approvedBy           User?             @relation("ProcurementApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  purchasedByUserId    String?
+  purchasedBy          User?             @relation("ProcurementPurchasedBy", fields: [purchasedByUserId], references: [id], onDelete: SetNull)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  @@index([status, createdAt])
 }
 
 model Session {

@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
@@ -19,6 +20,7 @@ import {
 import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
+import { LogisticsView } from "@/components/logistics-view"
 import { MeetingsView } from "@/components/meetings-view"
 import { MembersView } from "@/components/members-view"
 import { ProfileView } from "@/components/profile-view"
@@ -44,6 +46,7 @@ type WorkspaceTab =
   | "departments"
   | "meetings"
   | "academy"
+  | "logistics"
   | "slack"
   | "roles"
   | "audit"
@@ -163,6 +166,12 @@ export function WorkspaceShell({
       id: "academy",
       label: "Academy",
       icon: Trophy,
+      visible: true,
+    },
+    {
+      id: "logistics",
+      label: "Store & Vendors",
+      icon: Package,
       visible: true,
     },
     {
@@ -562,6 +571,8 @@ export function WorkspaceShell({
             )}
 
             {activeTab === "academy" && <AcademyView actor={user} />}
+
+            {activeTab === "logistics" && <LogisticsView actor={user} />}
 
             {activeTab === "slack" && canViewSlack && (
               <SlackView actor={user} />
