@@ -20,6 +20,34 @@ export type ContestPlatform =
   | "OTHER"
 export type ContestStatus = "UPCOMING" | "LIVE" | "COMPLETED" | "CANCELLED"
 export type ContestParticipationSource = "MANUAL" | "CODEFORCES_SYNC"
+export type InventoryCategory =
+  | "AUDIO_VIDEO"
+  | "CABLES_ADAPTERS"
+  | "PRINT_SIGNAGE"
+  | "STATIONERY"
+  | "SWAG_PRIZES"
+  | "HARDWARE_MISC"
+export type InventoryItemKind = "REUSABLE_ASSET" | "CONSUMABLE"
+export type AssetCondition = "NEW" | "GOOD" | "FAIR" | "DAMAGED" | "RETIRED"
+export type CheckoutStatus =
+  | "CHECKED_OUT"
+  | "RETURNED"
+  | "CONSUMED"
+  | "DAMAGED_OR_LOST"
+export type VendorCategory =
+  | "PRINTING"
+  | "MERCHANDISE"
+  | "HARDWARE"
+  | "STATIONERY"
+  | "REFRESHMENTS"
+  | "AV_RENTAL"
+  | "OTHER"
+export type ProcurementStatus =
+  | "PLANNED"
+  | "APPROVED"
+  | "PURCHASED"
+  | "SUBSTITUTED"
+  | "CANCELLED"
 
 export interface AssignedRoleSummary {
   id: string
@@ -1370,5 +1398,410 @@ export async function announceContestOnSlack(
   return apiFetch(`/api/academy/contests/${contestId}/announce`, {
     method: "POST",
     body: JSON.stringify(input),
+  })
+}
+
+export interface InventoryItemRecord {
+  id: string
+  sku: string | null
+  name: string
+  category: InventoryCategory
+  kind: InventoryItemKind
+  totalQty: number
+  availableQty: number
+  checkedOutQty: number
+  activeCheckoutCount: number
+  minThreshold: number
+  isLowStock: boolean
+  condition: AssetCondition
+  storageLocation: string | null
+  unitLabel: string
+  notes: string | null
+  isActive: boolean
+  createdBy: { id: string; name: string; email: string } | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface InventoryCheckoutRecord {
+  id: string
+  item: {
+    id: string
+    name: string
+    sku: string | null
+    category: InventoryCategory
+    kind: InventoryItemKind
+    unitLabel: string
+    storageLocation: string | null
+  }
+  custodian: {
+    id: string
+    name: string
+    email: string
+    graduationYear: number | null
+    batch: string | null
+    canDmSlack: boolean
+  }
+  issuedBy: { id: string; name: string; email: string } | null
+  returnedBy: { id: string; name: string; email: string } | null
+  quantity: number
+  status: CheckoutStatus
+  purpose: string | null
+  dueAt: string | null
+  isOverdue: boolean
+  checkedOutAt: string
+  returnedAt: string | null
+  returnCondition: AssetCondition | null
+  notes: string | null
+}
+
+export interface VendorRecord {
+  id: string
+  name: string
+  category: VendorCategory
+  contactPerson: string | null
+  contactChannel: string | null
+  email: string | null
+  address: string | null
+  paymentTerms: string | null
+  leadTimeDays: number | null
+  isPreferred: boolean
+  isActive: boolean
+  notes: string | null
+  plannedOrderCount: number
+  actualOrderCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProcurementRecord {
+  id: string
+  title: string
+  eventLabel: string | null
+  status: ProcurementStatus
+  plannedItemName: string
+  plannedQty: number
+  unitLabel: string
+  estimatedCostInr: number | null
+  plannedVendor: { id: string; name: string; category: VendorCategory } | null
+  isSubstituted: boolean
+  actualItemName: string | null
+  actualQty: number | null
+  actualCostInr: number | null
+  actualVendor: { id: string; name: string; category: VendorCategory } | null
+  substitutionReason: string | null
+  inventoryItem: {
+    id: string
+    name: string
+    sku: string | null
+    unitLabel: string
+  } | null
+  restockedToInventory: boolean
+  receiptUrl: string | null
+  neededBy: string | null
+  purchasedAt: string | null
+  notes: string | null
+  requestedBy: { id: string; name: string; email: string } | null
+  approvedBy: { id: string; name: string; email: string } | null
+  purchasedBy: { id: string; name: string; email: string } | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProcurementListResponse {
+  procurements: ProcurementRecord[]
+  summary: {
+    plannedCount: number
+    approvedCount: number
+    purchasedCount: number
+    substitutedCount: number
+    totalEstimatedInr: number
+    totalActualSpendInr: number
+  }
+}
+
+export interface LogisticsOptionsResponse {
+  members: Array<{
+    id: string
+    name: string
+    email: string
+    graduationYear: number | null
+    batch: string | null
+  }>
+  vendors: Array<{
+    id: string
+    name: string
+    category: VendorCategory
+    isPreferred: boolean
+  }>
+  inventoryItems: Array<{
+    id: string
+    name: string
+    sku: string | null
+    kind: InventoryItemKind
+    availableQty: number
+    unitLabel: string
+  }>
+}
+
+export async function listInventoryItems(
+  params?: {
+    search?: string
+    category?: string
+    includeArchived?: boolean
+    lowStockOnly?: boolean
+  },
+  signal?: AbortSignal,
+): Promise<{ items: InventoryItemRecord[] }> {
+  const qs = new URLSearchParams()
+  if (params?.search?.trim()) qs.set("search", params.search.trim())
+  if (params?.category && params.category !== "ALL") {
+    qs.set("category", params.category)
+  }
+  if (params?.includeArchived) qs.set("includeArchived", "true")
+  if (params?.lowStockOnly) qs.set("lowStockOnly", "true")
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return apiFetch<{ items: InventoryItemRecord[] }>(
+    `/api/logistics/inventory${suffix}`,
+    { signal },
+  )
+}
+
+export async function createInventoryItem(input: {
+  sku?: string | null
+  name: string
+  category: InventoryCategory
+  kind: InventoryItemKind
+  totalQty: number
+  minThreshold: number
+  condition: AssetCondition
+  storageLocation?: string | null
+  unitLabel: string
+  notes?: string | null
+}): Promise<{ item: InventoryItemRecord }> {
+  return apiFetch("/api/logistics/inventory", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateInventoryItem(
+  itemId: string,
+  input: {
+    sku?: string | null
+    name?: string
+    category?: InventoryCategory
+    kind?: InventoryItemKind
+    totalQty?: number
+    minThreshold?: number
+    condition?: AssetCondition
+    storageLocation?: string | null
+    unitLabel?: string
+    notes?: string | null
+    isActive?: boolean
+  },
+): Promise<{ item: InventoryItemRecord }> {
+  return apiFetch(`/api/logistics/inventory/${itemId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function listInventoryCheckouts(
+  params?: { status?: string; mine?: boolean },
+  signal?: AbortSignal,
+): Promise<{ checkouts: InventoryCheckoutRecord[] }> {
+  const qs = new URLSearchParams()
+  if (params?.status && params.status !== "ALL") qs.set("status", params.status)
+  if (params?.mine) qs.set("mine", "true")
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return apiFetch<{ checkouts: InventoryCheckoutRecord[] }>(
+    `/api/logistics/checkouts${suffix}`,
+    { signal },
+  )
+}
+
+export async function createInventoryCheckout(input: {
+  itemId: string
+  custodianUserId: string
+  quantity: number
+  purpose?: string | null
+  dueAt?: string | null
+  markConsumed?: boolean
+  notes?: string | null
+}): Promise<{ checkout: InventoryCheckoutRecord }> {
+  return apiFetch("/api/logistics/checkouts", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function resolveInventoryCheckout(
+  checkoutId: string,
+  input: {
+    resolution: "RETURNED" | "DAMAGED_OR_LOST"
+    returnCondition?: AssetCondition | null
+    notes?: string | null
+  },
+): Promise<{ checkout: InventoryCheckoutRecord }> {
+  return apiFetch(`/api/logistics/checkouts/${checkoutId}/resolve`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function getLogisticsOptions(
+  signal?: AbortSignal,
+): Promise<LogisticsOptionsResponse> {
+  return apiFetch<LogisticsOptionsResponse>("/api/logistics/options", {
+    signal,
+  })
+}
+
+export async function listVendors(
+  params?: { search?: string; category?: string; includeInactive?: boolean },
+  signal?: AbortSignal,
+): Promise<{ vendors: VendorRecord[] }> {
+  const qs = new URLSearchParams()
+  if (params?.search?.trim()) qs.set("search", params.search.trim())
+  if (params?.category && params.category !== "ALL") {
+    qs.set("category", params.category)
+  }
+  if (params?.includeInactive) qs.set("includeInactive", "true")
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return apiFetch<{ vendors: VendorRecord[] }>(
+    `/api/logistics/vendors${suffix}`,
+    { signal },
+  )
+}
+
+export async function createVendor(input: {
+  name: string
+  category: VendorCategory
+  contactPerson?: string | null
+  contactChannel?: string | null
+  email?: string | null
+  address?: string | null
+  paymentTerms?: string | null
+  leadTimeDays?: number | null
+  isPreferred?: boolean
+  notes?: string | null
+}): Promise<{ vendor: VendorRecord }> {
+  return apiFetch("/api/logistics/vendors", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateVendor(
+  vendorId: string,
+  input: {
+    name?: string
+    category?: VendorCategory
+    contactPerson?: string | null
+    contactChannel?: string | null
+    email?: string | null
+    address?: string | null
+    paymentTerms?: string | null
+    leadTimeDays?: number | null
+    isPreferred?: boolean
+    isActive?: boolean
+    notes?: string | null
+  },
+): Promise<{ vendor: VendorRecord }> {
+  return apiFetch(`/api/logistics/vendors/${vendorId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function listProcurements(
+  params?: { status?: string; search?: string },
+  signal?: AbortSignal,
+): Promise<ProcurementListResponse> {
+  const qs = new URLSearchParams()
+  if (params?.status && params.status !== "ALL") qs.set("status", params.status)
+  if (params?.search?.trim()) qs.set("search", params.search.trim())
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return apiFetch<ProcurementListResponse>(
+    `/api/logistics/procurements${suffix}`,
+    { signal },
+  )
+}
+
+export async function createProcurementRequest(input: {
+  title: string
+  eventLabel?: string | null
+  plannedItemName: string
+  plannedQty: number
+  unitLabel: string
+  estimatedCostInr?: number | null
+  plannedVendorId?: string | null
+  inventoryItemId?: string | null
+  neededBy?: string | null
+  notes?: string | null
+}): Promise<{ procurement: ProcurementRecord }> {
+  return apiFetch("/api/logistics/procurements", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateProcurementRequest(
+  procurementId: string,
+  input: {
+    title?: string
+    eventLabel?: string | null
+    plannedItemName?: string
+    plannedQty?: number
+    unitLabel?: string
+    estimatedCostInr?: number | null
+    plannedVendorId?: string | null
+    inventoryItemId?: string | null
+    receiptUrl?: string | null
+    neededBy?: string | null
+    notes?: string | null
+  },
+): Promise<{ procurement: ProcurementRecord }> {
+  return apiFetch(`/api/logistics/procurements/${procurementId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function approveProcurementRequest(
+  procurementId: string,
+): Promise<{ procurement: ProcurementRecord }> {
+  return apiFetch(`/api/logistics/procurements/${procurementId}/approve`, {
+    method: "POST",
+  })
+}
+
+export async function fulfillProcurementRequest(
+  procurementId: string,
+  input: {
+    isSubstituted: boolean
+    actualItemName?: string | null
+    actualQty: number
+    actualCostInr?: number | null
+    actualVendorId?: string | null
+    substitutionReason?: string | null
+    inventoryItemId?: string | null
+    restockInventory?: boolean
+    receiptUrl?: string | null
+    notes?: string | null
+  },
+): Promise<{ procurement: ProcurementRecord }> {
+  return apiFetch(`/api/logistics/procurements/${procurementId}/fulfill`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function cancelProcurementRequest(
+  procurementId: string,
+): Promise<{ procurement: ProcurementRecord }> {
+  return apiFetch(`/api/logistics/procurements/${procurementId}/cancel`, {
+    method: "POST",
   })
 }
