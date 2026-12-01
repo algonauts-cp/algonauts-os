@@ -4,6 +4,9 @@ import { z } from "zod"
 const emptyAsUndefined = (val: unknown) =>
   typeof val === "string" && val.trim() === "" ? undefined : val
 
+const defaultClientOrigin = () =>
+  emptyAsUndefined(process.env["RENDER_EXTERNAL_URL"]) ?? "http://localhost:5173"
+
 const optionalTrimmed = (min = 1) =>
   z.preprocess(emptyAsUndefined, z.string().trim().min(min).optional())
 
@@ -16,7 +19,10 @@ const envSchema = z
       .enum(["development", "test", "production"])
       .default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-    CLIENT_ORIGIN: z.string().url().default("http://localhost:5173"),
+    CLIENT_ORIGIN: z.preprocess(
+      (val) => emptyAsUndefined(val) ?? defaultClientOrigin(),
+      z.string().trim().url(),
+    ),
     DATABASE_URL: optionalTrimmed(1),
     DIRECT_URL: optionalTrimmed(1),
     GOOGLE_CLIENT_ID: optionalTrimmed(1),
