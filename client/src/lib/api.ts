@@ -48,6 +48,45 @@ export type ProcurementStatus =
   | "PURCHASED"
   | "SUBSTITUTED"
   | "CANCELLED"
+export type EventCategory =
+  | "CONTEST"
+  | "WORKSHOP"
+  | "HACKATHON"
+  | "ORIENTATION"
+  | "GENERAL"
+export type EventStatus =
+  | "DRAFT"
+  | "PLANNING"
+  | "READY"
+  | "LIVE"
+  | "COMPLETED"
+  | "CANCELLED"
+export type EventTempRole =
+  | "EVENT_LEAD"
+  | "STAGE_COORDINATOR"
+  | "ROOM_IN_CHARGE"
+  | "REGISTRATION_DESK"
+  | "TECH_SUPPORT"
+  | "PROBLEM_SETTER"
+  | "JUDGE"
+  | "LOGISTICS_RUNNER"
+  | "PHOTOGRAPHY_MEDIA"
+  | "VOLUNTEER"
+export type RoomZoneKind =
+  | "REGISTRATION"
+  | "MAIN_STAGE"
+  | "CONTEST_LAB"
+  | "WORKSHOP_ROOM"
+  | "HELP_DESK"
+  | "HOLDING_STORAGE"
+  | "REFRESHMENTS"
+  | "OTHER"
+export type RoomAllocationStatus =
+  | "PLANNED"
+  | "READY"
+  | "ACTIVE"
+  | "FULL"
+  | "CLOSED"
 
 export interface AssignedRoleSummary {
   id: string
@@ -1803,5 +1842,258 @@ export async function cancelProcurementRequest(
 ): Promise<{ procurement: ProcurementRecord }> {
   return apiFetch(`/api/logistics/procurements/${procurementId}/cancel`, {
     method: "POST",
+  })
+}
+
+export interface EventRoomRecord {
+  id: string
+  roomCode: string
+  name: string
+  building: string | null
+  floorLabel: string
+  zoneKind: RoomZoneKind
+  capacity: number
+  allocatedCount: number
+  gridRow: number
+  gridCol: number
+  facilities: string[]
+  notes: string | null
+  status: RoomAllocationStatus
+  assignedCrewCount: number
+}
+
+export interface EventRosterMemberRecord {
+  id: string
+  userId: string
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+  canDmSlack: boolean
+  isEventLead: boolean
+  temporaryRole: EventTempRole
+  roleLabel: string | null
+  assignedRoom: {
+    id: string
+    roomCode: string
+    name: string
+    floorLabel: string
+  } | null
+  createdAt: string
+}
+
+export interface EventRecord {
+  id: string
+  slug: string
+  title: string
+  category: EventCategory
+  status: EventStatus
+  description: string | null
+  venueSummary: string | null
+  startsAt: string
+  endsAt: string
+  timezone: string
+  expectedParticipants: number | null
+  lead: { id: string; name: string; email: string } | null
+  createdBy: { id: string; name: string; email: string } | null
+  createdAt: string
+  updatedAt: string
+  capabilities: {
+    isLeadOfEvent: boolean
+    canManageWorkspace: boolean
+    canManageRoles: boolean
+    canDelegateRoster: boolean
+  }
+  stats: {
+    roomCount: number
+    totalRoomCapacity: number
+    totalAllocatedSeats: number
+    rosterCount: number
+    leadCount: number
+  }
+  rooms: EventRoomRecord[]
+  roster: EventRosterMemberRecord[]
+}
+
+export interface EventCandidateMember {
+  id: string
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+}
+
+export async function listEvents(
+  filter: "active" | "completed" | "all" = "active",
+  signal?: AbortSignal,
+): Promise<{ events: EventRecord[] }> {
+  return apiFetch<{ events: EventRecord[] }>(`/api/events?filter=${filter}`, {
+    signal,
+  })
+}
+
+export async function listEventCandidates(
+  signal?: AbortSignal,
+): Promise<{ members: EventCandidateMember[] }> {
+  return apiFetch<{ members: EventCandidateMember[] }>("/api/events/candidates", {
+    signal,
+  })
+}
+
+export async function createEvent(input: {
+  title: string
+  category: EventCategory
+  status: "DRAFT" | "PLANNING" | "READY" | "LIVE"
+  description?: string | null
+  venueSummary?: string | null
+  startsAt: string
+  endsAt: string
+  timezone: string
+  expectedParticipants?: number | null
+  leadUserId?: string | null
+}): Promise<{ event: EventRecord }> {
+  return apiFetch("/api/events", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateEvent(
+  eventId: string,
+  input: {
+    title?: string
+    category?: EventCategory
+    status?: EventStatus
+    description?: string | null
+    venueSummary?: string | null
+    startsAt?: string
+    endsAt?: string
+    timezone?: string
+    expectedParticipants?: number | null
+    leadUserId?: string | null
+  },
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteEvent(
+  eventId: string,
+): Promise<{ deletedId: string; title: string }> {
+  return apiFetch(`/api/events/${eventId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function createEventRoom(
+  eventId: string,
+  input: {
+    roomCode: string
+    name: string
+    building?: string | null
+    floorLabel: string
+    zoneKind: RoomZoneKind
+    capacity: number
+    allocatedCount: number
+    gridRow: number
+    gridCol: number
+    facilities: string[]
+    notes?: string | null
+    status: RoomAllocationStatus
+  },
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}/rooms`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateEventRoom(
+  eventId: string,
+  roomId: string,
+  input: {
+    roomCode?: string
+    name?: string
+    building?: string | null
+    floorLabel?: string
+    zoneKind?: RoomZoneKind
+    capacity?: number
+    allocatedCount?: number
+    gridRow?: number
+    gridCol?: number
+    facilities?: string[]
+    notes?: string | null
+    status?: RoomAllocationStatus
+  },
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}/rooms/${roomId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteEventRoom(
+  eventId: string,
+  roomId: string,
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}/rooms/${roomId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function addEventRosterMember(
+  eventId: string,
+  input: {
+    userId: string
+    isEventLead?: boolean
+    temporaryRole: EventTempRole
+    roleLabel?: string | null
+    assignedRoomId?: string | null
+  },
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}/roster`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateEventRosterMember(
+  eventId: string,
+  userId: string,
+  input: {
+    isEventLead?: boolean
+    temporaryRole?: EventTempRole
+    roleLabel?: string | null
+    assignedRoomId?: string | null
+  },
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}/roster/${userId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function removeEventRosterMember(
+  eventId: string,
+  userId: string,
+): Promise<{ event: EventRecord }> {
+  return apiFetch(`/api/events/${eventId}/roster/${userId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function seedCampusEventRooms(
+  eventId: string,
+  input: {
+    floors?: Array<"Third Floor" | "Fourth Floor" | "Fifth Floor">
+    roomCodes?: string[]
+    includeSupportRooms?: boolean
+  },
+): Promise<{ event: EventRecord; addedCount: number }> {
+  return apiFetch(`/api/events/${eventId}/rooms/seed-campus`, {
+    method: "POST",
+    body: JSON.stringify(input),
   })
 }

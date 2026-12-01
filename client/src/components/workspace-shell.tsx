@@ -3,6 +3,7 @@ import {
   Building2,
   Calendar,
   Hash,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -20,6 +21,7 @@ import {
 import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
+import { EventsView } from "@/components/events-view"
 import { LogisticsView } from "@/components/logistics-view"
 import { MeetingsView } from "@/components/meetings-view"
 import { MembersView } from "@/components/members-view"
@@ -46,6 +48,7 @@ type WorkspaceTab =
   | "departments"
   | "meetings"
   | "academy"
+  | "events"
   | "logistics"
   | "slack"
   | "roles"
@@ -166,6 +169,12 @@ export function WorkspaceShell({
       id: "academy",
       label: "Academy",
       icon: Trophy,
+      visible: true,
+    },
+    {
+      id: "events",
+      label: "Events",
+      icon: Layers,
       visible: true,
     },
     {
@@ -571,6 +580,8 @@ export function WorkspaceShell({
             )}
 
             {activeTab === "academy" && <AcademyView actor={user} />}
+
+            {activeTab === "events" && <EventsView actor={user} />}
 
             {activeTab === "logistics" && <LogisticsView actor={user} />}
 
