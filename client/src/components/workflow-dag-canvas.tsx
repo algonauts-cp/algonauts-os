@@ -118,7 +118,7 @@ export function WorkflowDagCanvas({
           viewBox={`0 0 ${layout.width} ${layout.height}`}
           role="img"
           aria-label="Event Workflow Dependency Graph"
-          className="rounded-lg border border-border bg-background select-none"
+          className="rounded-lg border border-border bg-background bg-dot-grid select-none dark:bg-[#0b0b0e]"
         >
           <defs>
             <marker
@@ -217,10 +217,10 @@ export function WorkflowDagCanvas({
             const rectClass = isSelected
               ? "fill-foreground stroke-foreground"
               : isVerified
-                ? "fill-muted/50 stroke-foreground"
+                ? "fill-emerald-500/10 stroke-emerald-500/60"
                 : isBlocked
-                  ? "fill-background stroke-muted-foreground/80 group-hover:fill-muted/30"
-                  : "fill-card stroke-foreground group-hover:fill-muted/40"
+                  ? "fill-red-500/5 stroke-red-500/50 group-hover:fill-red-500/10"
+                  : "fill-card stroke-border group-hover:stroke-indigo-400/70"
 
             const primaryText = isSelected
               ? "fill-background"

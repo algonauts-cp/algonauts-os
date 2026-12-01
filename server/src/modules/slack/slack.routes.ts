@@ -2,11 +2,15 @@ import { type Request, type Response, Router } from "express"
 import { HttpError } from "../../lib/http-error.js"
 import {
   requireAdmin,
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
 import type { AuthUser } from "../auth/auth.service.js"
-import type { PermissionKey } from "../roles/permissions.js"
+import {
+  type PermissionKey,
+  WORKSPACE_PERMISSIONS,
+} from "../roles/permissions.js"
 import {
   broadcastSchema,
   broadcastToSlackChannels,
@@ -72,7 +76,7 @@ slackRouter.use(requireAuth)
 
 slackRouter.get(
   "/workspaces",
-  requirePermission("slack:broadcast"),
+  requireAnyPermission(WORKSPACE_PERMISSIONS.slack, "Slack Hub access required."),
   async (req: Request, res: Response, next) => {
     try {
       const data = await listSlackWorkspaces(req.authUser!)

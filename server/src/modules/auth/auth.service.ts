@@ -10,6 +10,7 @@ import {
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import {
+  hasFullLeadershipPermissions,
   isTopAdminRole,
   type PermissionKey,
   resolveEffectivePermissions,
@@ -152,13 +153,17 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
       canDm: Boolean(entry.workspace.botTokenEnc),
     }))
 
+  const permissions = resolveEffectivePermissions(user.baseRole, rawPermissions)
+
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     avatarUrl: user.avatarUrl,
     baseRole: user.baseRole,
-    isAdmin: isTopAdminRole(user.baseRole),
+    isAdmin:
+      isTopAdminRole(user.baseRole) ||
+      hasFullLeadershipPermissions(permissions),
     allowPersonalEmail: user.allowPersonalEmail,
     isActive: user.isActive,
     graduationYear: user.graduationYear,
@@ -170,7 +175,7 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
     linkedinUrl: user.linkedinUrl,
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     roles,
-    permissions: resolveEffectivePermissions(user.baseRole, rawPermissions),
+    permissions,
     departments,
     slackIdentities,
   }
@@ -260,7 +265,7 @@ export async function verifyGoogleLogin(params: {
     })
     throw new HttpError(
       403,
-      "This account is currently deactivated. Contact a Coordinator.",
+      "This account is currently deactivated. Contact a Super Admin.",
     )
   }
 
@@ -398,4 +403,14 @@ export async function revokeSessionToken(rawToken: string): Promise<void> {
       },
     })
   })
+}
+
+export async function purgeExpiredSessions(): Promise<number> {
+  const prisma = requirePrismaClient()
+  const result = await prisma.session.deleteMany({
+    where: {
+      expiresAt: { lt: new Date() },
+    },
+  })
+  return result.count
 }

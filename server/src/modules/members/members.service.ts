@@ -12,13 +12,13 @@ import {
   type UserWithRoles,
   userWithRolesInclude,
 } from "../auth/auth.service.js"
+import {
+  hasFullLeadershipPermissions,
+  resolveEffectivePermissions,
+} from "../roles/permissions.js"
 import { parseCsvRows } from "./csv.js"
 
-const ADMIN_ROLES: BaseRole[] = [
-  BaseRole.SUPER_ADMIN,
-  BaseRole.PRESIDENT,
-  BaseRole.COORDINATOR,
-]
+const ADMIN_ROLES: BaseRole[] = [BaseRole.SUPER_ADMIN]
 
 const MIN_GRADUATION_YEAR = 2020
 const MAX_GRADUATION_YEAR = 2040
@@ -72,12 +72,7 @@ export const createMemberSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters.").max(100),
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
   baseRole: z
-    .enum([
-      BaseRole.SUPER_ADMIN,
-      BaseRole.PRESIDENT,
-      BaseRole.COORDINATOR,
-      BaseRole.MEMBER,
-    ])
+    .enum([BaseRole.SUPER_ADMIN, BaseRole.MEMBER])
     .default(BaseRole.MEMBER),
   allowPersonalEmail: z.boolean().optional().default(false),
   graduationYear: optionalGraduationYearSchema,
@@ -92,14 +87,7 @@ export const updateMemberSchema = z.object({
     .min(2, "Name must be at least 2 characters.")
     .max(100)
     .optional(),
-  baseRole: z
-    .enum([
-      BaseRole.SUPER_ADMIN,
-      BaseRole.PRESIDENT,
-      BaseRole.COORDINATOR,
-      BaseRole.MEMBER,
-    ])
-    .optional(),
+  baseRole: z.enum([BaseRole.SUPER_ADMIN, BaseRole.MEMBER]).optional(),
   allowPersonalEmail: z.boolean().optional(),
   graduationYear: optionalGraduationYearSchema,
   batch: optionalBatchSchema,
@@ -201,13 +189,21 @@ function normalizeHandle(value: string | null | undefined): string | null {
 }
 
 export function serializeMember(user: UserWithRoles): MemberRecord {
+  const effectivePermissions = resolveEffectivePermissions(
+    user.baseRole,
+    user.userRoles.flatMap((entry) =>
+      entry.role.permissions.map((perm) => perm.permissionKey),
+    ),
+  )
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     avatarUrl: user.avatarUrl,
     baseRole: user.baseRole,
-    isAdmin: isAdminRole(user.baseRole),
+    isAdmin:
+      isAdminRole(user.baseRole) ||
+      hasFullLeadershipPermissions(effectivePermissions),
     isActive: user.isActive,
     allowPersonalEmail: user.allowPersonalEmail,
     graduationYear: user.graduationYear,
@@ -284,6 +280,15 @@ function assertRoleAssignmentAllowed(actor: AuthUser, targetRole: BaseRole) {
   }
 }
 
+function assertCanManageTargetMember(actor: AuthUser, targetRole: BaseRole) {
+  if (
+    targetRole === BaseRole.SUPER_ADMIN &&
+    actor.baseRole !== BaseRole.SUPER_ADMIN
+  ) {
+    throw new HttpError(403, "Only a Super Admin can modify a Super Admin.")
+  }
+}
+
 async function countOtherActiveAdmins(
   tx: Prisma.TransactionClient,
   excludedUserId: string,
@@ -306,8 +311,10 @@ export async function listMembers(params: {
   status?: "active" | "inactive" | "all"
 }): Promise<DirectoryResponse> {
   const prisma = requirePrismaClient()
+  const canManageRoster =
+    params.actor.isAdmin || params.actor.permissions.includes("members:manage")
 
-  const effectiveStatus = params.actor.isAdmin
+  const effectiveStatus = canManageRoster
     ? (params.status ?? "active")
     : "active"
 
@@ -350,14 +357,14 @@ export async function listMembers(params: {
         orderBy: [{ isActive: "desc" }, { name: "asc" }],
       }),
       prisma.user.count({ where: { isActive: true } }),
-      params.actor.isAdmin
+      canManageRoster
         ? prisma.user.count({ where: { isActive: false } })
         : Promise.resolve(0),
       prisma.user.count({
         where: { isActive: true, baseRole: { in: ADMIN_ROLES } },
       }),
       prisma.user.findMany({
-        where: params.actor.isAdmin ? {} : { isActive: true },
+        where: canManageRoster ? {} : { isActive: true },
         select: { graduationYear: true, batch: true },
       }),
     ])
@@ -501,12 +508,7 @@ export async function updateMember(params: {
       throw new HttpError(404, "Member not found.")
     }
 
-    if (
-      target.baseRole === BaseRole.SUPER_ADMIN &&
-      params.actor.baseRole !== BaseRole.SUPER_ADMIN
-    ) {
-      throw new HttpError(403, "Only a Super Admin can modify a Super Admin.")
-    }
+    assertCanManageTargetMember(params.actor, target.baseRole)
 
     if (params.input.baseRole !== undefined) {
       assertRoleAssignmentAllowed(params.actor, params.input.baseRole)
@@ -610,15 +612,7 @@ export async function updateMemberStatus(params: {
       throw new HttpError(400, "You cannot deactivate your own account.")
     }
 
-    if (
-      target.baseRole === BaseRole.SUPER_ADMIN &&
-      params.actor.baseRole !== BaseRole.SUPER_ADMIN
-    ) {
-      throw new HttpError(
-        403,
-        "Only a Super Admin can deactivate or reactivate a Super Admin.",
-      )
-    }
+    assertCanManageTargetMember(params.actor, target.baseRole)
 
     if (!params.isActive && isAdminRole(target.baseRole)) {
       const remainingAdmins = await countOtherActiveAdmins(tx, target.id)
@@ -662,9 +656,10 @@ function normalizeHeaderKey(header: string): string {
 }
 
 const ROLE_ALIAS_MAP: Record<string, BaseRole> = {
+  standard: BaseRole.MEMBER,
+  none: BaseRole.MEMBER,
+  user: BaseRole.MEMBER,
   member: BaseRole.MEMBER,
-  coordinator: BaseRole.COORDINATOR,
-  president: BaseRole.PRESIDENT,
   superadmin: BaseRole.SUPER_ADMIN,
 }
 

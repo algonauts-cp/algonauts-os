@@ -7,35 +7,7 @@ const STARTER_ROLES: {
   slug: string
   description: string
   permissions: PermissionKey[]
-}[] = [
-  {
-    name: "Instructor",
-    slug: "instructor",
-    description:
-      "Faculty instructor with Academy contest scheduling and leaderboard insights (no student ops access).",
-    permissions: ["academy:manage_contests"],
-  },
-  {
-    name: "Academy Lead",
-    slug: "academy-lead",
-    description:
-      "Student lead managing CP contests, Academy leaderboards, and Slack contest announcements.",
-    permissions: ["academy:manage_contests", "slack:broadcast"],
-  },
-  {
-    name: "Logistics In-charge",
-    slug: "logistics-in-charge",
-    description:
-      "Leads club store room inventory, vendor procurement, team delegation, and event logistics.",
-    permissions: [
-      "logistics:manage",
-      "team:manage_members",
-      "tasks:manage",
-      "docs:approve_lock",
-      "meetings:schedule",
-    ],
-  },
-]
+}[] = []
 
 const STARTER_DEPARTMENTS: {
   name: string

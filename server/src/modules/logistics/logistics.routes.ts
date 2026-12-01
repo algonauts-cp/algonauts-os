@@ -1,9 +1,11 @@
 import { type Request, type Response, Router } from "express"
 import { getParam, handleRouteError, sendCsvDownload } from "../../lib/route-helpers.js"
 import {
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
+import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
 import {
   approveProcurementRequest,
   cancelProcurementRequest,
@@ -36,6 +38,12 @@ import {
 export const logisticsRouter = Router()
 
 logisticsRouter.use(requireAuth)
+logisticsRouter.use(
+  requireAnyPermission(
+    WORKSPACE_PERMISSIONS.logistics,
+    "Store & Vendors workspace access required.",
+  ),
+)
 
 logisticsRouter.get("/export.csv", async (req: Request, res: Response, next) => {
   try {
@@ -209,7 +217,7 @@ logisticsRouter.post(
 
 logisticsRouter.get(
   "/options",
-  requirePermission("logistics:manage"),
+  requireAnyPermission(WORKSPACE_PERMISSIONS.logistics),
   async (_req: Request, res: Response, next) => {
     try {
       const data = await listLogisticsOptions()
@@ -222,7 +230,7 @@ logisticsRouter.get(
 
 logisticsRouter.get(
   "/vendors",
-  requirePermission("logistics:manage"),
+  requireAnyPermission(WORKSPACE_PERMISSIONS.logistics),
   async (req: Request, res: Response, next) => {
     try {
       const search =
@@ -295,7 +303,7 @@ logisticsRouter.patch(
 
 logisticsRouter.get(
   "/procurements",
-  requirePermission("logistics:manage"),
+  requireAnyPermission(WORKSPACE_PERMISSIONS.logistics),
   async (req: Request, res: Response, next) => {
     try {
       const status =

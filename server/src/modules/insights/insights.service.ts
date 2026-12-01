@@ -5,6 +5,7 @@ import { decryptSecret, encryptSecret } from "../../lib/crypto.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
+import { actorCanAccessWorkspace } from "../roles/permissions.js"
 import {
   type InsightRecommendationItem,
   type InsightRiskItem,
@@ -33,15 +34,23 @@ export const updateAiSettingSchema = z.object({
   clearStoredKey: z.boolean().optional(),
 })
 
-function canGenerateInsights(actor: AuthUser): boolean {
-  if (actor.isAdmin) return true
-  return (
-    actor.permissions.includes("events:create") ||
-    actor.permissions.includes("tasks:manage") ||
-    actor.permissions.includes("academy:manage_contests") ||
-    actor.permissions.includes("logistics:manage") ||
-    actor.permissions.includes("audit:view")
-  )
+function getAllowedInsightScopes(actor: AuthUser): InsightScope[] {
+  const scopes: InsightScope[] = []
+  if (
+    actor.isAdmin ||
+    actorCanAccessWorkspace(actor, "events") ||
+    actorCanAccessWorkspace(actor, "departments")
+  ) {
+    scopes.push(InsightScope.CLUB_PULSE)
+  }
+  if (actorCanAccessWorkspace(actor, "events")) {
+    scopes.push(InsightScope.EVENT_RETROSPECTIVE)
+  }
+  scopes.push(InsightScope.ACADEMY_COACHING)
+  if (actorCanAccessWorkspace(actor, "logistics")) {
+    scopes.push(InsightScope.STORE_FORECAST)
+  }
+  return scopes
 }
 
 async function resolveProviderConfig(actor: AuthUser) {
@@ -55,8 +64,9 @@ async function resolveProviderConfig(actor: AuthUser) {
 
   const enabled = stored ? stored.enabled : true
   const modelName = stored?.modelName ?? env.GEMINI_MODEL
+  const envKey = env.GEMINI_API_KEY?.trim() || null
   const hasStoredKey = Boolean(stored?.apiKeyEnc)
-  const hasEnvKey = Boolean(env.GEMINI_API_KEY)
+  const hasEnvKey = Boolean(envKey)
 
   let activeApiKey: string | null = null
   let activeSource: "stored" | "env" | "none" = "none"
@@ -70,31 +80,48 @@ async function resolveProviderConfig(actor: AuthUser) {
         activeApiKey = null
       }
     }
-    if (!activeApiKey && env.GEMINI_API_KEY) {
-      activeApiKey = env.GEMINI_API_KEY
+    if (!activeApiKey && envKey) {
+      activeApiKey = envKey
       activeSource = "env"
     }
   }
 
+  const allowedScopes = getAllowedInsightScopes(actor)
+  const canConfigure = actor.isAdmin
+
   return {
     enabled,
     modelName,
-    hasStoredKey,
-    hasEnvKey,
-    activeSource,
+    hasStoredKey: canConfigure ? hasStoredKey : false,
+    hasEnvKey: canConfigure ? hasEnvKey : false,
+    activeSource: canConfigure
+      ? activeSource
+      : activeApiKey
+        ? ("env" as const)
+        : ("none" as const),
     activeApiKey,
-    updatedBy: stored?.updatedBy ?? null,
-    updatedAt: stored ? stored.updatedAt.toISOString() : null,
-    canConfigure: actor.isAdmin,
-    canGenerate: canGenerateInsights(actor),
+    updatedBy: canConfigure ? (stored?.updatedBy ?? null) : null,
+    updatedAt:
+      canConfigure && stored ? stored.updatedAt.toISOString() : null,
+    canConfigure,
+    canGenerate: true,
+    canDeleteReports: actor.isAdmin,
+    allowedScopes,
   }
 }
 
 export async function getInsightsWorkspace(actor: AuthUser) {
   const prisma = requirePrismaClient()
-  const [providerConfig, reports, events] = await Promise.all([
-    resolveProviderConfig(actor),
+  const providerConfig = await resolveProviderConfig(actor)
+  const canSelectEvents = providerConfig.allowedScopes.includes(
+    InsightScope.EVENT_RETROSPECTIVE,
+  )
+
+  const [reports, events] = await Promise.all([
     prisma.aiInsightReport.findMany({
+      where: {
+        scope: { in: providerConfig.allowedScopes },
+      },
       include: {
         event: { select: { id: true, title: true, status: true } },
         createdBy: { select: { id: true, name: true, email: true } },
@@ -102,11 +129,13 @@ export async function getInsightsWorkspace(actor: AuthUser) {
       orderBy: { createdAt: "desc" },
       take: 30,
     }),
-    prisma.event.findMany({
-      select: { id: true, title: true, status: true, startsAt: true },
-      orderBy: { startsAt: "desc" },
-      take: 40,
-    }),
+    canSelectEvents
+      ? prisma.event.findMany({
+          select: { id: true, title: true, status: true, startsAt: true },
+          orderBy: { startsAt: "desc" },
+          take: 40,
+        })
+      : Promise.resolve([]),
   ])
 
   const { activeApiKey: _omitSecret, ...safeConfig } = providerConfig
@@ -212,14 +241,14 @@ export async function generateInsightReport(params: {
   actor: AuthUser
   input: z.infer<typeof generateInsightSchema>
 }) {
-  if (!canGenerateInsights(params.actor)) {
+  const providerConfig = await resolveProviderConfig(params.actor)
+  if (!providerConfig.allowedScopes.includes(params.input.scope)) {
     throw new HttpError(
       403,
-      "Officer, lead, or admin permission required to generate club insight reports.",
+      "You do not have workspace permission to generate briefings for that scope.",
     )
   }
 
-  const providerConfig = await resolveProviderConfig(params.actor)
   const localDraft = await synthesizeInsightDraft({
     scope: params.input.scope,
     eventId: params.input.eventId,

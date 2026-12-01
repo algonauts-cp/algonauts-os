@@ -120,6 +120,14 @@ export interface ResolvedMailRecipient {
 
 const EMAIL_VALIDATOR = z.string().trim().email().max(160)
 
+export function canViewClubMailer(actor: AuthUser): boolean {
+  return (
+    actor.isAdmin ||
+    actor.permissions.includes("view:mail") ||
+    actor.permissions.includes("mail:send")
+  )
+}
+
 export function canAccessClubMailer(actor: AuthUser): boolean {
   return actor.isAdmin || actor.permissions.includes("mail:send")
 }
@@ -411,8 +419,11 @@ export async function resolveAudience(
 }
 
 export async function getMailWorkspace(actor: AuthUser) {
-  if (!canAccessClubMailer(actor)) {
-    throw new HttpError(403, "Club Mailer access requires mail:send permission.")
+  if (!canViewClubMailer(actor)) {
+    throw new HttpError(
+      403,
+      "Club Mailer access requires view:mail or mail:send permission.",
+    )
   }
 
   const prisma = requirePrismaClient()

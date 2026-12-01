@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -496,34 +497,32 @@ export function DepartmentsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Operations Teams
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Departments
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Department In-charges with scoped delegation can add or remove
-            Juniors inside their own team immediately. All changes are logged.
-          </p>
-        </div>
-
-        {actor.isAdmin && (
-          <Button
-            type="button"
-            onClick={() => {
-              setEditingDept(null)
-              setFormOpen(true)
-            }}
-            className="gap-1.5"
-          >
-            <Plus className="size-4" />
-            <span>Create Department</span>
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        eyebrow="Operations Teams · Wings & In-Charges"
+        title="Departments"
+        description="Department In-charges with scoped delegation can add or remove Juniors inside their own team immediately. All changes are logged."
+        badge={
+          <Badge variant="outline" className="font-mono text-[11px]">
+            {departments.length} Wing{departments.length === 1 ? "" : "s"}
+          </Badge>
+        }
+        actions={
+          actor.isAdmin && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setEditingDept(null)
+                setFormOpen(true)
+              }}
+              className="gap-1.5"
+            >
+              <Plus className="size-3.5" />
+              <span>Create Department</span>
+            </Button>
+          )
+        }
+      />
 
       {error && (
         <div
@@ -784,7 +783,7 @@ export function DepartmentsView({
                                       </Button>
                                     ) : (
                                       <span
-                                        title="Only President or Coordinators can modify In-charges"
+                                        title="Only a Super Admin can modify In-charges"
                                         className="inline-flex size-7 items-center justify-center text-muted-foreground/50"
                                       >
                                         <Lock className="size-3.5" />

@@ -258,6 +258,7 @@ const eventInclude = {
       assets: true,
       checkins: true,
       incidents: true,
+      logisticsItems: true,
     },
   },
 } satisfies Prisma.EventInclude
@@ -287,6 +288,12 @@ function computeActorEventCapabilities(
     actor.isAdmin || actor.permissions.includes("tasks:manage") || isLeadOfEvent
   const canApproveAssets =
     actor.isAdmin || actor.permissions.includes("docs:approve_lock")
+  const canManageLogistics =
+    actor.isAdmin ||
+    canCreateEvents ||
+    isLeadOfEvent ||
+    actor.permissions.includes("logistics:manage") ||
+    actor.permissions.includes("tasks:manage")
 
   return {
     isLeadOfEvent,
@@ -295,6 +302,7 @@ function computeActorEventCapabilities(
     canDelegateRoster,
     canManageTasks,
     canApproveAssets,
+    canManageLogistics,
   }
 }
 
@@ -334,6 +342,7 @@ function formatEventRecord(event: EventWithRelations, actor: AuthUser) {
       assetCount: event._count.assets,
       checkinCount: event._count.checkins,
       incidentCount: event._count.incidents,
+      logisticsCount: event._count.logisticsItems,
     },
     rooms: event.rooms.map((room) => ({
       id: room.id,
@@ -386,6 +395,7 @@ export async function listEvents(params: {
   const prisma = requirePrismaClient()
   const hasGlobalView =
     params.actor.isAdmin ||
+    params.actor.permissions.includes("view:events") ||
     params.actor.permissions.includes("events:create") ||
     params.actor.permissions.includes("tasks:manage") ||
     params.actor.permissions.includes("docs:approve_lock")

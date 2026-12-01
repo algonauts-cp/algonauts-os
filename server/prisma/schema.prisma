@@ -338,6 +338,14 @@ enum ReimbursementStatus {
   REJECTED
 }
 
+enum EventLogisticsStatus {
+  NEEDED
+  ORDERED
+  READY
+  PACKED
+  DEPLOYED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -411,6 +419,8 @@ model User {
   recordedFinanceEntries    FinanceTransaction[]       @relation("FinanceRecordedBy")
   submittedReimbursements   ReimbursementClaim[]       @relation("ClaimantUser")
   reviewedReimbursements    ReimbursementClaim[]       @relation("ReimbursementReviewedBy")
+  assignedEventLogistics    EventLogisticsItem[]       @relation("EventLogisticsAssignee")
+  createdEventLogistics     EventLogisticsItem[]       @relation("EventLogisticsCreatedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -853,6 +863,7 @@ model Event {
   checkins         EventCheckin[]
   runsheetItems    EventRunsheetItem[]
   incidents        EventIncident[]
+  logisticsItems   EventLogisticsItem[]
   insightReports   AiInsightReport[]
   forms               ClubForm[]
   mailDispatches      MailDispatchLog[]
@@ -885,8 +896,9 @@ model EventRoom {
   assignedCrew  EventRosterMember[]
   tasks         EventTask[]
   checkins      EventCheckin[]
-  runsheetItems EventRunsheetItem[]
-  incidents     EventIncident[]
+  runsheetItems  EventRunsheetItem[]
+  incidents      EventIncident[]
+  logisticsItems EventLogisticsItem[]
 
   @@unique([eventId, roomCode])
   @@index([eventId, floorLabel, gridRow, gridCol])
@@ -993,6 +1005,31 @@ model EventAsset {
   updatedAt        DateTime       @updatedAt
 
   @@index([eventId, stage, assetType])
+}
+
+model EventLogisticsItem {
+  id                   String               @id @default(cuid())
+  eventId              String
+  event                Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  itemName             String
+  category             String               @default("General")
+  requiredQty          Int
+  securedQty           Int                  @default(0)
+  unitLabel            String               @default("pcs")
+  status               EventLogisticsStatus @default(NEEDED)
+  estimatedUnitCostInr Int?
+  assignedRoomId       String?
+  assignedRoom         EventRoom?           @relation(fields: [assignedRoomId], references: [id], onDelete: SetNull)
+  assigneeUserId       String?
+  assignee             User?                @relation("EventLogisticsAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
+  notes                String?
+  createdByUserId      String?
+  createdBy            User?                @relation("EventLogisticsCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@index([eventId, status])
+  @@index([assignedRoomId])
 }
 
 model EventCheckin {

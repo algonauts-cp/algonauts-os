@@ -671,7 +671,7 @@ export function CampusBlueprintMap({
           viewBox="0 0 1120 384"
           role="img"
           aria-label={`NST ${activeFloor} Architectural Floor Plan`}
-          className="w-full min-w-[780px] rounded-xl border border-border bg-background select-none"
+          className="w-full min-w-[780px] rounded-xl border border-border bg-background bg-dot-grid select-none dark:bg-[#0b0b0e]"
         >
           <rect
             x={136}

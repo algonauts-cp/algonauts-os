@@ -80,7 +80,7 @@ export function ActionInboxMenu({
             className="fixed inset-0 z-20"
             onClick={() => setOpen(false)}
           />
-          <div className="fixed right-4 top-16 z-30 w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-border bg-card shadow-lg sm:absolute sm:right-0 sm:top-10 sm:w-96">
+          <div className="fixed right-4 top-16 z-30 w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-border bg-popover shadow-2xl dark:border-white/[0.1] sm:absolute sm:right-0 sm:top-10 sm:w-96">
             <div className="flex items-center justify-between border-b border-border/80 px-3.5 py-2.5">
               <div>
                 <div className="text-xs font-semibold">Action Inbox</div>

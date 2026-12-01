@@ -16,6 +16,7 @@
     "start": "npm run start --workspace=server",
     "lint": "npm run lint --workspace=client && npm run lint --workspace=server",
     "typecheck": "npm run typecheck --workspace=client && npm run typecheck --workspace=server",
+    "test": "npm test --workspace=server",
     "db:generate": "npm run db:generate --workspace=server",
     "db:migrate": "npm run db:migrate --workspace=server",
     "db:deploy": "npm run db:deploy --workspace=server",

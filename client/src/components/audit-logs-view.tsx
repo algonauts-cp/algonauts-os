@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { PageHeader } from "@/components/ui/page-header"
 import {
   Select,
   SelectContent,
@@ -66,15 +67,27 @@ function summarizeMetadata(metadata: Record<string, unknown> | null): string {
 export function AuditLogsView() {
   const [category, setCategory] = useState("all")
   const [search, setSearch] = useState("")
-  const [refreshTick, setRefreshTick] = useState(0)
   const [logs, setLogs] = useState<AuditLogRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const reload = useCallback(() => {
-    setRefreshTick((t) => t + 1)
-  }, [])
+  const reload = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      const res = await listAuditLogs({ category, search, limit: 80 })
+      setLogs(res.logs)
+      setError(null)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to load audit logs.",
+      )
+    } finally {
+      setLoading(false)
+      setIsRefreshing(false)
+    }
+  }, [category, search])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -99,55 +112,60 @@ export function AuditLogsView() {
     return () => {
       controller.abort()
     }
-  }, [category, refreshTick, search])
+  }, [category, search])
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-            Governance
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            Audit Log
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={exporting}
-            onClick={() => {
-              setExporting(true)
-              void downloadAuditLogsCsv({ category, search })
-                .catch((err) => {
-                  setError(
-                    err instanceof ApiError
-                      ? err.message
-                      : "Audit log CSV export failed.",
-                  )
-                })
-                .finally(() => setExporting(false))
-            }}
-            className="gap-1.5 font-mono text-xs"
-          >
-            <Download className="size-3.5" />
-            <span>{exporting ? "Exporting..." : "Export CSV"}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={reload}
-            className="gap-1.5 font-mono text-xs"
-          >
-            <RefreshCw className="size-3.5" />
-            <span>Refresh</span>
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Governance · Security Trail"
+        liveDot
+        title="Audit Log"
+        description="Immutable ledger of RBAC updates, Slack pings, mailer settings, finance payouts, and member roster mutations."
+        badge={
+          <Badge variant="outline" className="font-mono text-[11px]">
+            {logs.length} Event{logs.length === 1 ? "" : "s"}
+          </Badge>
+        }
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={exporting}
+              onClick={() => {
+                setExporting(true)
+                void downloadAuditLogsCsv({ category, search })
+                  .catch((err) => {
+                    setError(
+                      err instanceof ApiError
+                        ? err.message
+                        : "Audit log CSV export failed.",
+                    )
+                  })
+                  .finally(() => setExporting(false))
+              }}
+              className="gap-1.5 font-mono text-xs"
+            >
+              <Download className="size-3.5" />
+              <span>{exporting ? "Exporting..." : "Export CSV"}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              onClick={() => void reload()}
+              className="gap-1.5 font-mono text-xs"
+            >
+              <RefreshCw
+                className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              />
+              <span>{isRefreshing ? "Refreshing" : "Refresh"}</span>
+            </Button>
+          </>
+        }
+      />
 
       <Card>
         <CardHeader className="border-b border-border/70 pb-4">

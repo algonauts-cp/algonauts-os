@@ -227,6 +227,7 @@ async function loadExecutionAuthContext(params: {
 
   const canViewWorkspace =
     canReportIncident ||
+    params.actor.permissions.includes("view:events") ||
     event.status === EventStatus.READY ||
     event.status === EventStatus.LIVE ||
     event.status === EventStatus.COMPLETED

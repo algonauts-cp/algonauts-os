@@ -11,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { LivePulseDot } from "@/components/ui/page-header"
 import { getHealth, type HealthResponse } from "@/lib/api"
 
 type HealthState =
@@ -40,7 +41,7 @@ async function fetchHealthState(signal?: AbortSignal): Promise<HealthState> {
     }
     return {
       kind: "unreachable",
-      error: "Backend server did not respond on /api/health.",
+      error: "Backend server did not respond on /api/health/system.",
     }
   }
 }
@@ -91,7 +92,7 @@ export function SystemHealthCard() {
     health.kind === "checking"
       ? { label: "Checking", variant: "secondary" as const }
       : health.kind === "ready"
-        ? { label: "Online", variant: "default" as const }
+        ? { label: "Online", variant: "emerald" as const }
         : { label: "Unreachable", variant: "destructive" as const }
 
   const dbStatus = health.kind === "ready" ? health.data.database.status : null
@@ -102,21 +103,33 @@ export function SystemHealthCard() {
       : health.kind === "unreachable"
         ? { label: "Unknown", variant: "outline" as const }
         : dbStatus === "connected"
-          ? { label: "Connected", variant: "default" as const }
+          ? { label: "Connected", variant: "emerald" as const }
           : dbStatus === "not_configured"
-            ? { label: "Not configured", variant: "outline" as const }
+            ? { label: "Not configured", variant: "amber" as const }
             : { label: "Error", variant: "destructive" as const }
+
+  const dbLatency =
+    health.kind === "ready" && typeof health.data.database.latencyMs === "number"
+      ? health.data.database.latencyMs
+      : null
 
   return (
     <Card>
       <CardHeader className="border-b border-border/70 pb-4">
-        <CardTitle className="flex items-center gap-2 text-sm font-medium">
-          <Activity className="size-4 text-muted-foreground" />
-          System Health
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Express API and Neon PostgreSQL connectivity status.
-        </CardDescription>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle className="flex items-center gap-2 text-sm font-medium">
+              <Activity className="size-4 text-emerald-500" />
+              System Telemetry
+            </CardTitle>
+            <Badge variant="amber" className="font-mono text-[10px]">
+              SUPER ADMIN
+            </Badge>
+          </div>
+          <CardDescription className="text-xs">
+            Express API and Neon PostgreSQL connectivity diagnostics.
+          </CardDescription>
+        </div>
         <CardAction>
           <Button
             type="button"
@@ -134,57 +147,74 @@ export function SystemHealthCard() {
         </CardAction>
       </CardHeader>
 
-      <CardContent className="divide-y divide-border/70 px-0">
-        <div className="flex items-center justify-between px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <Server className="size-4 text-muted-foreground" />
-            <div>
-              <p className="text-sm font-medium leading-none">Express API</p>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">
+      <CardContent className="space-y-2.5 pt-4">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3.5 py-3 dark:bg-white/[0.02]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {health.kind === "ready" ? (
+              <LivePulseDot />
+            ) : (
+              <Server className="size-4 text-muted-foreground shrink-0" />
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-medium leading-none">
+                Express API Core
+              </p>
+              <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
                 {health.kind === "ready"
                   ? `env: ${health.data.environment}`
-                  : "endpoint: /api/health"}
+                  : "endpoint: /api/health/system"}
               </p>
             </div>
           </div>
-          <Badge variant={apiBadge.variant} className="font-mono">
+          <Badge variant={apiBadge.variant} className="font-mono text-[10px]">
             {apiBadge.label}
           </Badge>
         </div>
 
-        <div className="flex items-center justify-between px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <Database className="size-4 text-muted-foreground" />
-            <div>
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3.5 py-3 dark:bg-white/[0.02]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {dbStatus === "connected" ? (
+              <LivePulseDot />
+            ) : (
+              <Database className="size-4 text-muted-foreground shrink-0" />
+            )}
+            <div className="min-w-0">
               <p className="text-sm font-medium leading-none">
                 Neon PostgreSQL
               </p>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">
+              <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
                 {health.kind === "ready" &&
-                health.data.database.status === "connected" &&
-                typeof health.data.database.latencyMs === "number"
-                  ? `round-trip: ${health.data.database.latencyMs}ms`
+                dbStatus === "connected" &&
+                dbLatency !== null
+                  ? `round-trip: ${dbLatency}ms · pooled`
                   : health.kind === "ready" && health.data.database.message
                     ? health.data.database.message
                     : "Prisma ORM · pooled connection"}
               </p>
             </div>
           </div>
-          <Badge variant={dbBadge.variant} className="font-mono">
-            {dbBadge.label}
-          </Badge>
+          <div className="flex items-center gap-2 shrink-0">
+            {dbLatency !== null && (
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {dbLatency}ms
+              </span>
+            )}
+            <Badge variant={dbBadge.variant} className="font-mono text-[10px]">
+              {dbBadge.label}
+            </Badge>
+          </div>
         </div>
       </CardContent>
 
-      <CardFooter className="justify-between border-t border-border/70 py-3 font-mono text-[11px] text-muted-foreground">
-        <span>
+      <CardFooter className="justify-between py-3 font-mono text-[11px] text-muted-foreground">
+        <span className="truncate">
           {health.kind === "ready"
-            ? `checked ${formatTimestamp(health.data.timestamp)}`
+            ? `Checked ${formatTimestamp(health.data.timestamp)}`
             : health.kind === "unreachable"
               ? health.error
-              : "contacting /api/health..."}
+              : "Contacting /api/health/system..."}
         </span>
-        <span>v0.2 · auth</span>
+        <span className="shrink-0">rbac-protected</span>
       </CardFooter>
     </Card>
   )

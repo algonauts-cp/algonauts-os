@@ -1,6 +1,15 @@
 import "dotenv/config"
 import { z } from "zod"
 
+const emptyAsUndefined = (val: unknown) =>
+  typeof val === "string" && val.trim() === "" ? undefined : val
+
+const optionalTrimmed = (min = 1) =>
+  z.preprocess(emptyAsUndefined, z.string().trim().min(min).optional())
+
+const optionalUrl = () =>
+  z.preprocess(emptyAsUndefined, z.string().trim().url().optional())
+
 const envSchema = z
   .object({
     NODE_ENV: z
@@ -8,12 +17,12 @@ const envSchema = z
       .default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     CLIENT_ORIGIN: z.string().url().default("http://localhost:5173"),
-    DATABASE_URL: z.string().trim().min(1).optional(),
-    DIRECT_URL: z.string().trim().min(1).optional(),
-    GOOGLE_CLIENT_ID: z.string().trim().min(1).optional(),
-    GOOGLE_CLIENT_SECRET: z.string().trim().min(1).optional(),
-    GOOGLE_OAUTH_REDIRECT_URI: z.string().url().optional(),
-    GMAIL_OAUTH_REDIRECT_URI: z.string().url().optional(),
+    DATABASE_URL: optionalTrimmed(1),
+    DIRECT_URL: optionalTrimmed(1),
+    GOOGLE_CLIENT_ID: optionalTrimmed(1),
+    GOOGLE_CLIENT_SECRET: optionalTrimmed(1),
+    GOOGLE_OAUTH_REDIRECT_URI: optionalUrl(),
+    GMAIL_OAUTH_REDIRECT_URI: optionalUrl(),
     GOOGLE_CALENDAR_CLUB_EMAIL: z
       .string()
       .trim()
@@ -27,10 +36,13 @@ const envSchema = z
       .default("adypu.edu.in")
       .transform((domain) => domain.replace(/^@+/, "").toLowerCase()),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
-    APP_ENCRYPTION_KEY: z.string().trim().min(16).optional(),
-    CRON_SECRET: z.string().trim().min(12).optional(),
-    GEMINI_API_KEY: z.string().trim().min(1).optional(),
-    GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
+    APP_ENCRYPTION_KEY: optionalTrimmed(16),
+    CRON_SECRET: optionalTrimmed(12),
+    GEMINI_API_KEY: optionalTrimmed(1),
+    GEMINI_MODEL: z.preprocess(
+      emptyAsUndefined,
+      z.string().trim().min(1).default("gemini-2.5-flash"),
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && !data.DATABASE_URL) {

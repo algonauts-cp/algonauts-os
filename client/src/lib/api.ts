@@ -1,4 +1,4 @@
-export type BaseRole = "SUPER_ADMIN" | "PRESIDENT" | "COORDINATOR" | "MEMBER"
+export type BaseRole = "SUPER_ADMIN" | "MEMBER"
 export type DepartmentMemberRole = "IN_CHARGE" | "JUNIOR"
 export type SlackWorkspaceKind = "CLUB" | "YEAR_BATCH"
 export type SlackDispatchKind = "BROADCAST" | "DIRECT_PING" | "AUDIT_ALERT"
@@ -367,6 +367,7 @@ async function apiFetch<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const response = await fetch(path, {
+    cache: "no-store",
     credentials: "include",
     headers: {
       Accept: "application/json",
@@ -432,7 +433,8 @@ export async function logout(): Promise<void> {
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  const response = await fetch("/api/health", {
+  const response = await fetch("/api/health/system", {
+    cache: "no-store",
     signal,
     credentials: "include",
     headers: { Accept: "application/json" },
@@ -1924,6 +1926,7 @@ export interface EventRecord {
     canDelegateRoster: boolean
     canManageTasks: boolean
     canApproveAssets: boolean
+    canManageLogistics: boolean
   }
   stats: {
     roomCount: number
@@ -1933,6 +1936,7 @@ export interface EventRecord {
     leadCount: number
     taskCount: number
     assetCount: number
+    logisticsCount: number
     checkinCount: number
     incidentCount: number
   }
@@ -2776,6 +2780,8 @@ export interface AiProviderConfig {
   updatedAt: string | null
   canConfigure: boolean
   canGenerate: boolean
+  canDeleteReports: boolean
+  allowedScopes: InsightScope[]
 }
 
 export interface AiInsightRisk {
@@ -3671,5 +3677,186 @@ export async function downloadFinanceCsv(
     type === "claims"
       ? "algonauts-reimbursement-claims.csv"
       : "algonauts-finance-ledger.csv",
+  )
+}
+
+export type EventLogisticsStatus =
+  | "NEEDED"
+  | "ORDERED"
+  | "READY"
+  | "PACKED"
+  | "DEPLOYED"
+
+export interface EventLogisticsItemRecord {
+  id: string
+  eventId: string
+  itemName: string
+  category: string
+  requiredQty: number
+  securedQty: number
+  unitLabel: string
+  status: EventLogisticsStatus
+  estimatedUnitCostInr: number | null
+  totalEstimatedCostInr: number | null
+  assignedRoom: {
+    id: string
+    roomCode: string
+    name: string
+    floorLabel: string
+  } | null
+  assignee: {
+    id: string
+    name: string
+    email: string
+  } | null
+  notes: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EventLogisticsWorkspace {
+  eventId: string
+  eventSlug: string
+  eventTitle: string
+  canManage: boolean
+  summary: {
+    totalItems: number
+    totalRequiredQty: number
+    totalSecuredQty: number
+    readyOrDeployedCount: number
+    deficitCount: number
+    totalEstimatedCostInr: number
+  }
+  items: EventLogisticsItemRecord[]
+}
+
+export interface EventLogisticsCsvPreviewRow {
+  rowNumber: number
+  itemName: string
+  category: string
+  requiredQty: number
+  securedQty: number
+  unitLabel: string
+  status: EventLogisticsStatus
+  estimatedUnitCostInr: number | null
+  roomCode: string | null
+  assignedRoomId: string | null
+  notes: string | null
+  valid: boolean
+  reason?: string
+}
+
+export interface EventLogisticsCsvPreviewResult {
+  summary: {
+    totalRows: number
+    validCount: number
+    invalidCount: number
+  }
+  rows: EventLogisticsCsvPreviewRow[]
+}
+
+export interface EventLogisticsItemInput {
+  itemName: string
+  category: string
+  requiredQty: number
+  securedQty: number
+  unitLabel: string
+  status: EventLogisticsStatus
+  estimatedUnitCostInr?: number | null
+  assignedRoomId?: string | null
+  assigneeUserId?: string | null
+  notes?: string | null
+}
+
+export async function getEventLogisticsWorkspace(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventLogisticsWorkspace> {
+  return apiFetch<EventLogisticsWorkspace>(
+    `/api/events/${eventId}/logistics`,
+    { signal },
+  )
+}
+
+export async function createEventLogisticsItem(
+  eventId: string,
+  input: EventLogisticsItemInput,
+): Promise<EventLogisticsWorkspace> {
+  return apiFetch<EventLogisticsWorkspace>(`/api/events/${eventId}/logistics`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateEventLogisticsItem(
+  eventId: string,
+  itemId: string,
+  input: Partial<EventLogisticsItemInput>,
+): Promise<EventLogisticsWorkspace> {
+  return apiFetch<EventLogisticsWorkspace>(
+    `/api/events/${eventId}/logistics/${itemId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteEventLogisticsItem(
+  eventId: string,
+  itemId: string,
+): Promise<EventLogisticsWorkspace> {
+  return apiFetch<EventLogisticsWorkspace>(
+    `/api/events/${eventId}/logistics/${itemId}`,
+    {
+      method: "DELETE",
+    },
+  )
+}
+
+export async function previewEventLogisticsCsv(
+  eventId: string,
+  csvText: string,
+): Promise<EventLogisticsCsvPreviewResult> {
+  return apiFetch<EventLogisticsCsvPreviewResult>(
+    `/api/events/${eventId}/logistics/import/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({ csvText }),
+    },
+  )
+}
+
+export async function commitEventLogisticsCsv(
+  eventId: string,
+  csvText: string,
+): Promise<{
+  createdCount: number
+  skippedCount: number
+  workspace: EventLogisticsWorkspace
+}> {
+  return apiFetch<{
+    createdCount: number
+    skippedCount: number
+    workspace: EventLogisticsWorkspace
+  }>(`/api/events/${eventId}/logistics/import/commit`, {
+    method: "POST",
+    body: JSON.stringify({ csvText }),
+  })
+}
+
+export async function downloadEventLogisticsCsv(
+  eventId: string,
+  eventTitle: string,
+): Promise<void> {
+  const slug =
+    eventTitle
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || eventId
+  return downloadCsvEndpoint(
+    `/api/events/${eventId}/logistics/export.csv`,
+    `${slug}-logistics.csv`,
   )
 }

@@ -12,6 +12,7 @@ import {
 } from "../../generated/prisma/client.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
+import { actorCanAccessWorkspace } from "../roles/permissions.js"
 
 export type InboxItemKind =
   | "TASK_ASSIGNED"
@@ -55,6 +56,9 @@ export async function getActionInboxForUser(actor: AuthUser) {
   const sevenDaysAhead = new Date(now.getTime() + 7 * 86400_000)
   const sevenDaysAgo = new Date(now.getTime() - 7 * 86400_000)
 
+  const canViewEvents = actorCanAccessWorkspace(actor, "events")
+  const canViewLogistics = actorCanAccessWorkspace(actor, "logistics")
+  const canViewMeetings = actorCanAccessWorkspace(actor, "meetings")
   const canManageLogistics =
     actor.isAdmin || actor.permissions.includes("logistics:manage")
   const canManageFinance =
@@ -69,62 +73,68 @@ export async function getActionInboxForUser(actor: AuthUser) {
     pendingMeetings,
     recentPings,
   ] = await Promise.all([
-    prisma.eventTask.findMany({
-      where: {
-        status: { not: WorkflowTaskStatus.VERIFIED },
-        event: {
-          status: {
-            in: [
-              EventStatus.DRAFT,
-              EventStatus.PLANNING,
-              EventStatus.READY,
-              EventStatus.LIVE,
+    canViewEvents
+      ? prisma.eventTask.findMany({
+          where: {
+            status: { not: WorkflowTaskStatus.VERIFIED },
+            event: {
+              status: {
+                in: [
+                  EventStatus.DRAFT,
+                  EventStatus.PLANNING,
+                  EventStatus.READY,
+                  EventStatus.LIVE,
+                ],
+              },
+            },
+            OR: [{ ownerUserId: actor.id }, { backupUserId: actor.id }],
+          },
+          include: {
+            event: { select: { id: true, title: true } },
+            dependencies: {
+              include: {
+                dependsOn: { select: { status: true } },
+              },
+            },
+          },
+          orderBy: [{ dueAt: "asc" }, { updatedAt: "desc" }],
+          take: 15,
+        })
+      : Promise.resolve([]),
+    canViewEvents
+      ? prisma.eventIncident.findMany({
+          where: {
+            status: { not: IncidentStatus.RESOLVED },
+            OR: [
+              { assignedToUserId: actor.id },
+              {
+                severity: IncidentSeverity.CRITICAL,
+                event: { leadUserId: actor.id },
+              },
             ],
           },
-        },
-        OR: [{ ownerUserId: actor.id }, { backupUserId: actor.id }],
-      },
-      include: {
-        event: { select: { id: true, title: true } },
-        dependencies: {
           include: {
-            dependsOn: { select: { status: true } },
+            event: { select: { id: true, title: true } },
+            room: { select: { roomCode: true } },
           },
-        },
-      },
-      orderBy: [{ dueAt: "asc" }, { updatedAt: "desc" }],
-      take: 15,
-    }),
-    prisma.eventIncident.findMany({
-      where: {
-        status: { not: IncidentStatus.RESOLVED },
-        OR: [
-          { assignedToUserId: actor.id },
-          {
-            severity: IncidentSeverity.CRITICAL,
-            event: { leadUserId: actor.id },
+          orderBy: [{ severity: "desc" }, { createdAt: "desc" }],
+          take: 10,
+        })
+      : Promise.resolve([]),
+    canViewLogistics
+      ? prisma.inventoryCheckout.findMany({
+          where: {
+            custodianUserId: actor.id,
+            status: CheckoutStatus.CHECKED_OUT,
+            dueAt: { lt: now },
           },
-        ],
-      },
-      include: {
-        event: { select: { id: true, title: true } },
-        room: { select: { roomCode: true } },
-      },
-      orderBy: [{ severity: "desc" }, { createdAt: "desc" }],
-      take: 10,
-    }),
-    prisma.inventoryCheckout.findMany({
-      where: {
-        custodianUserId: actor.id,
-        status: CheckoutStatus.CHECKED_OUT,
-        dueAt: { lt: now },
-      },
-      include: {
-        item: { select: { name: true } },
-      },
-      orderBy: { dueAt: "asc" },
-      take: 10,
-    }),
+          include: {
+            item: { select: { name: true } },
+          },
+          orderBy: { dueAt: "asc" },
+          take: 10,
+        })
+      : Promise.resolve([]),
     canManageLogistics
       ? prisma.inventoryCheckout.count({
           where: {
@@ -138,21 +148,23 @@ export async function getActionInboxForUser(actor: AuthUser) {
           where: { status: ReimbursementStatus.SUBMITTED },
         })
       : Promise.resolve(0),
-    prisma.meetingAttendee.findMany({
-      where: {
-        userId: actor.id,
-        rsvpStatus: MeetingRsvpStatus.INVITED,
-        meeting: {
-          status: MeetingStatus.SCHEDULED,
-          startsAt: { gte: now, lte: sevenDaysAhead },
-        },
-      },
-      include: {
-        meeting: { select: { id: true, title: true, startsAt: true } },
-      },
-      orderBy: { meeting: { startsAt: "asc" } },
-      take: 8,
-    }),
+    canViewMeetings
+      ? prisma.meetingAttendee.findMany({
+          where: {
+            userId: actor.id,
+            rsvpStatus: MeetingRsvpStatus.INVITED,
+            meeting: {
+              status: MeetingStatus.SCHEDULED,
+              startsAt: { gte: now, lte: sevenDaysAhead },
+            },
+          },
+          include: {
+            meeting: { select: { id: true, title: true, startsAt: true } },
+          },
+          orderBy: { meeting: { startsAt: "asc" } },
+          take: 8,
+        })
+      : Promise.resolve([]),
     prisma.slackDispatchLog.findMany({
       where: {
         kind: SlackDispatchKind.DIRECT_PING,

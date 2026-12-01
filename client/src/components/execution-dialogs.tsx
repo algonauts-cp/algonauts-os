@@ -950,7 +950,7 @@ function IncidentForm({
             className="size-3.5 accent-foreground"
           />
           <span>
-            Escalate immediately to Coordinator Slack channels
+            Escalate immediately to Admin Audit Slack channels
           </span>
         </label>
       )}

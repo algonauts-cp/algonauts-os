@@ -3,9 +3,10 @@ import { BaseRole, type Prisma } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import { slugifyLabel } from "../../lib/slug.js"
-import type { AuthUser } from "../auth/auth.service.js"
+import { type AuthUser, isAdminRole } from "../auth/auth.service.js"
 import {
-  isAssignablePermission,
+  isAdminOnlyPermission,
+  isValidPermissionKey,
   PERMISSION_CATALOG,
   type PermissionKey,
 } from "./permissions.js"
@@ -15,11 +16,11 @@ const rolePermissionsInputSchema = z
   .default([])
   .superRefine((keys, ctx) => {
     for (let i = 0; i < keys.length; i += 1) {
-      if (!isAssignablePermission(keys[i])) {
+      if (!isValidPermissionKey(keys[i])) {
         ctx.addIssue({
           code: "custom",
           path: [i],
-          message: `Permission "${keys[i]}" cannot be assigned to custom roles.`,
+          message: `Unknown permission "${keys[i]}".`,
         })
       }
     }
@@ -91,7 +92,7 @@ function serializeRole(role: RoleWithCounts): RoleRecord {
     description: role.description,
     permissions: role.permissions
       .map((item) => item.permissionKey)
-      .filter(isAssignablePermission),
+      .filter(isValidPermissionKey),
     memberCount: role._count.userRoles,
     createdAt: role.createdAt.toISOString(),
     updatedAt: role.updatedAt.toISOString(),
@@ -110,8 +111,36 @@ function normalizeDescription(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
-function dedupePermissions(keys: string[]): PermissionKey[] {
-  return Array.from(new Set(keys)).filter(isAssignablePermission).sort()
+function dedupeAndAuthorizePermissions(
+  actor: AuthUser,
+  keys: string[],
+): PermissionKey[] {
+  const deduped = Array.from(new Set(keys)).filter(isValidPermissionKey).sort()
+  if (
+    actor.baseRole !== BaseRole.SUPER_ADMIN &&
+    deduped.some((key) => isAdminOnlyPermission(key))
+  ) {
+    throw new HttpError(
+      403,
+      "Only a Super Admin can grant top-governance permissions (Manage Members / Manage Roles).",
+    )
+  }
+  return deduped
+}
+
+function assertActorCanMutateRole(
+  actor: AuthUser,
+  permissions: { permissionKey: string }[],
+) {
+  if (
+    actor.baseRole !== BaseRole.SUPER_ADMIN &&
+    permissions.some((p) => isAdminOnlyPermission(p.permissionKey))
+  ) {
+    throw new HttpError(
+      403,
+      "Only a Super Admin can modify or delete a role carrying Super Admin governance permissions.",
+    )
+  }
 }
 
 export async function listRoles() {
@@ -140,7 +169,10 @@ export async function createRole(params: {
     )
   }
 
-  const permissions = dedupePermissions(params.input.permissions)
+  const permissions = dedupeAndAuthorizePermissions(
+    params.actor,
+    params.input.permissions,
+  )
   const prisma = requirePrismaClient()
 
   const conflict = await prisma.role.findFirst({
@@ -201,6 +233,8 @@ export async function updateRole(params: {
       throw new HttpError(404, "Role not found.")
     }
 
+    assertActorCanMutateRole(params.actor, existing.permissions)
+
     let nextName = existing.name
     let nextSlug = existing.slug
 
@@ -230,7 +264,7 @@ export async function updateRole(params: {
 
     const nextPermissions =
       params.input.permissions !== undefined
-        ? dedupePermissions(params.input.permissions)
+        ? dedupeAndAuthorizePermissions(params.actor, params.input.permissions)
         : undefined
 
     if (nextPermissions !== undefined) {
@@ -284,11 +318,16 @@ export async function deleteRole(params: {
   await prisma.$transaction(async (tx) => {
     const existing = await tx.role.findUnique({
       where: { id: params.roleId },
-      include: { _count: { select: { userRoles: true } } },
+      include: {
+        _count: { select: { userRoles: true } },
+        permissions: { select: { permissionKey: true } },
+      },
     })
     if (!existing) {
       throw new HttpError(404, "Role not found.")
     }
+
+    assertActorCanMutateRole(params.actor, existing.permissions)
 
     await tx.role.delete({ where: { id: existing.id } })
 
@@ -320,7 +359,14 @@ export async function assignRolesToMember(params: {
       include: {
         userRoles: {
           include: {
-            role: { select: { id: true, name: true, slug: true } },
+            role: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                permissions: { select: { permissionKey: true } },
+              },
+            },
           },
         },
       },
@@ -340,11 +386,23 @@ export async function assignRolesToMember(params: {
       )
     }
 
+    if (!params.actor.isAdmin && isAdminRole(targetUser.baseRole)) {
+      throw new HttpError(
+        403,
+        "Only a Super Admin can modify roles for a Super Admin account.",
+      )
+    }
+
     const validRoles =
       uniqueRoleIds.length > 0
         ? await tx.role.findMany({
             where: { id: { in: uniqueRoleIds } },
-            select: { id: true, name: true, slug: true },
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              permissions: { select: { permissionKey: true } },
+            },
             orderBy: { name: "asc" },
           })
         : []
@@ -360,6 +418,25 @@ export async function assignRolesToMember(params: {
       (ur) => !nextIds.has(ur.roleId),
     )
     const toAdd = validRoles.filter((role) => !previousIds.has(role.id))
+
+    if (params.actor.baseRole !== BaseRole.SUPER_ADMIN) {
+      const touchesGovernanceRole =
+        toAdd.some((role) =>
+          role.permissions.some((p) => isAdminOnlyPermission(p.permissionKey)),
+        ) ||
+        toRemove.some((ur) =>
+          ur.role.permissions.some((p) =>
+            isAdminOnlyPermission(p.permissionKey),
+          ),
+        )
+
+      if (touchesGovernanceRole) {
+        throw new HttpError(
+          403,
+          "Only a Super Admin can assign or revoke roles with Manage Members or Manage Roles permissions.",
+        )
+      }
+    }
 
     if (toRemove.length > 0) {
       await tx.userRole.deleteMany({
@@ -393,7 +470,7 @@ export async function assignRolesToMember(params: {
       },
     })
 
-    return validRoles
+    return validRoles.map(({ id, slug, name }) => ({ id, slug, name }))
   })
 
   return result

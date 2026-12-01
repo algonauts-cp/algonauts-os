@@ -327,6 +327,7 @@ async function loadEventAuthContext(params: {
   const canViewWorkspace =
     canManageTasks ||
     canManageAssets ||
+    params.actor.permissions.includes("view:events") ||
     inRoster ||
     event.status === EventStatus.READY ||
     event.status === EventStatus.LIVE ||

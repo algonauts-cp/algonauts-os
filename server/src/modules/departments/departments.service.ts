@@ -201,12 +201,14 @@ export async function listDepartments(
 
   const where: Prisma.DepartmentWhereInput = actor.isAdmin
     ? {}
-    : {
-        isActive: true,
-        members: {
-          some: { userId: actor.id },
-        },
-      }
+    : actor.permissions.includes("view:departments")
+      ? { isActive: true }
+      : {
+          isActive: true,
+          members: {
+            some: { userId: actor.id },
+          },
+        }
 
   const rows = await prisma.department.findMany({
     where,
@@ -430,7 +432,7 @@ export async function addDepartmentMember(params: {
     ) {
       throw new HttpError(
         403,
-        "Only President or Coordinators can appoint a department In-charge.",
+        "Only a Super Admin can appoint a department In-charge.",
       )
     }
 
@@ -604,7 +606,7 @@ export async function removeDepartmentMember(params: {
     ) {
       throw new HttpError(
         403,
-        "Only President or Coordinators can remove a department In-charge.",
+        "Only a Super Admin can remove a department In-charge.",
       )
     }
 
