@@ -106,6 +106,7 @@ export const manualIdentitySchema = z.object({
 
 export const directPingSchema = z.object({
   targetUserId: z.string().trim().min(1),
+  workspaceId: z.string().trim().optional().nullable(),
   message: z.string().trim().min(1, "Message cannot be empty.").max(1000),
   linkUrl: optionalUrlSchema,
 })
@@ -750,6 +751,56 @@ export async function upsertManualSlackIdentity(params: {
   return identity
 }
 
+export async function listSlackPingTargets() {
+  const prisma = requirePrismaClient()
+  const members = await prisma.user.findMany({
+    where: { isActive: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      graduationYear: true,
+      batch: true,
+      slackIdentities: {
+        where: { workspace: { isActive: true } },
+        select: {
+          id: true,
+          workspaceId: true,
+          slackUserId: true,
+          slackHandle: true,
+          workspace: {
+            select: {
+              name: true,
+              kind: true,
+              botTokenEnc: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: { name: "asc" },
+  })
+
+  return {
+    targets: members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      email: m.email,
+      graduationYear: m.graduationYear,
+      batch: m.batch,
+      slackIdentities: m.slackIdentities.map((idRow) => ({
+        id: idRow.id,
+        workspaceId: idRow.workspaceId,
+        workspaceName: idRow.workspace.name,
+        workspaceKind: idRow.workspace.kind,
+        slackUserId: idRow.slackUserId,
+        slackHandle: idRow.slackHandle,
+        canDm: Boolean(idRow.workspace.botTokenEnc),
+      })),
+    })),
+  }
+}
+
 export async function sendDirectSlackPing(params: {
   actor: AuthUser
   input: z.infer<typeof directPingSchema>
@@ -780,11 +831,17 @@ export async function sendDirectSlackPing(params: {
       return a.workspace.kind === SlackWorkspaceKind.CLUB ? -1 : 1
     })
 
-  const chosen = dmIdentities[0]
+  const chosenWorkspaceId = params.input.workspaceId?.trim() || null
+  const chosen = chosenWorkspaceId
+    ? dmIdentities.find((item) => item.workspaceId === chosenWorkspaceId)
+    : dmIdentities[0]
+
   if (!chosen) {
     throw new HttpError(
       422,
-      `No DM-capable Slack workspace is linked for ${targetUser.name}. Sync Slack identities or configure a Bot Token first.`,
+      chosenWorkspaceId
+        ? `${targetUser.name} is not linked to that DM-capable Slack workspace.`
+        : `No DM-capable Slack workspace is linked for ${targetUser.name}. Sync Slack identities or configure a Bot Token first.`,
     )
   }
 

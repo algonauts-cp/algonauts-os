@@ -117,7 +117,17 @@ function formatEventWindow(
   }
 }
 
-export function EventsView({ actor }: { actor: AuthUser }) {
+export function EventsView({
+  actor,
+  initialEventId = null,
+  initialDetailTab = "floor-map",
+  onSelectionSync,
+}: {
+  actor: AuthUser
+  initialEventId?: string | null
+  initialDetailTab?: EventDetailTab
+  onSelectionSync?: (eventId: string | null, subtab: EventDetailTab) => void
+}) {
   const canCreateEvents =
     actor.isAdmin || actor.permissions.includes("events:create")
   const canFetchCandidates =
@@ -129,8 +139,10 @@ export function EventsView({ actor }: { actor: AuthUser }) {
   const [filter, setFilter] = useState<EventFilter>("active")
   const [events, setEvents] = useState<EventRecord[]>([])
   const [candidates, setCandidates] = useState<EventCandidateMember[]>([])
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
-  const [detailTab, setDetailTab] = useState<EventDetailTab>("floor-map")
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(
+    initialEventId,
+  )
+  const [detailTab, setDetailTab] = useState<EventDetailTab>(initialDetailTab)
   const [floorDisplayMode, setFloorDisplayMode] =
     useState<FloorDisplayMode>("blueprint")
   const [selectedFloor, setSelectedFloor] = useState<string>("ALL")
@@ -558,6 +570,7 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   onClick={() => {
                     setSelectedEventId(ev.id)
                     setSelectedFloor("ALL")
+                    onSelectionSync?.(ev.id, detailTab)
                   }}
                   className={`w-full rounded-xl border p-3.5 text-left transition-colors ${
                     selected
@@ -764,7 +777,10 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                 <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
                   <button
                     type="button"
-                    onClick={() => setDetailTab("floor-map")}
+                    onClick={() => {
+                      setDetailTab("floor-map")
+                      onSelectionSync?.(selectedEvent.id, "floor-map")
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                       detailTab === "floor-map"
                         ? "bg-background text-foreground shadow-xs"
@@ -776,7 +792,10 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTab("workflow")}
+                    onClick={() => {
+                      setDetailTab("workflow")
+                      onSelectionSync?.(selectedEvent.id, "workflow")
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                       detailTab === "workflow"
                         ? "bg-background text-foreground shadow-xs"
@@ -788,7 +807,10 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTab("assets")}
+                    onClick={() => {
+                      setDetailTab("assets")
+                      onSelectionSync?.(selectedEvent.id, "assets")
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                       detailTab === "assets"
                         ? "bg-background text-foreground shadow-xs"
@@ -800,7 +822,10 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTab("roster")}
+                    onClick={() => {
+                      setDetailTab("roster")
+                      onSelectionSync?.(selectedEvent.id, "roster")
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                       detailTab === "roster"
                         ? "bg-background text-foreground shadow-xs"
@@ -812,7 +837,10 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTab("execution")}
+                    onClick={() => {
+                      setDetailTab("execution")
+                      onSelectionSync?.(selectedEvent.id, "execution")
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                       detailTab === "execution"
                         ? "bg-background text-foreground shadow-xs"
@@ -1149,6 +1177,7 @@ export function EventsView({ actor }: { actor: AuthUser }) {
               ) : detailTab === "execution" ? (
                 <EventExecutionPanel
                   key={selectedEvent.id}
+                  actor={actor}
                   event={selectedEvent}
                   onSyncEventFromServer={() => void silentSyncEvents()}
                 />
@@ -1370,6 +1399,11 @@ export function EventsView({ actor }: { actor: AuthUser }) {
           targetUserId={pingTarget.id}
           targetName={pingTarget.name}
           targetEmail={pingTarget.email}
+          defaultLinkUrl={
+            selectedEvent && typeof window !== "undefined"
+              ? `${window.location.origin}/?tab=events&eventId=${selectedEvent.id}&subtab=roster`
+              : null
+          }
         />
       )}
     </div>

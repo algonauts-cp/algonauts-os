@@ -63,6 +63,7 @@ import {
   type ProcurementListResponse,
   type ProcurementRecord,
   resolveInventoryCheckout,
+  sendDirectSlackPing,
   updateInventoryItem,
   updateVendor,
   type VendorRecord,
@@ -114,7 +115,9 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
     id: string
     name: string
     email: string
+    itemName?: string
   } | null>(null)
+  const [isPingingOverdue, setIsPingingOverdue] = useState(false)
 
   const fetchLogisticsData = useCallback(
     async (signal?: AbortSignal) => {
@@ -216,6 +219,74 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
     const overdueCount = activeCheckouts.filter((c) => c.isOverdue).length
     return { lowStockCount, overdueCount }
   }, [checkouts, items])
+
+  const overdueCustodians = useMemo(() => {
+    const byCustodian = new Map<
+      string,
+      { id: string; name: string; canDmSlack: boolean; items: string[] }
+    >()
+    for (const row of checkouts) {
+      if (row.status !== "CHECKED_OUT" || !row.isOverdue) {
+        continue
+      }
+      const existing = byCustodian.get(row.custodian.id) ?? {
+        id: row.custodian.id,
+        name: row.custodian.name,
+        canDmSlack: row.custodian.canDmSlack,
+        items: [],
+      }
+      existing.items.push(
+        `${row.item.name} (${row.quantity} ${row.item.unitLabel})`,
+      )
+      byCustodian.set(row.custodian.id, existing)
+    }
+    return Array.from(byCustodian.values())
+  }, [checkouts])
+
+  const handlePingAllOverdue = async () => {
+    const dmReady = overdueCustodians.filter((c) => c.canDmSlack)
+    const skippedCount = overdueCustodians.length - dmReady.length
+    if (dmReady.length === 0) {
+      setBanner({
+        type: "error",
+        message:
+          "None of the overdue custodians have a DM-ready Slack identity linked yet.",
+      })
+      return
+    }
+
+    setIsPingingOverdue(true)
+    const linkUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/?tab=logistics`
+        : null
+    const results = await Promise.allSettled(
+      dmReady.map((custodian) =>
+        sendDirectSlackPing({
+          targetUserId: custodian.id,
+          message: `Overdue equipment return reminder: please return or update your custody for ${custodian.items.join(", ")}.`,
+          linkUrl,
+        }),
+      ),
+    )
+    setIsPingingOverdue(false)
+
+    const sentCount = results.filter((r) => r.status === "fulfilled").length
+    const failedCount = results.length - sentCount
+    const notes: string[] = [
+      `Sent overdue return reminders to ${sentCount} custodian(s).`,
+    ]
+    if (skippedCount > 0) {
+      notes.push(`${skippedCount} skipped (no Slack DM linked)`)
+    }
+    if (failedCount > 0) {
+      notes.push(`${failedCount} failed`)
+    }
+    setBanner({
+      type: sentCount > 0 ? "success" : "error",
+      message: notes.join(" "),
+    })
+  }
 
   const handleResolveCheckout = async (
     row: InventoryCheckoutRecord,
@@ -589,6 +660,23 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
               >
                 My Custody Only
               </Button>
+              {allowSlackPing && overdueCustodians.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isPingingOverdue}
+                  onClick={() => void handlePingAllOverdue()}
+                  className="gap-1.5 text-xs"
+                >
+                  <MessageSquare className="size-3.5" />
+                  <span>
+                    {isPingingOverdue
+                      ? "Pinging Overdue..."
+                      : `Ping Overdue (${overdueCustodians.length})`}
+                  </span>
+                </Button>
+              )}
             </>
           )}
 
@@ -849,6 +937,7 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
                                       id: row.custodian.id,
                                       name: row.custodian.name,
                                       email: row.custodian.email,
+                                      itemName: row.item.name,
                                     })
                                   }
                                 >
@@ -1249,6 +1338,16 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
           targetUserId={pingTarget.id}
           targetName={pingTarget.name}
           targetEmail={pingTarget.email}
+          defaultMessage={
+            pingTarget.itemName
+              ? `Equipment return check-in for "${pingTarget.itemName}": please return the item or confirm its custody status in Algonauts OS.`
+              : null
+          }
+          defaultLinkUrl={
+            typeof window !== "undefined"
+              ? `${window.location.origin}/?tab=logistics`
+              : "/?tab=logistics"
+          }
         />
       )}
     </div>

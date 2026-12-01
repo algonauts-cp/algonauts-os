@@ -19,6 +19,7 @@ import {
   Users,
   X,
 } from "lucide-react"
+import { ActionInboxMenu } from "@/components/action-inbox-menu"
 import { AcademyView } from "@/components/academy-view"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import { DepartmentsView } from "@/components/departments-view"
@@ -42,8 +43,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { type AuthUser, type MemberRecord } from "@/lib/api"
-import { formatRoleLabel, getInitials } from "@/lib/roles"
+import {
+  type ActionInboxItem,
+  type AuthUser,
+  type MemberRecord,
+} from "@/lib/api"
+import { canSendSlackPing, formatRoleLabel, getInitials } from "@/lib/roles"
 
 type WorkspaceTab =
   | "overview"
@@ -59,23 +64,90 @@ type WorkspaceTab =
   | "audit"
   | "profile"
 
+type EventSubTab =
+  | "floor-map"
+  | "workflow"
+  | "assets"
+  | "roster"
+  | "execution"
+
+const VALID_TABS: readonly WorkspaceTab[] = [
+  "overview",
+  "members",
+  "departments",
+  "meetings",
+  "academy",
+  "events",
+  "logistics",
+  "slack",
+  "insights",
+  "roles",
+  "audit",
+  "profile",
+]
+
+const VALID_EVENT_SUBTABS: readonly EventSubTab[] = [
+  "floor-map",
+  "workflow",
+  "assets",
+  "roster",
+  "execution",
+]
+
 interface InitialRouteState {
   tab: WorkspaceTab
-  hadParams: boolean
+  eventId: string | null
+  subtab: EventSubTab
+  hadOAuthParams: boolean
   banner: { type: "success" | "error"; message: string } | null
+}
+
+function buildSearchUrl(params: {
+  tab: WorkspaceTab
+  eventId?: string | null
+  subtab?: EventSubTab | null
+}): string {
+  const qs = new URLSearchParams()
+  if (params.tab !== "overview") {
+    qs.set("tab", params.tab)
+  }
+  if (params.tab === "events") {
+    if (params.eventId) {
+      qs.set("eventId", params.eventId)
+    }
+    if (params.subtab && params.subtab !== "floor-map") {
+      qs.set("subtab", params.subtab)
+    }
+  }
+  const encoded = qs.toString()
+  return encoded ? `?${encoded}` : window.location.pathname
 }
 
 function readInitialRouteState(): InitialRouteState {
   if (typeof window === "undefined") {
-    return { tab: "overview", hadParams: false, banner: null }
+    return {
+      tab: "overview",
+      eventId: null,
+      subtab: "floor-map",
+      hadOAuthParams: false,
+      banner: null,
+    }
   }
   const params = new URLSearchParams(window.location.search)
   const rawTab = params.get("tab")
+  const rawEventId = params.get("eventId")?.trim() || null
+  const rawSubtab = params.get("subtab")
   const googleSync = params.get("googleSync")
   const account = params.get("account")
   const reason = params.get("reason")
 
-  const tab: WorkspaceTab = rawTab === "meetings" ? "meetings" : "overview"
+  const tab = VALID_TABS.includes(rawTab as WorkspaceTab)
+    ? (rawTab as WorkspaceTab)
+    : "overview"
+  const subtab = VALID_EVENT_SUBTABS.includes(rawSubtab as EventSubTab)
+    ? (rawSubtab as EventSubTab)
+    : "floor-map"
+
   let banner: InitialRouteState["banner"] = null
   if (googleSync === "connected") {
     banner = {
@@ -95,7 +167,9 @@ function readInitialRouteState(): InitialRouteState {
 
   return {
     tab,
-    hadParams: Boolean(rawTab || googleSync || account || reason),
+    eventId: rawEventId,
+    subtab,
+    hadOAuthParams: Boolean(googleSync || account || reason),
     banner,
   }
 }
@@ -134,20 +208,80 @@ export function WorkspaceShell({
 }) {
   const [initialRoute] = useState<InitialRouteState>(readInitialRouteState)
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialRoute.tab)
+  const [eventsRoute, setEventsRoute] = useState<{
+    eventId: string | null
+    subtab: EventSubTab
+    seq: number
+  }>({
+    eventId: initialRoute.eventId,
+    subtab: initialRoute.subtab,
+    seq: 0,
+  })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
   useEffect(() => {
-    if (initialRoute.hadParams && typeof window !== "undefined") {
-      window.history.replaceState({}, "", window.location.pathname)
+    if (initialRoute.hadOAuthParams && typeof window !== "undefined") {
+      window.history.replaceState(
+        {},
+        "",
+        buildSearchUrl({
+          tab: initialRoute.tab,
+          eventId: initialRoute.eventId,
+          subtab: initialRoute.subtab,
+        }),
+      )
     }
-  }, [initialRoute.hadParams])
+  }, [initialRoute])
+
+  const navigateToTab = (tab: WorkspaceTab) => {
+    setActiveTab(tab)
+    if (typeof window !== "undefined") {
+      window.history.replaceState(
+        {},
+        "",
+        buildSearchUrl({
+          tab,
+          eventId: tab === "events" ? eventsRoute.eventId : null,
+          subtab: tab === "events" ? eventsRoute.subtab : null,
+        }),
+      )
+    }
+  }
+
+  const navigateFromInbox = (route: ActionInboxItem["route"]) => {
+    if (route.tab === "events") {
+      const nextSubtab = route.subtab ?? "floor-map"
+      const nextEventId = route.eventId ?? null
+      setEventsRoute((prev) => ({
+        eventId: nextEventId,
+        subtab: nextSubtab,
+        seq: prev.seq + 1,
+      }))
+      setActiveTab("events")
+      if (typeof window !== "undefined") {
+        window.history.replaceState(
+          {},
+          "",
+          buildSearchUrl({
+            tab: "events",
+            eventId: nextEventId,
+            subtab: nextSubtab,
+          }),
+        )
+      }
+      return
+    }
+    navigateToTab(route.tab)
+  }
 
   const canViewAudit = user.isAdmin || user.permissions.includes("audit:view")
   const canViewDepartments = user.isAdmin || user.departments.length > 0
   const canViewSlack =
-    user.isAdmin || user.permissions.includes("slack:broadcast")
+    user.isAdmin ||
+    user.permissions.includes("slack:broadcast") ||
+    canSendSlackPing(user)
 
   const navItems: NavItem[] = [
     {
@@ -277,7 +411,7 @@ export function WorkspaceShell({
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  setActiveTab(item.id)
+                  navigateToTab(item.id)
                   setMobileMenuOpen(false)
                 }}
                 title={sidebarCollapsed ? item.label : undefined}
@@ -394,6 +528,7 @@ export function WorkspaceShell({
             </div>
 
             <div className="flex items-center gap-2.5">
+              <ActionInboxMenu onNavigate={navigateFromInbox} />
               <Badge
                 variant="outline"
                 className="hidden sm:inline-flex font-mono"
@@ -566,7 +701,7 @@ export function WorkspaceShell({
                 </div>
 
                 <MyWorkflowTasksCard
-                  onOpenEvents={() => setActiveTab("events")}
+                  onOpenEvents={() => navigateToTab("events")}
                 />
               </div>
             )}
@@ -595,7 +730,32 @@ export function WorkspaceShell({
 
             {activeTab === "academy" && <AcademyView actor={user} />}
 
-            {activeTab === "events" && <EventsView actor={user} />}
+            {activeTab === "events" && (
+              <EventsView
+                key={`events-${eventsRoute.seq}`}
+                actor={user}
+                initialEventId={eventsRoute.eventId}
+                initialDetailTab={eventsRoute.subtab}
+                onSelectionSync={(evId, subtab) => {
+                  setEventsRoute((prev) => ({
+                    ...prev,
+                    eventId: evId,
+                    subtab,
+                  }))
+                  if (typeof window !== "undefined") {
+                    window.history.replaceState(
+                      {},
+                      "",
+                      buildSearchUrl({
+                        tab: "events",
+                        eventId: evId,
+                        subtab,
+                      }),
+                    )
+                  }
+                }}
+              />
+            )}
 
             {activeTab === "logistics" && <LogisticsView actor={user} />}
 
