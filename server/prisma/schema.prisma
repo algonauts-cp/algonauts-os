@@ -14,6 +14,11 @@ enum BaseRole {
   MEMBER
 }
 
+enum DepartmentMemberRole {
+  IN_CHARGE
+  JUNIOR
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -34,12 +39,15 @@ model User {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  sessions          Session[]
-  actorAuditLogs    AuditLog[] @relation("AuditActor")
-  targetAuditLogs   AuditLog[] @relation("AuditTarget")
-  userRoles         UserRole[] @relation("UserAssignedRoles")
-  assignedUserRoles UserRole[] @relation("UserAssignedBy")
-  createdRoles      Role[]     @relation("RoleCreatedBy")
+  sessions                Session[]
+  actorAuditLogs          AuditLog[]         @relation("AuditActor")
+  targetAuditLogs         AuditLog[]         @relation("AuditTarget")
+  userRoles               UserRole[]         @relation("UserAssignedRoles")
+  assignedUserRoles       UserRole[]         @relation("UserAssignedBy")
+  createdRoles            Role[]             @relation("RoleCreatedBy")
+  createdDepartments      Department[]       @relation("DepartmentCreatedBy")
+  departmentMemberships   DepartmentMember[] @relation("UserDepartments")
+  addedDepartmentMembers  DepartmentMember[] @relation("DepartmentMemberAddedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -82,6 +90,40 @@ model UserRole {
   @@unique([userId, roleId])
   @@index([userId])
   @@index([roleId])
+}
+
+model Department {
+  id               String   @id @default(cuid())
+  slug             String   @unique
+  name             String   @unique
+  description      String?
+  slackChannelHint String?
+  isActive         Boolean  @default(true)
+  createdByUserId  String?
+  createdBy        User?    @relation("DepartmentCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  members DepartmentMember[]
+
+  @@index([isActive, name])
+}
+
+model DepartmentMember {
+  id            String               @id @default(cuid())
+  departmentId  String
+  department    Department           @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User                 @relation("UserDepartments", fields: [userId], references: [id], onDelete: Cascade)
+  role          DepartmentMemberRole @default(JUNIOR)
+  addedByUserId String?
+  addedBy       User?                @relation("DepartmentMemberAddedBy", fields: [addedByUserId], references: [id], onDelete: SetNull)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@unique([departmentId, userId])
+  @@index([departmentId])
+  @@index([userId])
 }
 
 model Session {

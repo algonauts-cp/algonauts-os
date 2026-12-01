@@ -153,6 +153,7 @@ export function AuditLogsView() {
                   <SelectItem value="auth">Auth</SelectItem>
                   <SelectItem value="members">Members</SelectItem>
                   <SelectItem value="roles">Roles</SelectItem>
+                  <SelectItem value="departments">Departments</SelectItem>
                 </SelectContent>
               </Select>
             </div>

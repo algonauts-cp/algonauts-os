@@ -7,6 +7,7 @@ const CATEGORY_PREFIX_MAP: Record<string, string> = {
   auth: "AUTH_",
   members: "MEMBER",
   roles: "ROLE_",
+  departments: "DEPARTMENT_",
 }
 
 export const auditRouter = Router()
