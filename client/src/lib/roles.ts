@@ -1,4 +1,23 @@
-import { type BaseRole } from "@/lib/api"
+import { type AuthUser, type BaseRole } from "@/lib/api"
+
+const PING_PERMISSIONS = [
+  "team:manage_members",
+  "academy:manage_contests",
+  "events:create",
+  "events:manage_roles",
+  "tasks:manage",
+  "docs:approve_lock",
+  "logistics:manage",
+  "meetings:schedule",
+  "slack:broadcast",
+]
+
+export function canSendSlackPing(user: AuthUser): boolean {
+  return (
+    user.isAdmin ||
+    PING_PERMISSIONS.some((perm) => user.permissions.includes(perm))
+  )
+}
 
 export function formatRoleLabel(role: BaseRole): string {
   switch (role) {

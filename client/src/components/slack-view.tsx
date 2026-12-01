@@ -1,0 +1,1167 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react"
+import {
+  AlertCircle,
+  CheckCircle2,
+  Hash,
+  Megaphone,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  Users,
+  Webhook,
+} from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  ApiError,
+  type AuthUser,
+  broadcastToSlackChannels,
+  createSlackWorkspace,
+  deleteSlackChannel,
+  deleteSlackWorkspace,
+  discoverRemoteSlackChannels,
+  listSlackDispatchLogs,
+  listSlackWorkspaces,
+  type RemoteSlackChannel,
+  type SlackBroadcastResult,
+  type SlackDispatchLogRecord,
+  type SlackSyncSummary,
+  type SlackWorkspaceKind,
+  type SlackWorkspaceRecord,
+  syncSlackIdentities,
+  updateSlackWorkspace,
+  upsertSlackChannel,
+} from "@/lib/api"
+
+type SlackSubTab = "broadcast" | "workspaces" | "sync"
+
+function formatTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) {
+    return iso
+  }
+  return date.toLocaleString([], {
+    dateStyle: "short",
+    timeStyle: "short",
+  })
+}
+
+function WorkspaceFormDialog({
+  open,
+  onOpenChange,
+  editingWorkspace,
+  onSaved,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  editingWorkspace: SlackWorkspaceRecord | null
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(editingWorkspace?.name ?? "")
+  const [kind, setKind] = useState<SlackWorkspaceKind>(
+    editingWorkspace?.kind ?? "YEAR_BATCH",
+  )
+  const [botToken, setBotToken] = useState("")
+  const [clearToken, setClearToken] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    setIsSubmitting(true)
+    setError(null)
+    try {
+      if (editingWorkspace) {
+        await updateSlackWorkspace(editingWorkspace.id, {
+          name: name.trim(),
+          kind,
+          ...(clearToken
+            ? { botToken: null }
+            : botToken.trim()
+              ? { botToken: botToken.trim() }
+              : {}),
+        })
+      } else {
+        await createSlackWorkspace({
+          name: name.trim(),
+          kind,
+          botToken: botToken.trim() || null,
+        })
+      }
+      onSaved()
+      onOpenChange(false)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not save workspace.",
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {editingWorkspace
+              ? "Configure Slack Workspace"
+              : "Connect Slack Workspace"}
+          </DialogTitle>
+          <DialogDescription>
+            Connect Algonauts or a student Year workspace. Bot Tokens are
+            encrypted at rest; leave token empty for Webhook-only workspaces.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="ws-name">Workspace Name</Label>
+            <Input
+              id="ws-name"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Algonauts / Year 1 / Year 2"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="ws-kind">Workspace Type</Label>
+            <Select
+              value={kind}
+              onValueChange={(value) => setKind(value as SlackWorkspaceKind)}
+            >
+              <SelectTrigger id="ws-kind" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="CLUB">Club Workspace (Algonauts)</SelectItem>
+                <SelectItem value="YEAR_BATCH">
+                  Student Year Workspace
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="ws-token">
+              Bot User OAuth Token (optional, verified on save)
+            </Label>
+            <Input
+              id="ws-token"
+              type="password"
+              disabled={clearToken}
+              value={botToken}
+              onChange={(e) => setBotToken(e.target.value)}
+              placeholder={
+                editingWorkspace?.hasBotToken
+                  ? "Leave blank to keep existing token"
+                  : "xoxb-..."
+              }
+              className="font-mono text-xs"
+            />
+          </div>
+
+          {editingWorkspace?.hasBotToken && (
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={clearToken}
+                onChange={(e) => setClearToken(e.target.checked)}
+                className="size-3.5 accent-foreground"
+              />
+              <span>Remove stored Bot Token</span>
+            </label>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Verifying..." : "Save Workspace"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ChannelFormDialog({
+  open,
+  onOpenChange,
+  workspace,
+  onSaved,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  workspace: SlackWorkspaceRecord
+  onSaved: () => void
+}) {
+  const [name, setName] = useState("")
+  const [slackChannelId, setSlackChannelId] = useState("")
+  const [webhookUrl, setWebhookUrl] = useState("")
+  const [purpose, setPurpose] = useState("")
+  const [isAuditChannel, setIsAuditChannel] = useState(false)
+  const [remoteChannels, setRemoteChannels] = useState<RemoteSlackChannel[]>([])
+  const [isFetchingRemote, setIsFetchingRemote] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const handleFetchChannels = async () => {
+    setIsFetchingRemote(true)
+    setError(null)
+    try {
+      const res = await discoverRemoteSlackChannels(workspace.id)
+      setRemoteChannels(res.channels)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not fetch channels.",
+      )
+    } finally {
+      setIsFetchingRemote(false)
+    }
+  }
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    setIsSubmitting(true)
+    setError(null)
+    try {
+      await upsertSlackChannel(workspace.id, {
+        name: name.trim(),
+        slackChannelId: slackChannelId.trim() || null,
+        webhookUrl: webhookUrl.trim() || null,
+        purpose: purpose.trim() || null,
+        isAuditChannel,
+      })
+      onSaved()
+      onOpenChange(false)
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not save channel.",
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Add Channel to {workspace.name}</DialogTitle>
+          <DialogDescription>
+            Provide a Slack Channel ID (requires Bot Token) or an Incoming
+            Webhook URL.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {workspace.hasBotToken && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">
+                  Discover channels from Slack
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isFetchingRemote}
+                  onClick={() => void handleFetchChannels()}
+                  className="h-7 gap-1.5 font-mono text-xs"
+                >
+                  <RefreshCw
+                    className={`size-3 ${isFetchingRemote ? "animate-spin" : ""}`}
+                  />
+                  <span>Fetch Channels</span>
+                </Button>
+              </div>
+
+              {remoteChannels.length > 0 && (
+                <Select
+                  onValueChange={(channelId) => {
+                    const found = remoteChannels.find(
+                      (c) => c.id === channelId,
+                    )
+                    if (found) {
+                      setName(found.name)
+                      setSlackChannelId(found.id)
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-full text-xs">
+                    <SelectValue placeholder="Pick a Slack channel..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {remoteChannels.map((ch) => (
+                      <SelectItem key={ch.id} value={ch.id}>
+                        #{ch.name} ({ch.id})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="ch-name">Channel Name</Label>
+              <Input
+                id="ch-name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="announcements"
+                className="font-mono text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ch-id">Slack Channel ID</Label>
+              <Input
+                id="ch-id"
+                value={slackChannelId}
+                onChange={(e) => setSlackChannelId(e.target.value)}
+                placeholder="C01234567"
+                className="font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="ch-webhook">
+              Incoming Webhook URL (optional fallback)
+            </Label>
+            <Input
+              id="ch-webhook"
+              type="url"
+              value={webhookUrl}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="https://hooks.slack.com/services/..."
+              className="font-mono text-xs"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="ch-purpose">Purpose (optional)</Label>
+            <Input
+              id="ch-purpose"
+              value={purpose}
+              onChange={(e) => setPurpose(e.target.value)}
+              placeholder="Contest announcements / Coordinator audit"
+            />
+          </div>
+
+          <label className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs">
+            <input
+              type="checkbox"
+              checked={isAuditChannel}
+              onChange={(e) => setIsAuditChannel(e.target.checked)}
+              className="size-3.5 accent-foreground"
+            />
+            <span>
+              Send Coordinator audit alerts here (e.g. delegated team changes)
+            </span>
+          </label>
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Saving..." : "Save Channel"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function SlackView({ actor }: { actor: AuthUser }) {
+  const [subTab, setSubTab] = useState<SlackSubTab>("broadcast")
+  const [workspaces, setWorkspaces] = useState<SlackWorkspaceRecord[]>([])
+  const [logs, setLogs] = useState<SlackDispatchLogRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>([])
+  const [title, setTitle] = useState("")
+  const [message, setMessage] = useState("")
+  const [linkUrl, setLinkUrl] = useState("")
+  const [isBroadcasting, setIsBroadcasting] = useState(false)
+  const [broadcastResult, setBroadcastResult] =
+    useState<SlackBroadcastResult | null>(null)
+
+  const [wsDialogOpen, setWsDialogOpen] = useState(false)
+  const [editingWs, setEditingWs] = useState<SlackWorkspaceRecord | null>(null)
+  const [channelDialogWs, setChannelDialogWs] =
+    useState<SlackWorkspaceRecord | null>(null)
+
+  const [isSyncing, setIsSyncing] = useState(false)
+  const [syncResult, setSyncResult] = useState<SlackSyncSummary | null>(null)
+
+  const reload = useCallback(() => {
+    setRefreshTick((t) => t + 1)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([
+      listSlackWorkspaces(controller.signal),
+      actor.isAdmin
+        ? listSlackDispatchLogs(60, controller.signal)
+        : Promise.resolve({ logs: [] }),
+    ])
+      .then(([wsRes, logsRes]) => {
+        if (!controller.signal.aborted) {
+          setWorkspaces(wsRes.workspaces)
+          setLogs(logsRes.logs)
+          setError(null)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "Failed to load Slack configuration.",
+          )
+          setLoading(false)
+        }
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [actor.isAdmin, refreshTick])
+
+  const activeWorkspaces = workspaces.filter((ws) => ws.isActive)
+  const allActiveChannelIds = activeWorkspaces.flatMap((ws) =>
+    ws.channels.filter((ch) => ch.isActive).map((ch) => ch.id),
+  )
+  const yearBatchChannelIds = activeWorkspaces
+    .filter((ws) => ws.kind === "YEAR_BATCH")
+    .flatMap((ws) => ws.channels.filter((ch) => ch.isActive).map((ch) => ch.id))
+
+  const toggleChannelSelection = (channelId: string) => {
+    setSelectedChannelIds((prev) =>
+      prev.includes(channelId)
+        ? prev.filter((id) => id !== channelId)
+        : [...prev, channelId],
+    )
+  }
+
+  const handleBroadcast = async (e: FormEvent) => {
+    e.preventDefault()
+    if (selectedChannelIds.length === 0) {
+      return
+    }
+    setIsBroadcasting(true)
+    setError(null)
+    setBroadcastResult(null)
+    try {
+      const res = await broadcastToSlackChannels({
+        channelIds: selectedChannelIds,
+        title: title.trim(),
+        message: message.trim(),
+        linkUrl: linkUrl.trim() || null,
+      })
+      setBroadcastResult(res)
+      if (res.sentCount > 0) {
+        setTitle("")
+        setMessage("")
+        setLinkUrl("")
+      }
+      reload()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Broadcast failed.")
+    } finally {
+      setIsBroadcasting(false)
+    }
+  }
+
+  const handleSyncAll = async () => {
+    setIsSyncing(true)
+    setError(null)
+    setSyncResult(null)
+    try {
+      const res = await syncSlackIdentities()
+      setSyncResult(res)
+      reload()
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not sync member Slack identities.",
+      )
+    } finally {
+      setIsSyncing(false)
+    }
+  }
+
+  const handleDeleteWorkspace = async (ws: SlackWorkspaceRecord) => {
+    setError(null)
+    try {
+      await deleteSlackWorkspace(ws.id)
+      reload()
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not delete workspace.",
+      )
+    }
+  }
+
+  const handleDeleteChannel = async (channelId: string) => {
+    setError(null)
+    try {
+      await deleteSlackChannel(channelId)
+      reload()
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not delete channel.",
+      )
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+            Multi-Workspace Automation
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            Slack Hub
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Connect Algonauts and all 4 Year Slack workspaces for broadcasts,
+            direct member pings, and delegated audit alerts.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border p-1">
+          <Button
+            type="button"
+            variant={subTab === "broadcast" ? "default" : "ghost"}
+            size="sm"
+            onClick={() => setSubTab("broadcast")}
+            className="gap-1.5"
+          >
+            <Megaphone className="size-3.5" />
+            <span>Broadcast</span>
+          </Button>
+          {actor.isAdmin && (
+            <>
+              <Button
+                type="button"
+                variant={subTab === "workspaces" ? "default" : "ghost"}
+                size="sm"
+                onClick={() => setSubTab("workspaces")}
+                className="gap-1.5"
+              >
+                <Webhook className="size-3.5" />
+                <span>Workspaces ({workspaces.length})</span>
+              </Button>
+              <Button
+                type="button"
+                variant={subTab === "sync" ? "default" : "ghost"}
+                size="sm"
+                onClick={() => setSubTab("sync")}
+                className="gap-1.5"
+              >
+                <Users className="size-3.5" />
+                <span>Sync & Logs</span>
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="p-8 text-center font-mono text-xs text-muted-foreground">
+          Loading Slack workspaces...
+        </div>
+      ) : subTab === "broadcast" ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <Card className="lg:col-span-2">
+            <CardHeader className="border-b border-border/70 pb-4">
+              <CardTitle className="text-sm font-medium">
+                Target Channels
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Select one or more channels across connected workspaces.
+              </CardDescription>
+              <div className="flex flex-wrap gap-1.5 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={allActiveChannelIds.length === 0}
+                  onClick={() => setSelectedChannelIds(allActiveChannelIds)}
+                >
+                  Select All
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={yearBatchChannelIds.length === 0}
+                  onClick={() => setSelectedChannelIds(yearBatchChannelIds)}
+                >
+                  All Year Workspaces
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={selectedChannelIds.length === 0}
+                  onClick={() => setSelectedChannelIds([])}
+                >
+                  Clear
+                </Button>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4 pt-4">
+              {allActiveChannelIds.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No Slack channels configured yet.{" "}
+                  {actor.isAdmin
+                    ? "Switch to Workspaces to connect your workspaces and channels."
+                    : "Ask a Coordinator to connect channels."}
+                </p>
+              ) : (
+                activeWorkspaces
+                  .filter((ws) => ws.channels.some((c) => c.isActive))
+                  .map((ws) => (
+                    <div key={ws.id} className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium">{ws.name}</span>
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px]"
+                        >
+                          {ws.kind === "CLUB" ? "Club" : "Year"}
+                        </Badge>
+                      </div>
+                      <div className="space-y-1.5">
+                        {ws.channels
+                          .filter((c) => c.isActive)
+                          .map((ch) => {
+                            const checked = selectedChannelIds.includes(ch.id)
+                            return (
+                              <label
+                                key={ch.id}
+                                className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs transition-colors ${
+                                  checked
+                                    ? "border-foreground bg-muted/40"
+                                    : "border-border hover:bg-muted/20"
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 font-mono">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      toggleChannelSelection(ch.id)
+                                    }
+                                    className="size-3.5 accent-foreground"
+                                  />
+                                  <span>#{ch.name}</span>
+                                </span>
+                                {ch.purpose && (
+                                  <span className="truncate pl-2 text-[11px] text-muted-foreground">
+                                    {ch.purpose}
+                                  </span>
+                                )}
+                              </label>
+                            )
+                          })}
+                      </div>
+                    </div>
+                  ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-3">
+            <CardHeader className="border-b border-border/70 pb-4">
+              <CardTitle className="text-sm font-medium">
+                Compose Announcement
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Sends formatted text and optional link directly to selected
+                Slack channels.
+              </CardDescription>
+            </CardHeader>
+
+            <form onSubmit={(e) => void handleBroadcast(e)}>
+              <CardContent className="space-y-4 py-5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="bc-title">Title</Label>
+                  <Input
+                    id="bc-title"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Codeforces Contest Reminder · Tonight 8:00 PM"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="bc-message">Message</Label>
+                  <textarea
+                    id="bc-message"
+                    required
+                    rows={5}
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    placeholder="Div. 2 Round starts at 8:05 PM sharp. Register before 7:45 PM."
+                    className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="bc-link">Action URL (optional)</Label>
+                  <Input
+                    id="bc-link"
+                    type="url"
+                    value={linkUrl}
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    placeholder="https://codeforces.com/contests"
+                    className="font-mono text-xs"
+                  />
+                </div>
+
+                {broadcastResult && (
+                  <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+                    <div className="flex items-center gap-2 font-medium">
+                      <CheckCircle2 className="size-4 shrink-0" />
+                      <span>
+                        Delivered to {broadcastResult.sentCount} channel(s)
+                        {broadcastResult.failedCount > 0
+                          ? ` · ${broadcastResult.failedCount} failed`
+                          : ""}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {broadcastResult.results.map((r) => (
+                        <div
+                          key={r.channelId}
+                          className="flex items-center justify-between font-mono text-[11px]"
+                        >
+                          <span>
+                            {r.workspaceName} / #{r.channelName}
+                          </span>
+                          <Badge
+                            variant={
+                              r.status === "sent" ? "outline" : "destructive"
+                            }
+                            className="font-mono text-[10px]"
+                          >
+                            {r.status === "sent"
+                              ? "Sent"
+                              : (r.error ?? "Failed")}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+
+              <CardFooter className="justify-between border-t border-border/70 py-3">
+                <span className="font-mono text-xs text-muted-foreground">
+                  {selectedChannelIds.length} channel(s) selected
+                </span>
+                <Button
+                  type="submit"
+                  disabled={
+                    isBroadcasting ||
+                    selectedChannelIds.length === 0 ||
+                    !title.trim() ||
+                    !message.trim()
+                  }
+                >
+                  {isBroadcasting ? "Sending..." : "Broadcast to Slack"}
+                </Button>
+              </CardFooter>
+            </form>
+          </Card>
+        </div>
+      ) : subTab === "workspaces" && actor.isAdmin ? (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              onClick={() => {
+                setEditingWs(null)
+                setWsDialogOpen(true)
+              }}
+              className="gap-1.5"
+            >
+              <Plus className="size-4" />
+              <span>Connect Workspace</span>
+            </Button>
+          </div>
+
+          {workspaces.length === 0 ? (
+            <Card>
+              <CardContent className="p-10 text-center space-y-1.5">
+                <p className="text-sm font-medium">No Slack workspaces yet</p>
+                <p className="text-xs text-muted-foreground">
+                  Connect Algonauts and your 4 Year workspaces with Bot Tokens
+                  or Incoming Webhooks.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {workspaces.map((ws) => (
+                <Card key={ws.id}>
+                  <CardHeader className="border-b border-border/70 pb-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CardTitle className="text-base">{ws.name}</CardTitle>
+                          <Badge variant="outline" className="font-mono">
+                            {ws.kind === "CLUB" ? "Club" : "Year Batch"}
+                          </Badge>
+                          <Badge
+                            variant={ws.hasBotToken ? "default" : "secondary"}
+                            className="font-mono text-[11px]"
+                          >
+                            {ws.hasBotToken ? "Bot Connected" : "Webhook Only"}
+                          </Badge>
+                        </div>
+                        <CardDescription className="font-mono text-[11px]">
+                          {ws.slackTeamId
+                            ? `team: ${ws.slackTeamId} · `
+                            : ""}
+                          {ws.identityCount} linked member(s)
+                        </CardDescription>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setChannelDialogWs(ws)}
+                          className="h-7 gap-1 px-2 text-xs"
+                        >
+                          <Plus className="size-3" />
+                          <span>Channel</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditingWs(ws)
+                            setWsDialogOpen(true)
+                          }}
+                          className="h-7 px-2 text-xs"
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          title="Delete workspace"
+                          onClick={() => void handleDeleteWorkspace(ws)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </CardHeader>
+
+                  <CardContent className="pt-4">
+                    {ws.channels.length === 0 ? (
+                      <p className="font-mono text-xs text-muted-foreground">
+                        No channels added yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-border/70 rounded-lg border border-border">
+                        {ws.channels.map((ch) => (
+                          <div
+                            key={ch.id}
+                            className="flex items-center justify-between px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <Hash className="size-3 text-muted-foreground" />
+                                <span className="font-mono font-medium">
+                                  {ch.name}
+                                </span>
+                                {ch.isAuditChannel && (
+                                  <Badge
+                                    variant="default"
+                                    className="gap-1 font-mono text-[10px]"
+                                  >
+                                    <ShieldAlert className="size-2.5" />
+                                    Audit Alerts
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="font-mono text-[11px] text-muted-foreground">
+                                {ch.slackChannelId
+                                  ? `ID: ${ch.slackChannelId}`
+                                  : "Webhook"}
+                                {ch.purpose ? ` · ${ch.purpose}` : ""}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              title="Delete channel"
+                              onClick={() => void handleDeleteChannel(ch.id)}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <Card>
+            <CardHeader className="border-b border-border/70 pb-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle className="text-sm font-medium">
+                    Sync Member Slack IDs
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Scans all connected bot workspaces using members&apos;{" "}
+                    <code className="font-mono">@adypu.edu.in</code> emails to
+                    link workspace-specific Slack User IDs.
+                  </CardDescription>
+                </div>
+
+                <Button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void handleSyncAll()}
+                  className="gap-1.5"
+                >
+                  <RefreshCw
+                    className={`size-4 ${isSyncing ? "animate-spin" : ""}`}
+                  />
+                  <span>
+                    {isSyncing ? "Syncing..." : "Sync All Members"}
+                  </span>
+                </Button>
+              </div>
+            </CardHeader>
+
+            {syncResult && (
+              <CardContent className="pt-4 space-y-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant="outline" className="font-mono">
+                    {syncResult.usersScanned} member(s) scanned
+                  </Badge>
+                  <Badge variant="outline" className="font-mono">
+                    {syncResult.workspacesScanned} workspace(s)
+                  </Badge>
+                  <Badge variant="default" className="font-mono">
+                    {syncResult.linkedCount} linked/updated
+                  </Badge>
+                </div>
+                {syncResult.errors.length > 0 && (
+                  <p className="font-mono text-[11px] text-destructive">
+                    {syncResult.errors.length} lookup error(s) — first:{" "}
+                    {syncResult.errors[0].workspace}:{" "}
+                    {syncResult.errors[0].error}
+                  </p>
+                )}
+              </CardContent>
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader className="border-b border-border/70 pb-4">
+              <CardTitle className="text-sm font-medium">
+                Recent Slack Dispatches
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Delivery history for broadcasts, direct pings, and audit alerts.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="p-0">
+              {logs.length === 0 ? (
+                <div className="p-8 text-center font-mono text-xs text-muted-foreground">
+                  No Slack messages dispatched yet.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="px-4">When</TableHead>
+                      <TableHead>Kind</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Target</TableHead>
+                      <TableHead className="px-4">Message</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {logs.map((log) => (
+                      <TableRow key={log.id}>
+                        <TableCell className="px-4 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                          {formatTime(log.createdAt)}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="font-mono text-[11px]">
+                            {log.kind}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              log.status === "SENT" ? "default" : "destructive"
+                            }
+                            className="font-mono text-[11px]"
+                          >
+                            {log.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">
+                          {log.workspace?.name ?? "—"}
+                          {log.channel ? ` / #${log.channel.name}` : ""}
+                          {log.target ? ` → ${log.target.name}` : ""}
+                        </TableCell>
+                        <TableCell className="px-4 text-xs max-w-xs truncate">
+                          {log.errorMessage ? (
+                            <span className="text-destructive font-mono">
+                              {log.errorMessage}
+                            </span>
+                          ) : (
+                            log.messagePreview
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {wsDialogOpen && (
+        <WorkspaceFormDialog
+          key={editingWs?.id ?? "new-ws"}
+          open={wsDialogOpen}
+          onOpenChange={setWsDialogOpen}
+          editingWorkspace={editingWs}
+          onSaved={reload}
+        />
+      )}
+
+      {channelDialogWs && (
+        <ChannelFormDialog
+          key={channelDialogWs.id}
+          open={Boolean(channelDialogWs)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setChannelDialogWs(null)
+            }
+          }}
+          workspace={channelDialogWs}
+          onSaved={reload}
+        />
+      )}
+    </div>
+  )
+}

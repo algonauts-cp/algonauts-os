@@ -16,6 +16,7 @@ import { authRouter } from "./modules/auth/auth.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
 import { membersRouter } from "./modules/members/members.routes.js"
 import { rolesRouter } from "./modules/roles/roles.routes.js"
+import { slackRouter } from "./modules/slack/slack.routes.js"
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const clientDistDir = path.resolve(currentDir, "../../client/dist")
@@ -79,6 +80,7 @@ export function createApp() {
   app.use("/api/members", membersRouter)
   app.use("/api/roles", rolesRouter)
   app.use("/api/departments", departmentsRouter)
+  app.use("/api/slack", slackRouter)
   app.use("/api/audit-logs", auditRouter)
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {

@@ -5,6 +5,7 @@ import {
   BaseRole,
   type DepartmentMemberRole,
   type Prisma,
+  type SlackWorkspaceKind,
 } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
@@ -31,6 +32,16 @@ export interface UserDepartmentSummary {
   role: DepartmentMemberRole
 }
 
+export interface MemberSlackIdentitySummary {
+  id: string
+  workspaceId: string
+  workspaceName: string
+  workspaceKind: SlackWorkspaceKind
+  slackUserId: string
+  slackHandle: string | null
+  canDm: boolean
+}
+
 export interface AuthUser {
   id: string
   name: string
@@ -51,6 +62,7 @@ export interface AuthUser {
   roles: AssignedRoleSummary[]
   permissions: PermissionKey[]
   departments: UserDepartmentSummary[]
+  slackIdentities: MemberSlackIdentitySummary[]
 }
 
 export const userWithRolesInclude = {
@@ -83,6 +95,22 @@ export const userWithRolesInclude = {
       department: { name: "asc" as const },
     },
   },
+  slackIdentities: {
+    include: {
+      workspace: {
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          isActive: true,
+          botTokenEnc: true,
+        },
+      },
+    },
+    orderBy: {
+      workspace: { name: "asc" as const },
+    },
+  },
 } satisfies Prisma.UserInclude
 
 export type UserWithRoles = Prisma.UserGetPayload<{
@@ -112,6 +140,17 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
       name: entry.department.name,
       role: entry.role,
     }))
+  const slackIdentities: MemberSlackIdentitySummary[] = user.slackIdentities
+    .filter((entry) => entry.workspace.isActive)
+    .map((entry) => ({
+      id: entry.id,
+      workspaceId: entry.workspaceId,
+      workspaceName: entry.workspace.name,
+      workspaceKind: entry.workspace.kind,
+      slackUserId: entry.slackUserId,
+      slackHandle: entry.slackHandle,
+      canDm: Boolean(entry.workspace.botTokenEnc),
+    }))
 
   return {
     id: user.id,
@@ -133,6 +172,7 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
     roles,
     permissions: resolveEffectivePermissions(user.baseRole, rawPermissions),
     departments,
+    slackIdentities,
   }
 }
 

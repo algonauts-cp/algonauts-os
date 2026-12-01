@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from "react"
 import {
   AlertCircle,
   ExternalLink,
+  Link2,
   Pencil,
   Search,
+  Send,
   Shield,
   Upload,
   UserCheck,
@@ -15,6 +17,10 @@ import {
   CsvImportDialog,
   MemberFormDialog,
 } from "@/components/member-dialogs"
+import {
+  ManualSlackIdentityDialog,
+  SlackPingDialog,
+} from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,11 +52,13 @@ import {
   type DirectoryResponse,
   listMembers,
   listRoles,
+  listSlackWorkspaces,
   type MemberRecord,
   type RoleRecord,
+  type SlackWorkspaceRecord,
   updateMemberStatus,
 } from "@/lib/api"
-import { formatRoleLabel, getInitials } from "@/lib/roles"
+import { canSendSlackPing, formatRoleLabel, getInitials } from "@/lib/roles"
 
 export function MembersView({
   actor,
@@ -69,6 +77,7 @@ export function MembersView({
 
   const [data, setData] = useState<DirectoryResponse | null>(null)
   const [availableRoles, setAvailableRoles] = useState<RoleRecord[]>([])
+  const [slackWorkspaces, setSlackWorkspaces] = useState<SlackWorkspaceRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null)
@@ -78,7 +87,14 @@ export function MembersView({
   const [roleDialogMember, setRoleDialogMember] = useState<MemberRecord | null>(
     null,
   )
+  const [pingTargetMember, setPingTargetMember] = useState<MemberRecord | null>(
+    null,
+  )
+  const [linkSlackMember, setLinkSlackMember] = useState<MemberRecord | null>(
+    null,
+  )
   const [csvOpen, setCsvOpen] = useState(false)
+  const actorCanPing = canSendSlackPing(actor)
 
   const reload = useCallback(() => {
     setRefreshTick((tick) => tick + 1)
@@ -98,12 +114,18 @@ export function MembersView({
         controller.signal,
       ),
       actor.isAdmin ? listRoles(controller.signal) : Promise.resolve(null),
+      actor.isAdmin
+        ? listSlackWorkspaces(controller.signal)
+        : Promise.resolve(null),
     ])
-      .then(([membersRes, rolesRes]) => {
+      .then(([membersRes, rolesRes, slackRes]) => {
         if (!controller.signal.aborted) {
           setData(membersRes)
           if (rolesRes) {
             setAvailableRoles(rolesRes.roles)
+          }
+          if (slackRes) {
+            setSlackWorkspaces(slackRes.workspaces)
           }
           setError(null)
           setLoading(false)
@@ -289,7 +311,7 @@ export function MembersView({
                   <TableHead>Codeforces & Links</TableHead>
                   <TableHead>Roles</TableHead>
                   {actor.isAdmin && <TableHead>Status</TableHead>}
-                  {actor.isAdmin && (
+                  {(actor.isAdmin || actorCanPing) && (
                     <TableHead className="px-4 text-right">Actions</TableHead>
                   )}
                 </TableRow>
@@ -410,52 +432,79 @@ export function MembersView({
                         </TableCell>
                       )}
 
-                      {actor.isAdmin && (
+                      {(actor.isAdmin || actorCanPing) && (
                         <TableCell className="px-4 text-right">
                           <div className="inline-flex items-center gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              disabled={!canManageTarget}
-                              title="Assign custom roles"
-                              onClick={() => setRoleDialogMember(member)}
-                            >
-                              <Shield className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              disabled={!canManageTarget}
-                              title="Edit member"
-                              onClick={() => {
-                                setEditingMember(member)
-                                setFormOpen(true)
-                              }}
-                            >
-                              <Pencil className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              disabled={
-                                !canToggleActive || busyMemberId === member.id
-                              }
-                              title={
-                                member.isActive
-                                  ? "Deactivate member"
-                                  : "Reactivate member"
-                              }
-                              onClick={() => void handleToggleStatus(member)}
-                            >
-                              {member.isActive ? (
-                                <UserX className="size-3.5" />
-                              ) : (
-                                <UserCheck className="size-3.5" />
+                            {actorCanPing &&
+                              member.isActive &&
+                              member.slackIdentities.some((s) => s.canDm) && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  title="Ping on Slack"
+                                  onClick={() => setPingTargetMember(member)}
+                                >
+                                  <Send className="size-3.5" />
+                                </Button>
                               )}
-                            </Button>
+                            {actor.isAdmin && (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  title="Link Slack ID"
+                                  onClick={() => setLinkSlackMember(member)}
+                                >
+                                  <Link2 className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={!canManageTarget}
+                                  title="Assign custom roles"
+                                  onClick={() => setRoleDialogMember(member)}
+                                >
+                                  <Shield className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={!canManageTarget}
+                                  title="Edit member"
+                                  onClick={() => {
+                                    setEditingMember(member)
+                                    setFormOpen(true)
+                                  }}
+                                >
+                                  <Pencil className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={
+                                    !canToggleActive ||
+                                    busyMemberId === member.id
+                                  }
+                                  title={
+                                    member.isActive
+                                      ? "Deactivate member"
+                                      : "Reactivate member"
+                                  }
+                                  onClick={() => void handleToggleStatus(member)}
+                                >
+                                  {member.isActive ? (
+                                    <UserX className="size-3.5" />
+                                  ) : (
+                                    <UserCheck className="size-3.5" />
+                                  )}
+                                </Button>
+                              </>
+                            )}
                           </div>
                         </TableCell>
                       )}
@@ -509,6 +558,38 @@ export function MembersView({
           open={csvOpen}
           onOpenChange={setCsvOpen}
           onImported={reload}
+        />
+      )}
+
+      {pingTargetMember && (
+        <SlackPingDialog
+          key={pingTargetMember.id}
+          open={Boolean(pingTargetMember)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPingTargetMember(null)
+            }
+          }}
+          targetUserId={pingTargetMember.id}
+          targetName={pingTargetMember.name}
+          targetEmail={pingTargetMember.email}
+          identities={pingTargetMember.slackIdentities}
+        />
+      )}
+
+      {linkSlackMember && (
+        <ManualSlackIdentityDialog
+          key={`slack-${linkSlackMember.id}`}
+          open={Boolean(linkSlackMember)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setLinkSlackMember(null)
+            }
+          }}
+          userId={linkSlackMember.id}
+          userName={linkSlackMember.name}
+          workspaces={slackWorkspaces}
+          onSaved={reload}
         />
       )}
     </div>

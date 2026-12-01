@@ -10,10 +10,12 @@ import {
   Pencil,
   Plus,
   Search,
+  Send,
   ShieldCheck,
   UserMinus,
   UserPlus,
 } from "lucide-react"
+import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -54,6 +56,7 @@ import {
   type AuthUser,
   createDepartment,
   type DepartmentCandidate,
+  type DepartmentMemberRecord,
   type DepartmentMemberRole,
   type DepartmentRecord,
   listDepartmentCandidates,
@@ -62,7 +65,7 @@ import {
   updateDepartment,
   updateDepartmentMemberRole,
 } from "@/lib/api"
-import { formatRoleLabel, getInitials } from "@/lib/roles"
+import { canSendSlackPing, formatRoleLabel, getInitials } from "@/lib/roles"
 
 function DepartmentFormDialog({
   open,
@@ -402,6 +405,10 @@ export function DepartmentsView({
   const [formOpen, setFormOpen] = useState(false)
   const [editingDept, setEditingDept] = useState<DepartmentRecord | null>(null)
   const [addingDept, setAddingDept] = useState<DepartmentRecord | null>(null)
+  const [pingMember, setPingMember] = useState<DepartmentMemberRecord | null>(
+    null,
+  )
+  const actorCanPing = canSendSlackPing(actor)
 
   const reload = useCallback(() => {
     setRefreshTick((t) => t + 1)
@@ -650,7 +657,7 @@ export function DepartmentsView({
                         <TableHead className="px-4">Member</TableHead>
                         <TableHead>Year / Batch</TableHead>
                         <TableHead>Team Role</TableHead>
-                        {(actor.isAdmin || dept.canManageMembers) && (
+                        {(actor.isAdmin || dept.canManageMembers || actorCanPing) && (
                           <TableHead className="px-4 text-right">
                             Actions
                           </TableHead>
@@ -713,9 +720,22 @@ export function DepartmentsView({
                               </Badge>
                             </TableCell>
 
-                            {(actor.isAdmin || dept.canManageMembers) && (
+                            {(actor.isAdmin ||
+                              dept.canManageMembers ||
+                              actorCanPing) && (
                               <TableCell className="px-4 text-right">
                                 <div className="inline-flex items-center gap-1">
+                                  {actorCanPing && member.canDmSlack && (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      title="Ping on Slack"
+                                      onClick={() => setPingMember(member)}
+                                    >
+                                      <Send className="size-3.5" />
+                                    </Button>
+                                  )}
                                   {actor.isAdmin && (
                                     <Button
                                       type="button"
@@ -742,33 +762,34 @@ export function DepartmentsView({
                                     </Button>
                                   )}
 
-                                  {canRemoveRow ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="icon-sm"
-                                      disabled={
-                                        busyKey ===
-                                        `remove:${dept.id}:${member.userId}`
-                                      }
-                                      title="Remove from department"
-                                      onClick={() =>
-                                        void handleRemoveMember(
-                                          dept,
-                                          member.userId,
-                                        )
-                                      }
-                                    >
-                                      <UserMinus className="size-3.5" />
-                                    </Button>
-                                  ) : (
-                                    <span
-                                      title="Only President or Coordinators can modify In-charges"
-                                      className="inline-flex size-7 items-center justify-center text-muted-foreground/50"
-                                    >
-                                      <Lock className="size-3.5" />
-                                    </span>
-                                  )}
+                                  {(actor.isAdmin || dept.canManageMembers) &&
+                                    (canRemoveRow ? (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        disabled={
+                                          busyKey ===
+                                          `remove:${dept.id}:${member.userId}`
+                                        }
+                                        title="Remove from department"
+                                        onClick={() =>
+                                          void handleRemoveMember(
+                                            dept,
+                                            member.userId,
+                                          )
+                                        }
+                                      >
+                                        <UserMinus className="size-3.5" />
+                                      </Button>
+                                    ) : (
+                                      <span
+                                        title="Only President or Coordinators can modify In-charges"
+                                        className="inline-flex size-7 items-center justify-center text-muted-foreground/50"
+                                      >
+                                        <Lock className="size-3.5" />
+                                      </span>
+                                    ))}
                                 </div>
                               </TableCell>
                             )}
@@ -812,6 +833,21 @@ export function DepartmentsView({
             reload()
             void onDepartmentsChanged()
           }}
+        />
+      )}
+
+      {pingMember && (
+        <SlackPingDialog
+          key={pingMember.userId}
+          open={Boolean(pingMember)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPingMember(null)
+            }
+          }}
+          targetUserId={pingMember.userId}
+          targetName={pingMember.name}
+          targetEmail={pingMember.email}
         />
       )}
     </div>

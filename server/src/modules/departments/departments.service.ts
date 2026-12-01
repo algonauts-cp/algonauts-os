@@ -8,6 +8,7 @@ import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import { slugifyLabel } from "../../lib/slug.js"
 import type { AuthUser } from "../auth/auth.service.js"
+import { notifyCoordinatorAuditChannels } from "../slack/slack.service.js"
 
 const optionalTextSchema = z.string().trim().max(240).optional().nullable()
 
@@ -62,6 +63,7 @@ export interface DepartmentMemberRecord {
   graduationYear: number | null
   batch: string | null
   role: DepartmentMemberRole
+  canDmSlack: boolean
   addedAt: string
 }
 
@@ -102,6 +104,15 @@ const departmentInclude = {
           baseRole: true,
           graduationYear: true,
           batch: true,
+          slackIdentities: {
+            where: {
+              workspace: {
+                isActive: true,
+                botTokenEnc: { not: null },
+              },
+            },
+            select: { id: true },
+          },
         },
       },
     },
@@ -175,6 +186,7 @@ function serializeDepartment(
       graduationYear: m.user.graduationYear,
       batch: m.user.batch,
       role: m.role,
+      canDmSlack: m.user.slackIdentities.length > 0,
       addedAt: m.createdAt.toISOString(),
     })),
     createdAt: dept.createdAt.toISOString(),
@@ -473,13 +485,24 @@ export async function addDepartmentMember(params: {
       },
     })
 
-    return tx.department.findUniqueOrThrow({
+    const nextDept = await tx.department.findUniqueOrThrow({
       where: { id: dept.id },
       include: departmentInclude,
     })
+
+    return { nextDept, deptName: dept.name, targetUser }
   })
 
-  return serializeDepartment(updated, params.actor)
+  if (!params.actor.isAdmin) {
+    void notifyCoordinatorAuditChannels({
+      actorUserId: params.actor.id,
+      targetUserId: updated.targetUser.id,
+      title: `Delegated Team Change · ${updated.deptName}`,
+      message: `*${params.actor.name}* added *${updated.targetUser.name}* (${updated.targetUser.email}) as *${params.input.role}* in *${updated.deptName}*.`,
+    })
+  }
+
+  return serializeDepartment(updated.nextDept, params.actor)
 }
 
 export async function updateDepartmentMemberRole(params: {
@@ -567,6 +590,9 @@ export async function removeDepartmentMember(params: {
           userId: params.targetUserId,
         },
       },
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+      },
     })
     if (!membership) {
       throw new HttpError(404, "Department membership not found.")
@@ -597,11 +623,22 @@ export async function removeDepartmentMember(params: {
       },
     })
 
-    return tx.department.findUniqueOrThrow({
+    const nextDept = await tx.department.findUniqueOrThrow({
       where: { id: dept.id },
       include: departmentInclude,
     })
+
+    return { nextDept, deptName: dept.name, targetUser: membership.user }
   })
 
-  return serializeDepartment(updated, params.actor)
+  if (!params.actor.isAdmin) {
+    void notifyCoordinatorAuditChannels({
+      actorUserId: params.actor.id,
+      targetUserId: updated.targetUser.id,
+      title: `Delegated Team Change · ${updated.deptName}`,
+      message: `*${params.actor.name}* removed *${updated.targetUser.name}* (${updated.targetUser.email}) from *${updated.deptName}*.`,
+    })
+  }
+
+  return serializeDepartment(updated.nextDept, params.actor)
 }
