@@ -21,6 +21,7 @@ import { meetingsRouter } from "./modules/meetings/meetings.routes.js"
 import { membersRouter } from "./modules/members/members.routes.js"
 import { rolesRouter } from "./modules/roles/roles.routes.js"
 import { slackRouter } from "./modules/slack/slack.routes.js"
+import { workflowsRouter } from "./modules/workflows/workflows.routes.js"
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const clientDistDir = path.resolve(currentDir, "../../client/dist")
@@ -88,6 +89,7 @@ export function createApp() {
   app.use("/api/academy", academyRouter)
   app.use("/api/logistics", logisticsRouter)
   app.use("/api/events", eventsRouter)
+  app.use("/api/workflows", workflowsRouter)
   app.use("/api/slack", slackRouter)
   app.use("/api/audit-logs", auditRouter)
 

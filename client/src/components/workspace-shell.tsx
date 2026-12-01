@@ -25,6 +25,7 @@ import { EventsView } from "@/components/events-view"
 import { LogisticsView } from "@/components/logistics-view"
 import { MeetingsView } from "@/components/meetings-view"
 import { MembersView } from "@/components/members-view"
+import { MyWorkflowTasksCard } from "@/components/my-workflow-tasks-card"
 import { ProfileView } from "@/components/profile-view"
 import { RolesView } from "@/components/roles-view"
 import { SlackView } from "@/components/slack-view"
@@ -554,6 +555,10 @@ export function WorkspaceShell({
 
                   <SystemHealthCard />
                 </div>
+
+                <MyWorkflowTasksCard
+                  onOpenEvents={() => setActiveTab("events")}
+                />
               </div>
             )}
 
