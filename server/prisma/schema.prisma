@@ -312,6 +312,32 @@ enum MailDispatchStatus {
   FAILED
 }
 
+enum FinanceEntryKind {
+  INCOME
+  EXPENSE
+}
+
+enum FinanceCategory {
+  SPONSORSHIP
+  COLLEGE_ALLOCATION
+  REGISTRATION_FEE
+  EVENT_SUPPLIES
+  PRINTING
+  MERCHANDISE
+  PRIZES
+  SOFTWARE_INFRA
+  TRAVEL
+  REFRESHMENTS
+  OTHER
+}
+
+enum ReimbursementStatus {
+  SUBMITTED
+  APPROVED
+  REIMBURSED
+  REJECTED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -382,6 +408,9 @@ model User {
   updatedMailSettings       MailProviderSetting[]      @relation("MailSettingUpdatedBy")
   createdMailTemplates      MailTemplate[]             @relation("MailTemplateCreatedBy")
   mailDispatches            MailDispatchLog[]          @relation("MailDispatchActor")
+  recordedFinanceEntries    FinanceTransaction[]       @relation("FinanceRecordedBy")
+  submittedReimbursements   ReimbursementClaim[]       @relation("ClaimantUser")
+  reviewedReimbursements    ReimbursementClaim[]       @relation("ReimbursementReviewedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -792,6 +821,8 @@ model ProcurementRequest {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
+  reimbursements ReimbursementClaim[]
+
   @@index([status, createdAt])
 }
 
@@ -823,8 +854,10 @@ model Event {
   runsheetItems    EventRunsheetItem[]
   incidents        EventIncident[]
   insightReports   AiInsightReport[]
-  forms            ClubForm[]
-  mailDispatches   MailDispatchLog[]
+  forms               ClubForm[]
+  mailDispatches      MailDispatchLog[]
+  financeTransactions FinanceTransaction[]
+  reimbursements      ReimbursementClaim[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -1214,4 +1247,61 @@ model MailDispatchLog {
 
   @@index([createdAt])
   @@index([kind, createdAt])
+}
+
+model FinanceTransaction {
+  id                    String           @id @default(cuid())
+  kind                  FinanceEntryKind
+  category              FinanceCategory  @default(OTHER)
+  title                 String
+  amountInr             Int
+  occurredAt            DateTime         @default(now())
+  sponsorOrCounterparty String?
+  referenceCode         String?
+  receiptUrl            String?
+  notes                 String?
+  eventId               String?
+  event                 Event?           @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  recordedByUserId      String?
+  recordedBy            User?            @relation("FinanceRecordedBy", fields: [recordedByUserId], references: [id], onDelete: SetNull)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  linkedClaims ReimbursementClaim[]
+
+  @@index([kind, occurredAt])
+  @@index([eventId])
+}
+
+model ReimbursementClaim {
+  id               String              @id @default(cuid())
+  claimCode        String              @unique
+  title            String
+  category         FinanceCategory     @default(EVENT_SUPPLIES)
+  amountInr        Int
+  incurredAt       DateTime            @default(now())
+  upiOrPaymentHint String?
+  receiptUrl       String?
+  notes            String?
+  status           ReimbursementStatus @default(SUBMITTED)
+  claimantUserId   String
+  claimant         User                @relation("ClaimantUser", fields: [claimantUserId], references: [id], onDelete: Cascade)
+  eventId          String?
+  event            Event?              @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  procurementId    String?
+  procurement      ProcurementRequest? @relation(fields: [procurementId], references: [id], onDelete: SetNull)
+  reviewedByUserId String?
+  reviewedBy       User?               @relation("ReimbursementReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewedAt       DateTime?
+  reviewNote       String?
+  reimbursedAt     DateTime?
+  paymentReference String?
+  linkedLedgerTxId String?
+  linkedLedgerTx   FinanceTransaction? @relation(fields: [linkedLedgerTxId], references: [id], onDelete: SetNull)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([status, createdAt])
+  @@index([claimantUserId, status])
+  @@index([eventId])
 }

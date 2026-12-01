@@ -12,6 +12,7 @@ const PING_PERMISSIONS = [
   "meetings:schedule",
   "slack:broadcast",
   "mail:send",
+  "finance:manage",
 ]
 
 export function canSendSlackPing(user: AuthUser): boolean {

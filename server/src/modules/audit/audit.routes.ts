@@ -16,6 +16,7 @@ const CATEGORY_PREFIX_MAP: Record<string, string> = {
   events: "EVENT_",
   forms: "FORM_",
   mail: "MAIL_",
+  finance: "FINANCE_",
   workflows: "WORKFLOW_",
   assets: "ASSET_",
   execution: "EXECUTION_",

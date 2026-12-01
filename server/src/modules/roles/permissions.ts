@@ -119,6 +119,15 @@ export const PERMISSION_CATALOG = [
     isSensitive: true,
   },
   {
+    key: "finance:manage",
+    label: "Manage Club Budget & Reimbursements",
+    category: "Governance",
+    description:
+      "Record sponsorships and expenses, approve member reimbursements, mark payouts, and export financial ledgers.",
+    adminOnly: false,
+    isSensitive: true,
+  },
+  {
     key: "audit:view",
     label: "View Audit Logs",
     category: "Governance",

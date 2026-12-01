@@ -2861,6 +2861,7 @@ export type InboxItemKind =
   | "INCIDENT_OPEN"
   | "CHECKOUT_OVERDUE"
   | "STORE_OVERDUE_ALERT"
+  | "FINANCE_CLAIMS_PENDING"
   | "MEETING_RSVP"
   | "SLACK_PING_RECEIVED"
 
@@ -2876,6 +2877,7 @@ export interface ActionInboxItem {
       | "overview"
       | "events"
       | "logistics"
+      | "finance"
       | "meetings"
       | "slack"
       | "academy"
@@ -3463,5 +3465,211 @@ export async function downloadAuditLogsCsv(params: {
   return downloadCsvEndpoint(
     `/api/audit-logs/export.csv${suffix}`,
     "algonauts-audit-logs.csv",
+  )
+}
+
+export type FinanceEntryKind = "INCOME" | "EXPENSE"
+export type FinanceCategory =
+  | "SPONSORSHIP"
+  | "COLLEGE_ALLOCATION"
+  | "REGISTRATION_FEE"
+  | "EVENT_SUPPLIES"
+  | "PRINTING"
+  | "MERCHANDISE"
+  | "PRIZES"
+  | "SOFTWARE_INFRA"
+  | "TRAVEL"
+  | "REFRESHMENTS"
+  | "OTHER"
+
+export type ReimbursementStatus =
+  | "SUBMITTED"
+  | "APPROVED"
+  | "REIMBURSED"
+  | "REJECTED"
+
+export interface FinanceTransactionRecord {
+  id: string
+  kind: FinanceEntryKind
+  category: FinanceCategory
+  title: string
+  amountInr: number
+  occurredAt: string
+  sponsorOrCounterparty: string | null
+  referenceCode: string | null
+  receiptUrl: string | null
+  notes: string | null
+  event: { id: string; title: string } | null
+  recordedBy: { id: string; name: string } | null
+  createdAt: string
+}
+
+export interface ReimbursementClaimRecord {
+  id: string
+  claimCode: string
+  title: string
+  category: FinanceCategory
+  amountInr: number
+  incurredAt: string
+  upiOrPaymentHint: string | null
+  receiptUrl: string | null
+  notes: string | null
+  status: ReimbursementStatus
+  claimant: { id: string; name: string; email: string }
+  event: { id: string; title: string } | null
+  procurement: { id: string; title: string; plannedItemName: string } | null
+  reviewedBy: { id: string; name: string } | null
+  reviewedAt: string | null
+  reviewNote: string | null
+  reimbursedAt: string | null
+  paymentReference: string | null
+  linkedLedgerTxId: string | null
+  createdAt: string
+}
+
+export interface FinanceWorkspaceResponse {
+  canManage: boolean
+  summary: {
+    totalIncomeInr: number
+    totalExpenseInr: number
+    netBalanceInr: number
+    submittedCount: number
+    submittedAmountInr: number
+    approvedUnpaidCount: number
+    approvedUnpaidInr: number
+    myPendingInr: number
+    myReimbursedInr: number
+  }
+  eventBreakdown: Array<{
+    eventId: string
+    eventTitle: string
+    incomeInr: number
+    expenseInr: number
+    pendingClaimsInr: number
+    netInr: number
+  }>
+  transactions: FinanceTransactionRecord[]
+  claims: ReimbursementClaimRecord[]
+  options: {
+    events: Array<{
+      id: string
+      title: string
+      startsAt: string
+      status: EventStatus
+    }>
+    procurements: Array<{
+      id: string
+      title: string
+      itemName: string
+      costInr: number | null
+    }>
+  }
+}
+
+export async function getFinanceWorkspace(
+  signal?: AbortSignal,
+): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>("/api/finance", { signal })
+}
+
+export async function createFinanceTransaction(input: {
+  kind: FinanceEntryKind
+  category: FinanceCategory
+  title: string
+  amountInr: number
+  occurredAt?: string | null
+  sponsorOrCounterparty?: string | null
+  referenceCode?: string | null
+  receiptUrl?: string | null
+  notes?: string | null
+  eventId?: string | null
+}): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>("/api/finance/transactions", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteFinanceTransaction(
+  transactionId: string,
+): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>(
+    `/api/finance/transactions/${transactionId}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function createReimbursementClaim(input: {
+  title: string
+  category: FinanceCategory
+  amountInr: number
+  incurredAt?: string | null
+  upiOrPaymentHint?: string | null
+  receiptUrl?: string | null
+  notes?: string | null
+  eventId?: string | null
+  procurementId?: string | null
+}): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>("/api/finance/claims", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function withdrawReimbursementClaim(
+  claimId: string,
+): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>(`/api/finance/claims/${claimId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function approveReimbursementClaim(
+  claimId: string,
+  input?: { reviewNote?: string | null },
+): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>(
+    `/api/finance/claims/${claimId}/approve`,
+    {
+      method: "POST",
+      body: JSON.stringify(input ?? {}),
+    },
+  )
+}
+
+export async function reimburseClaimPayout(
+  claimId: string,
+  input?: { reviewNote?: string | null; paymentReference?: string | null },
+): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>(
+    `/api/finance/claims/${claimId}/reimburse`,
+    {
+      method: "POST",
+      body: JSON.stringify(input ?? {}),
+    },
+  )
+}
+
+export async function rejectReimbursementClaim(
+  claimId: string,
+  input?: { reviewNote?: string | null },
+): Promise<FinanceWorkspaceResponse> {
+  return apiFetch<FinanceWorkspaceResponse>(
+    `/api/finance/claims/${claimId}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify(input ?? {}),
+    },
+  )
+}
+
+export async function downloadFinanceCsv(
+  type: "transactions" | "claims",
+): Promise<void> {
+  return downloadCsvEndpoint(
+    `/api/finance/export.csv?type=${type}`,
+    type === "claims"
+      ? "algonauts-reimbursement-claims.csv"
+      : "algonauts-finance-ledger.csv",
   )
 }

@@ -39,6 +39,7 @@ const PING_ALLOWED_PERMISSIONS: PermissionKey[] = [
   "meetings:schedule",
   "slack:broadcast",
   "mail:send",
+  "finance:manage",
 ]
 
 function hasPingPermission(actor: AuthUser): boolean {
