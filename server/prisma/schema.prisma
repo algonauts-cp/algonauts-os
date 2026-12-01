@@ -129,6 +129,55 @@ enum ProcurementStatus {
   CANCELLED
 }
 
+enum EventCategory {
+  CONTEST
+  WORKSHOP
+  HACKATHON
+  ORIENTATION
+  GENERAL
+}
+
+enum EventStatus {
+  DRAFT
+  PLANNING
+  READY
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum EventTempRole {
+  EVENT_LEAD
+  STAGE_COORDINATOR
+  ROOM_IN_CHARGE
+  REGISTRATION_DESK
+  TECH_SUPPORT
+  PROBLEM_SETTER
+  JUDGE
+  LOGISTICS_RUNNER
+  PHOTOGRAPHY_MEDIA
+  VOLUNTEER
+}
+
+enum RoomZoneKind {
+  REGISTRATION
+  MAIN_STAGE
+  CONTEST_LAB
+  WORKSHOP_ROOM
+  HELP_DESK
+  HOLDING_STORAGE
+  REFRESHMENTS
+  OTHER
+}
+
+enum RoomAllocationStatus {
+  PLANNED
+  READY
+  ACTIVE
+  FULL
+  CLOSED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -176,6 +225,10 @@ model User {
   requestedProcurements     ProcurementRequest[]       @relation("ProcurementRequestedBy")
   approvedProcurements      ProcurementRequest[]       @relation("ProcurementApprovedBy")
   purchasedProcurements     ProcurementRequest[]       @relation("ProcurementPurchasedBy")
+  ledEvents                 Event[]                    @relation("EventLead")
+  createdEvents             Event[]                    @relation("EventCreatedBy")
+  eventRosterMemberships    EventRosterMember[]        @relation("EventRosterUser")
+  addedEventRosterMembers   EventRosterMember[]        @relation("EventRosterAddedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -585,6 +638,78 @@ model ProcurementRequest {
   updatedAt            DateTime          @updatedAt
 
   @@index([status, createdAt])
+}
+
+model Event {
+  id                   String        @id @default(cuid())
+  slug                 String        @unique
+  title                String
+  category             EventCategory @default(CONTEST)
+  status               EventStatus   @default(DRAFT)
+  description          String?
+  venueSummary         String?
+  startsAt             DateTime
+  endsAt               DateTime
+  timezone             String        @default("Asia/Kolkata")
+  expectedParticipants Int?
+  leadUserId           String?
+  lead                 User?         @relation("EventLead", fields: [leadUserId], references: [id], onDelete: SetNull)
+  createdByUserId      String?
+  createdBy            User?         @relation("EventCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  rooms  EventRoom[]
+  roster EventRosterMember[]
+
+  @@index([status, startsAt])
+  @@index([leadUserId])
+}
+
+model EventRoom {
+  id             String               @id @default(cuid())
+  eventId        String
+  event          Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  roomCode       String
+  name           String
+  building       String?
+  floorLabel     String               @default("Floor 1")
+  zoneKind       RoomZoneKind         @default(CONTEST_LAB)
+  capacity       Int
+  allocatedCount Int                  @default(0)
+  gridRow        Int                  @default(1)
+  gridCol        Int                  @default(1)
+  facilities     String[]             @default([])
+  notes          String?
+  status         RoomAllocationStatus @default(PLANNED)
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  assignedCrew EventRosterMember[]
+
+  @@unique([eventId, roomCode])
+  @@index([eventId, floorLabel, gridRow, gridCol])
+}
+
+model EventRosterMember {
+  id             String        @id @default(cuid())
+  eventId        String
+  event          Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User          @relation("EventRosterUser", fields: [userId], references: [id], onDelete: Cascade)
+  isEventLead    Boolean       @default(false)
+  temporaryRole  EventTempRole @default(VOLUNTEER)
+  roleLabel      String?
+  assignedRoomId String?
+  assignedRoom   EventRoom?    @relation(fields: [assignedRoomId], references: [id], onDelete: SetNull)
+  addedByUserId  String?
+  addedBy        User?         @relation("EventRosterAddedBy", fields: [addedByUserId], references: [id], onDelete: SetNull)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@index([assignedRoomId])
 }
 
 model Session {

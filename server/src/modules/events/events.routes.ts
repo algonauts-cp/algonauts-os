@@ -1,0 +1,271 @@
+import { type Request, type Response, Router } from "express"
+import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+import {
+  requireAuth,
+  requirePermission,
+} from "../../middleware/require-auth.js"
+import {
+  addEventRosterMember,
+  addRosterMemberSchema,
+  createEvent,
+  createEventRoom,
+  createEventSchema,
+  deleteEventRoom,
+  listEventCandidates,
+  listEvents,
+  removeEventRosterMember,
+  seedCampusEventRooms,
+  seedCampusFloorSchema,
+  updateEvent,
+  updateEventRoom,
+  updateEventRosterMember,
+  updateEventSchema,
+  updateRosterMemberSchema,
+  upsertRoomSchema,
+} from "./events.service.js"
+
+export const eventsRouter = Router()
+
+eventsRouter.use(requireAuth)
+
+eventsRouter.get("/", async (req: Request, res: Response, next) => {
+  try {
+    const filter =
+      typeof req.query["filter"] === "string" ? req.query["filter"] : "active"
+    const data = await listEvents({ actor: req.authUser!, filter })
+    res.json(data)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+eventsRouter.get("/candidates", async (req: Request, res: Response, next) => {
+  const actor = req.authUser!
+  const allowed =
+    actor.isAdmin ||
+    actor.permissions.includes("events:create") ||
+    actor.permissions.includes("team:manage_members") ||
+    actor.permissions.includes("events:manage_roles")
+  if (!allowed) {
+    res.status(403).json({
+      error: "Event management or team delegation permission required.",
+    })
+    return
+  }
+
+  try {
+    const data = await listEventCandidates()
+    res.json(data)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+eventsRouter.post(
+  "/",
+  requirePermission("events:create"),
+  async (req: Request, res: Response, next) => {
+    const parsed = createEventSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid event payload.",
+      })
+      return
+    }
+
+    try {
+      const result = await createEvent({
+        actor: req.authUser!,
+        input: parsed.data,
+      })
+      res.status(201).json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.patch(
+  "/:id",
+  requirePermission("events:create"),
+  async (req: Request, res: Response, next) => {
+    const parsed = updateEventSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid event update payload.",
+      })
+      return
+    }
+
+    try {
+      const result = await updateEvent({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.post(
+  "/:id/rooms/seed-campus",
+  requirePermission("events:create"),
+  async (req: Request, res: Response, next) => {
+    const parsed = seedCampusFloorSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid campus floor selection.",
+      })
+      return
+    }
+
+    try {
+      const result = await seedCampusEventRooms({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        input: parsed.data,
+      })
+      res.status(201).json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.post(
+  "/:id/rooms",
+  requirePermission("events:create"),
+  async (req: Request, res: Response, next) => {
+    const parsed = upsertRoomSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid room payload.",
+      })
+      return
+    }
+
+    try {
+      const result = await createEventRoom({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        input: parsed.data,
+      })
+      res.status(201).json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.patch(
+  "/:id/rooms/:roomId",
+  requirePermission("events:create"),
+  async (req: Request, res: Response, next) => {
+    const parsed = upsertRoomSchema.partial().safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid room update payload.",
+      })
+      return
+    }
+
+    try {
+      const result = await updateEventRoom({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        roomId: getParam(req, "roomId"),
+        input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.delete(
+  "/:id/rooms/:roomId",
+  requirePermission("events:create"),
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await deleteEventRoom({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        roomId: getParam(req, "roomId"),
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.post("/:id/roster", async (req: Request, res: Response, next) => {
+  const parsed = addRosterMemberSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({
+      error:
+        parsed.error.issues[0]?.message ?? "Invalid event roster payload.",
+    })
+    return
+  }
+
+  try {
+    const result = await addEventRosterMember({
+      actor: req.authUser!,
+      eventId: getParam(req, "id"),
+      input: parsed.data,
+    })
+    res.status(201).json(result)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+eventsRouter.patch(
+  "/:id/roster/:userId",
+  async (req: Request, res: Response, next) => {
+    const parsed = updateRosterMemberSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid role update payload.",
+      })
+      return
+    }
+
+    try {
+      const result = await updateEventRosterMember({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        userId: getParam(req, "userId"),
+        input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+eventsRouter.delete(
+  "/:id/roster/:userId",
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await removeEventRosterMember({
+        actor: req.authUser!,
+        eventId: getParam(req, "id"),
+        userId: getParam(req, "userId"),
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
