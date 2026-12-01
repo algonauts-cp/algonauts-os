@@ -178,6 +178,49 @@ enum RoomAllocationStatus {
   CLOSED
 }
 
+enum WorkflowPhase {
+  PRE_EVENT
+  DAY_BEFORE
+  EVENT_DAY
+  POST_EVENT
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum WorkflowTaskStatus {
+  BACKLOG
+  READY
+  IN_PROGRESS
+  IN_REVIEW
+  VERIFIED
+  BLOCKED
+}
+
+enum EventAssetType {
+  POSTER_DESIGN
+  BANNER_PRINT
+  PROBLEM_SET
+  EDITORIAL_SOLUTIONS
+  RULEBOOK
+  SLIDE_DECK
+  RUNBOOK
+  FORM_LINK
+  OTHER
+}
+
+enum AssetStage {
+  DRAFT
+  STAGING
+  REVIEW
+  PRINT_READY
+  LOCKED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -229,6 +272,13 @@ model User {
   createdEvents             Event[]                    @relation("EventCreatedBy")
   eventRosterMemberships    EventRosterMember[]        @relation("EventRosterUser")
   addedEventRosterMembers   EventRosterMember[]        @relation("EventRosterAddedBy")
+  ownedEventTasks           EventTask[]                @relation("EventTaskOwner")
+  backupEventTasks          EventTask[]                @relation("EventTaskBackup")
+  verifiedEventTasks        EventTask[]                @relation("EventTaskVerifiedBy")
+  createdEventTasks         EventTask[]                @relation("EventTaskCreatedBy")
+  ownedEventAssets          EventAsset[]               @relation("EventAssetOwner")
+  approvedEventAssets       EventAsset[]               @relation("EventAssetApprovedBy")
+  lockedEventAssets         EventAsset[]               @relation("EventAssetLockedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -285,8 +335,9 @@ model Department {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  members  DepartmentMember[]
-  meetings Meeting[]
+  members    DepartmentMember[]
+  meetings   Meeting[]
+  eventTasks EventTask[]
 
   @@index([isActive, name])
 }
@@ -549,6 +600,7 @@ model InventoryItem {
 
   checkouts           InventoryCheckout[]
   procurementRequests ProcurementRequest[]
+  eventAssets         EventAsset[]
 
   @@index([isActive, category, name])
 }
@@ -659,8 +711,11 @@ model Event {
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
 
-  rooms  EventRoom[]
-  roster EventRosterMember[]
+  rooms            EventRoom[]
+  roster           EventRosterMember[]
+  tasks            EventTask[]
+  taskDependencies EventTaskDependency[]
+  assets           EventAsset[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -686,6 +741,7 @@ model EventRoom {
   updatedAt      DateTime             @updatedAt
 
   assignedCrew EventRosterMember[]
+  tasks        EventTask[]
 
   @@unique([eventId, roomCode])
   @@index([eventId, floorLabel, gridRow, gridCol])
@@ -710,6 +766,88 @@ model EventRosterMember {
   @@unique([eventId, userId])
   @@index([userId])
   @@index([assignedRoomId])
+}
+
+model EventTask {
+  id               String             @id @default(cuid())
+  eventId          String
+  event            Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title            String
+  description      String?
+  phase            WorkflowPhase      @default(PRE_EVENT)
+  priority         TaskPriority       @default(MEDIUM)
+  status           WorkflowTaskStatus @default(BACKLOG)
+  ownerUserId      String?
+  owner            User?              @relation("EventTaskOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  backupUserId     String?
+  backupOwner      User?              @relation("EventTaskBackup", fields: [backupUserId], references: [id], onDelete: SetNull)
+  departmentId     String?
+  department       Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  roomId           String?
+  room             EventRoom?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  dueAt            DateTime?
+  estimatedMinutes Int?
+  verificationNote String?
+  verifiedByUserId String?
+  verifiedBy       User?              @relation("EventTaskVerifiedBy", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  verifiedAt       DateTime?
+  createdByUserId  String?
+  createdBy        User?              @relation("EventTaskCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  dependencies EventTaskDependency[] @relation("TaskDependsOn")
+  dependents   EventTaskDependency[] @relation("TaskDependents")
+  assets       EventAsset[]
+
+  @@index([eventId, status, phase])
+  @@index([ownerUserId, status])
+  @@index([backupUserId, status])
+}
+
+model EventTaskDependency {
+  id              String    @id @default(cuid())
+  eventId         String
+  event           Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  taskId          String
+  task            EventTask @relation("TaskDependsOn", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOnTaskId String
+  dependsOn       EventTask @relation("TaskDependents", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+  createdAt       DateTime  @default(now())
+
+  @@unique([taskId, dependsOnTaskId])
+  @@index([eventId, taskId])
+  @@index([eventId, dependsOnTaskId])
+}
+
+model EventAsset {
+  id               String         @id @default(cuid())
+  eventId          String
+  event            Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title            String
+  assetType        EventAssetType @default(OTHER)
+  stage            AssetStage     @default(DRAFT)
+  versionLabel     String         @default("v1.0")
+  stagingUrl       String?
+  finalUrl         String?
+  specs            String?
+  notes            String?
+  linkedTaskId     String?
+  linkedTask       EventTask?     @relation(fields: [linkedTaskId], references: [id], onDelete: SetNull)
+  inventoryItemId  String?
+  inventoryItem    InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+  ownerUserId      String?
+  owner            User?          @relation("EventAssetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  approvedByUserId String?
+  approvedBy       User?          @relation("EventAssetApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  approvedAt       DateTime?
+  lockedByUserId   String?
+  lockedBy         User?          @relation("EventAssetLockedBy", fields: [lockedByUserId], references: [id], onDelete: SetNull)
+  lockedAt         DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([eventId, stage, assetType])
 }
 
 model Session {

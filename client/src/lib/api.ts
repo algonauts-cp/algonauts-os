@@ -1903,6 +1903,8 @@ export interface EventRecord {
     canManageWorkspace: boolean
     canManageRoles: boolean
     canDelegateRoster: boolean
+    canManageTasks: boolean
+    canApproveAssets: boolean
   }
   stats: {
     roomCount: number
@@ -1910,6 +1912,8 @@ export interface EventRecord {
     totalAllocatedSeats: number
     rosterCount: number
     leadCount: number
+    taskCount: number
+    assetCount: number
   }
   rooms: EventRoomRecord[]
   roster: EventRosterMemberRecord[]
@@ -2096,4 +2100,328 @@ export async function seedCampusEventRooms(
     method: "POST",
     body: JSON.stringify(input),
   })
+}
+
+export type WorkflowPhase =
+  | "PRE_EVENT"
+  | "DAY_BEFORE"
+  | "EVENT_DAY"
+  | "POST_EVENT"
+
+export type TaskPriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+
+export type WorkflowTaskStatus =
+  | "BACKLOG"
+  | "READY"
+  | "IN_PROGRESS"
+  | "IN_REVIEW"
+  | "VERIFIED"
+  | "BLOCKED"
+
+export type EventAssetType =
+  | "POSTER_DESIGN"
+  | "BANNER_PRINT"
+  | "PROBLEM_SET"
+  | "EDITORIAL_SOLUTIONS"
+  | "RULEBOOK"
+  | "SLIDE_DECK"
+  | "RUNBOOK"
+  | "FORM_LINK"
+  | "OTHER"
+
+export type AssetStage =
+  | "DRAFT"
+  | "STAGING"
+  | "REVIEW"
+  | "PRINT_READY"
+  | "LOCKED"
+
+export interface WorkflowTaskNodeSummary {
+  id: string
+  title: string
+  status: WorkflowTaskStatus
+}
+
+export interface WorkflowTaskRecord {
+  id: string
+  eventId: string
+  title: string
+  description: string | null
+  phase: WorkflowPhase
+  priority: TaskPriority
+  status: WorkflowTaskStatus
+  dagLayer: number
+  owner: { id: string; name: string; email: string } | null
+  backupOwner: { id: string; name: string; email: string } | null
+  department: { id: string; name: string; slug: string } | null
+  room: { id: string; roomCode: string; name: string; floorLabel: string } | null
+  dueAt: string | null
+  estimatedMinutes: number | null
+  verificationNote: string | null
+  verifiedBy: { id: string; name: string; email: string } | null
+  verifiedAt: string | null
+  linkedAssetCount: number
+  prerequisites: WorkflowTaskNodeSummary[]
+  dependents: WorkflowTaskNodeSummary[]
+  blockingPrerequisites: WorkflowTaskNodeSummary[]
+  isBlockedByDependencies: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkflowDependencyEdge {
+  id: string
+  taskId: string
+  dependsOnTaskId: string
+}
+
+export interface EventAssetRecord {
+  id: string
+  eventId: string
+  title: string
+  assetType: EventAssetType
+  stage: AssetStage
+  versionLabel: string
+  stagingUrl: string | null
+  finalUrl: string | null
+  specs: string | null
+  notes: string | null
+  linkedTask: { id: string; title: string; status: WorkflowTaskStatus } | null
+  inventoryItem: { id: string; name: string; sku: string | null } | null
+  owner: { id: string; name: string; email: string } | null
+  approvedBy: { id: string; name: string; email: string } | null
+  approvedAt: string | null
+  lockedBy: { id: string; name: string; email: string } | null
+  lockedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EventWorkflowWorkspace {
+  eventId: string
+  eventTitle: string
+  permissions: {
+    isEventLead: boolean
+    canManageTasks: boolean
+    canManageAssets: boolean
+    canApproveAssets: boolean
+  }
+  summary: {
+    totalTasks: number
+    verifiedCount: number
+    readyCount: number
+    blockedCount: number
+    inProgressCount: number
+    criticalCount: number
+    assetCount: number
+    printReadyCount: number
+    lockedCount: number
+  }
+  tasks: WorkflowTaskRecord[]
+  dependencies: WorkflowDependencyEdge[]
+  assets: EventAssetRecord[]
+  options: {
+    departments: Array<{ id: string; name: string; slug: string }>
+    rooms: Array<{ id: string; roomCode: string; name: string; floorLabel: string }>
+    members: EventCandidateMember[]
+    inventoryItems: Array<{
+      id: string
+      name: string
+      sku: string | null
+      availableQty: number
+    }>
+  }
+}
+
+export interface MyWorkflowTaskRecord {
+  id: string
+  title: string
+  phase: WorkflowPhase
+  priority: TaskPriority
+  status: WorkflowTaskStatus
+  roleInTask: "OWNER" | "BACKUP"
+  dueAt: string | null
+  event: {
+    id: string
+    title: string
+    status: EventStatus
+    startsAt: string
+  }
+  room: { id: string; roomCode: string; name: string } | null
+  isBlockedByDependencies: boolean
+  blockingCount: number
+}
+
+export async function listMyWorkflowTasks(
+  signal?: AbortSignal,
+): Promise<{ tasks: MyWorkflowTaskRecord[] }> {
+  return apiFetch<{ tasks: MyWorkflowTaskRecord[] }>("/api/workflows/my-tasks", {
+    signal,
+  })
+}
+
+export async function getEventWorkflowWorkspace(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(`/api/workflows/events/${eventId}`, {
+    signal,
+  })
+}
+
+export async function seedWorkflowPlaybook(
+  eventId: string,
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/seed-playbook`,
+    { method: "POST" },
+  )
+}
+
+export async function createWorkflowTask(
+  eventId: string,
+  input: {
+    title: string
+    description?: string | null
+    phase: WorkflowPhase
+    priority: TaskPriority
+    status: WorkflowTaskStatus
+    ownerUserId?: string | null
+    backupUserId?: string | null
+    departmentId?: string | null
+    roomId?: string | null
+    dueAt?: string | null
+    estimatedMinutes?: number | null
+    verificationNote?: string | null
+    dependsOnTaskIds?: string[]
+  },
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/tasks`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function updateWorkflowTask(
+  eventId: string,
+  taskId: string,
+  input: {
+    title?: string
+    description?: string | null
+    phase?: WorkflowPhase
+    priority?: TaskPriority
+    status?: WorkflowTaskStatus
+    ownerUserId?: string | null
+    backupUserId?: string | null
+    departmentId?: string | null
+    roomId?: string | null
+    dueAt?: string | null
+    estimatedMinutes?: number | null
+    verificationNote?: string | null
+  },
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/tasks/${taskId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteWorkflowTask(
+  eventId: string,
+  taskId: string,
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/tasks/${taskId}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function addWorkflowDependency(
+  eventId: string,
+  input: { taskId: string; dependsOnTaskId: string },
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/dependencies`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function removeWorkflowDependency(
+  eventId: string,
+  dependencyId: string,
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/dependencies/${dependencyId}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function createEventAsset(
+  eventId: string,
+  input: {
+    title: string
+    assetType: EventAssetType
+    stage?: AssetStage
+    versionLabel?: string
+    stagingUrl?: string | null
+    finalUrl?: string | null
+    specs?: string | null
+    notes?: string | null
+    linkedTaskId?: string | null
+    inventoryItemId?: string | null
+    ownerUserId?: string | null
+  },
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/assets`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function updateEventAsset(
+  eventId: string,
+  assetId: string,
+  input: {
+    title?: string
+    assetType?: EventAssetType
+    stage?: AssetStage
+    versionLabel?: string
+    stagingUrl?: string | null
+    finalUrl?: string | null
+    specs?: string | null
+    notes?: string | null
+    linkedTaskId?: string | null
+    inventoryItemId?: string | null
+    ownerUserId?: string | null
+  },
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/assets/${assetId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteEventAsset(
+  eventId: string,
+  assetId: string,
+): Promise<EventWorkflowWorkspace> {
+  return apiFetch<EventWorkflowWorkspace>(
+    `/api/workflows/events/${eventId}/assets/${assetId}`,
+    { method: "DELETE" },
+  )
 }

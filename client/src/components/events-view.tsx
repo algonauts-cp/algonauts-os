@@ -3,10 +3,12 @@ import {
   AlertCircle,
   Building2,
   CheckCircle2,
+  GitBranch,
   Layers,
   LayoutGrid,
   MapPin,
   MessageSquare,
+  PackageCheck,
   Pencil,
   Plus,
   RefreshCw,
@@ -26,6 +28,7 @@ import {
   EventRosterAddDialog,
   EventRosterRoleDialog,
 } from "@/components/event-dialogs"
+import { EventWorkflowPanel } from "@/components/event-workflow-panel"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -70,7 +73,7 @@ import {
 import { canSendSlackPing } from "@/lib/roles"
 
 type EventFilter = "active" | "completed" | "all"
-type EventDetailTab = "floor-map" | "roster"
+type EventDetailTab = "floor-map" | "workflow" | "assets" | "roster"
 type FloorDisplayMode = "blueprint" | "cards"
 
 const LIFECYCLE_STEPS: EventStatus[] = [
@@ -240,6 +243,26 @@ export function EventsView({ actor }: { actor: AuthUser }) {
       setBanner({ type: "success", message })
     }
   }
+
+  const handleWorkspaceCountsChange = useCallback(
+    (eventId: string, taskCount: number, assetCount: number) => {
+      setEvents((prev) =>
+        prev.map((ev) =>
+          ev.id === eventId
+            ? {
+                ...ev,
+                stats: {
+                  ...ev.stats,
+                  taskCount,
+                  assetCount,
+                },
+              }
+            : ev,
+        ),
+      )
+    },
+    [],
+  )
 
   const handleLifecycleChange = async (
     event: EventRecord,
@@ -721,7 +744,7 @@ export function EventsView({ actor }: { actor: AuthUser }) {
               </Card>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
                   <button
                     type="button"
                     onClick={() => setDetailTab("floor-map")}
@@ -733,6 +756,30 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                   >
                     <Layers className="size-3.5" />
                     Floor & Room Map ({selectedEvent.rooms.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("workflow")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      detailTab === "workflow"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <GitBranch className="size-3.5" />
+                    Workflow DAG ({selectedEvent.stats.taskCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("assets")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      detailTab === "assets"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <PackageCheck className="size-3.5" />
+                    Assets & Lock ({selectedEvent.stats.assetCount})
                   </button>
                   <button
                     type="button"
@@ -1062,6 +1109,14 @@ export function EventsView({ actor }: { actor: AuthUser }) {
                     </div>
                   )}
                 </div>
+              ) : detailTab === "workflow" || detailTab === "assets" ? (
+                <EventWorkflowPanel
+                  key={selectedEvent.id}
+                  actor={actor}
+                  event={selectedEvent}
+                  section={detailTab}
+                  onWorkspaceCountsChange={handleWorkspaceCountsChange}
+                />
               ) : (
                 <Card>
                   <CardContent className="p-0">

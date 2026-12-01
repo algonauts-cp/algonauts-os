@@ -252,6 +252,12 @@ const eventInclude = {
     },
     orderBy: [{ isEventLead: "desc" as const }, { user: { name: "asc" as const } }],
   },
+  _count: {
+    select: {
+      tasks: true,
+      assets: true,
+    },
+  },
 } satisfies Prisma.EventInclude
 
 type EventWithRelations = Prisma.EventGetPayload<{
@@ -275,12 +281,18 @@ function computeActorEventCapabilities(
   const canDelegateRoster =
     canCreateEvents ||
     (isLeadOfEvent && actor.permissions.includes("team:manage_members"))
+  const canManageTasks =
+    actor.isAdmin || actor.permissions.includes("tasks:manage") || isLeadOfEvent
+  const canApproveAssets =
+    actor.isAdmin || actor.permissions.includes("docs:approve_lock")
 
   return {
     isLeadOfEvent,
     canManageWorkspace,
     canManageRoles,
     canDelegateRoster,
+    canManageTasks,
+    canApproveAssets,
   }
 }
 
@@ -316,6 +328,8 @@ function formatEventRecord(event: EventWithRelations, actor: AuthUser) {
       totalAllocatedSeats,
       rosterCount: event.roster.length,
       leadCount: event.roster.filter((r) => r.isEventLead).length,
+      taskCount: event._count.tasks,
+      assetCount: event._count.assets,
     },
     rooms: event.rooms.map((room) => ({
       id: room.id,
@@ -367,7 +381,10 @@ export async function listEvents(params: {
 }) {
   const prisma = requirePrismaClient()
   const hasGlobalView =
-    params.actor.isAdmin || params.actor.permissions.includes("events:create")
+    params.actor.isAdmin ||
+    params.actor.permissions.includes("events:create") ||
+    params.actor.permissions.includes("tasks:manage") ||
+    params.actor.permissions.includes("docs:approve_lock")
 
   const visibilityWhere: Prisma.EventWhereInput = hasGlobalView
     ? {}
@@ -375,6 +392,16 @@ export async function listEvents(params: {
         OR: [
           { leadUserId: params.actor.id },
           { roster: { some: { userId: params.actor.id } } },
+          {
+            tasks: {
+              some: {
+                OR: [
+                  { ownerUserId: params.actor.id },
+                  { backupUserId: params.actor.id },
+                ],
+              },
+            },
+          },
           {
             status: {
               in: [EventStatus.READY, EventStatus.LIVE, EventStatus.COMPLETED],
