@@ -154,7 +154,24 @@ export function createApp() {
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {
     const indexHtmlPath = path.join(clientDistDir, "index.html")
+    const privacyHtmlPath = path.join(clientDistDir, "privacy.html")
+    const termsHtmlPath = path.join(clientDistDir, "terms.html")
+
     app.use(express.static(clientDistDir))
+    app.get(["/privacy", "/privacy/"], (_req: Request, res: Response, next: NextFunction) => {
+      if (fs.existsSync(privacyHtmlPath)) {
+        res.sendFile(privacyHtmlPath)
+        return
+      }
+      next()
+    })
+    app.get(["/terms", "/terms/"], (_req: Request, res: Response, next: NextFunction) => {
+      if (fs.existsSync(termsHtmlPath)) {
+        res.sendFile(termsHtmlPath)
+        return
+      }
+      next()
+    })
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== "GET" || req.path.startsWith("/api")) {
         next()

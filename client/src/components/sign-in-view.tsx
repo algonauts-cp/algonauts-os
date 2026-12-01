@@ -209,9 +209,24 @@ export function SignInView({
             </CardFooter>
           </Card>
 
-          <p className="text-center font-mono text-[10px] tracking-wider text-muted-foreground/75">
-            NST-ADYPU ALGONAUTS ENGINEERING · OAUTH 2.0 SESSION AUTH
-          </p>
+          <div className="space-y-1.5 text-center font-mono text-[10px] tracking-wider text-muted-foreground/75">
+            <p>NST-ADYPU ALGONAUTS ENGINEERING · OAUTH 2.0 SESSION AUTH</p>
+            <div className="flex items-center justify-center gap-3 text-[11px]">
+              <a
+                href="/privacy"
+                className="underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                Privacy Policy
+              </a>
+              <span aria-hidden="true">·</span>
+              <a
+                href="/terms"
+                className="underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                Terms of Service
+              </a>
+            </div>
+          </div>
         </div>
       </main>
     </div>
