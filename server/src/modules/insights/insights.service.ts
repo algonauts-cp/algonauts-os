@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { env } from "../../config/env.js"
 import { InsightEngineMode, InsightScope } from "../../generated/prisma/client.js"
-import { decryptSecret, encryptSecret } from "../../lib/crypto.js"
+import { encryptSecret, tryDecryptSecret } from "../../lib/crypto.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
@@ -73,11 +73,9 @@ async function resolveProviderConfig(actor: AuthUser) {
 
   if (enabled) {
     if (stored?.apiKeyEnc) {
-      try {
-        activeApiKey = decryptSecret(stored.apiKeyEnc)
+      activeApiKey = tryDecryptSecret(stored.apiKeyEnc)
+      if (activeApiKey) {
         activeSource = "stored"
-      } catch {
-        activeApiKey = null
       }
     }
     if (!activeApiKey && envKey) {

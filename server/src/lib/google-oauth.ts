@@ -109,18 +109,30 @@ export async function exchangeGoogleCodeForProfile(params: {
   scope: string | null
 }> {
   const client = createGoogleOAuthClient(params.redirectUri)
-  const { tokens } = await client.getToken(params.code)
+  const { tokens } = await client
+    .getToken(params.code)
+    .catch((error: unknown) => {
+      const detail =
+        error instanceof Error ? error.message : "OAuth code exchange failed."
+      throw new HttpError(
+        400,
+        `Google OAuth authorization failed (${detail}). Reconnect and verify your redirect URI matches Google Cloud Console.`,
+      )
+    })
   const accessToken = tokens.access_token ?? null
 
   if (!accessToken) {
-    throw new Error("Google OAuth did not return an access token.")
+    throw new HttpError(400, "Google OAuth did not return an access token.")
   }
 
   const profileRes = await fetchGoogleWithTimeout(GOOGLE_USERINFO_URL, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
   if (!profileRes.ok) {
-    throw new Error(`Failed to fetch Google account profile (${profileRes.status}).`)
+    throw new HttpError(
+      502,
+      `Failed to fetch Google account profile (${profileRes.status}).`,
+    )
   }
 
   const profile = (await profileRes.json()) as {
@@ -130,7 +142,10 @@ export async function exchangeGoogleCodeForProfile(params: {
   }
 
   if (!profile.email || !profile.email_verified) {
-    throw new Error("Connected Google account does not have a verified email.")
+    throw new HttpError(
+      400,
+      "Connected Google account does not have a verified email.",
+    )
   }
 
   return {
@@ -168,11 +183,19 @@ export async function refreshGoogleOAuthAccessToken(params: {
 
   const client = createGoogleOAuthClient(params.redirectUri)
   client.setCredentials({ refresh_token: params.refreshToken })
-  const tokenResult = await client.getAccessToken()
+  const tokenResult = await client.getAccessToken().catch((error: unknown) => {
+    const detail =
+      error instanceof Error ? error.message : "token refresh rejected"
+    throw new HttpError(
+      409,
+      `Google OAuth session expired or was revoked (${detail}). Disconnect and reconnect your club Google account.`,
+    )
+  })
   const freshToken = tokenResult.token ?? null
   if (!freshToken) {
-    throw new Error(
-      "Could not refresh Google access token. Reconnect the club Google account.",
+    throw new HttpError(
+      409,
+      "Could not refresh Google access token. Disconnect and reconnect your club Google account.",
     )
   }
 

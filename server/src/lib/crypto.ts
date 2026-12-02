@@ -54,6 +54,19 @@ export function decryptSecret(payload: string): string {
   return decrypted.toString("utf8")
 }
 
+export function tryDecryptSecret(
+  payload: string | null | undefined,
+): string | null {
+  if (!payload) {
+    return null
+  }
+  try {
+    return decryptSecret(payload)
+  } catch {
+    return null
+  }
+}
+
 export function signSignedState(payload: Record<string, unknown>): string {
   const key = getEncryptionKey()
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
