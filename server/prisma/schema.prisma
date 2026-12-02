@@ -261,7 +261,9 @@ enum InsightScope {
   CLUB_PULSE
   EVENT_RETROSPECTIVE
   ACADEMY_COACHING
+  MEMBER_COACHING
   STORE_FORECAST
+  CUSTOM
 }
 
 enum InsightEngineMode {
@@ -411,6 +413,7 @@ model User {
   resolvedEventIncidents    EventIncident[]            @relation("EventIncidentResolver")
   updatedAiSettings         AiProviderSetting[]        @relation("AiSettingUpdatedBy")
   createdAiInsightReports   AiInsightReport[]          @relation("AiInsightCreatedBy")
+  targetedAiInsightReports  AiInsightReport[]          @relation("AiInsightTargetUser")
   createdForms              ClubForm[]                 @relation("ClubFormCreatedBy")
   formSubmissions           ClubFormSubmission[]       @relation("ClubFormSubmittedBy")
   updatedMailSettings       MailProviderSetting[]      @relation("MailSettingUpdatedBy")
@@ -1162,25 +1165,29 @@ model AiProviderSetting {
 }
 
 model AiInsightReport {
-  id              String            @id @default(cuid())
-  scope           InsightScope      @default(CLUB_PULSE)
-  engineMode      InsightEngineMode @default(LOCAL_SYNTHESIS)
-  modelUsed       String?
-  title           String
-  summary         String
-  highlights      Json
-  risks           Json
-  recommendations Json
-  metricsSnapshot Json
-  fallbackReason  String?
-  eventId         String?
-  event           Event?            @relation(fields: [eventId], references: [id], onDelete: SetNull)
-  createdByUserId String?
-  createdBy       User?             @relation("AiInsightCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  createdAt       DateTime          @default(now())
+  id               String            @id @default(cuid())
+  scope            InsightScope      @default(CLUB_PULSE)
+  customScopeLabel String?
+  engineMode       InsightEngineMode @default(LOCAL_SYNTHESIS)
+  modelUsed        String?
+  title            String
+  summary          String
+  highlights       Json
+  risks            Json
+  recommendations  Json
+  metricsSnapshot  Json
+  fallbackReason   String?
+  eventId          String?
+  event            Event?            @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  targetUserId     String?
+  targetUser       User?             @relation("AiInsightTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  createdByUserId  String?
+  createdBy        User?             @relation("AiInsightCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime          @default(now())
 
   @@index([scope, createdAt])
   @@index([eventId, createdAt])
+  @@index([targetUserId, createdAt])
 }
 
 model ClubForm {

@@ -7,8 +7,10 @@ import {
   KeyRound,
   RefreshCw,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Users,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -42,10 +44,13 @@ import {
   type AiInsightsWorkspace,
   type AiProviderConfig,
   ApiError,
+  type CustomInsightContextKey,
   deleteInsightReport,
   generateInsightReport,
   getInsightsWorkspace,
+  type InsightMemberSelection,
   type InsightScope,
+  type MemberCrossPlatformTelemetry,
   updateAiProviderSettings,
 } from "@/lib/api"
 
@@ -54,12 +59,85 @@ const SCOPE_LABELS: Record<InsightScope, string> = {
   EVENT_RETROSPECTIVE: "Event Brief & Retrospective",
   ACADEMY_COACHING: "Academy CP Coaching & Activity",
   STORE_FORECAST: "Store Inventory & Procurement",
+  MEMBER_COACHING: "Member Deep-Dive (CF + LC + CC + GH)",
+  CUSTOM: "Custom Scope & Question",
+}
+
+const CUSTOM_CONTEXT_OPTIONS: Array<{
+  key: CustomInsightContextKey
+  label: string
+  hint: string
+}> = [
+  { key: "CLUB", label: "Club & Ops", hint: "Depts, tasks, meetings" },
+  { key: "EVENTS", label: "Events", hint: "Rooms, roster, logistics" },
+  { key: "ACADEMY", label: "Academy & CF", hint: "Cohort activity & sheets" },
+  {
+    key: "STORE_FINANCE",
+    label: "Store & Finance",
+    hint: "Stock, custody, INR flow",
+  },
+  {
+    key: "MEMBER_CP",
+    label: "Live Member CP",
+    hint: "Fetch CF/LC/CC/GH handles",
+  },
+]
+
+function getMemberHandleChips(member: InsightMemberSelection): string {
+  const tags: string[] = []
+  if (member.cfHandle) tags.push("CF")
+  if (member.leetcodeHandle) tags.push("LC")
+  if (member.codechefHandle) tags.push("CC")
+  if (member.githubHandle) tags.push("GH")
+  return tags.length > 0 ? tags.join("/") : "No handles"
+}
+
+function asPlatformTelemetry(
+  snapshot: Record<string, unknown>,
+): MemberCrossPlatformTelemetry | null {
+  const raw = snapshot["platforms"]
+  if (!raw || typeof raw !== "object" || !("codeforces" in raw)) {
+    return null
+  }
+  return raw as MemberCrossPlatformTelemetry
+}
+
+function flattenScalarMetrics(
+  snapshot: Record<string, unknown>,
+): Array<[string, string]> {
+  const rows: Array<[string, string]> = []
+  for (const [key, val] of Object.entries(snapshot)) {
+    if (key === "platforms") continue
+    if (
+      typeof val === "string" ||
+      typeof val === "number" ||
+      typeof val === "boolean"
+    ) {
+      rows.push([key, String(val)])
+    } else if (val && typeof val === "object" && !Array.isArray(val)) {
+      for (const [subKey, subVal] of Object.entries(
+        val as Record<string, unknown>,
+      )) {
+        if (
+          typeof subVal === "string" ||
+          typeof subVal === "number" ||
+          typeof subVal === "boolean"
+        ) {
+          rows.push([`${key}.${subKey}`, String(subVal)])
+        }
+      }
+    }
+  }
+  return rows
 }
 
 function formatReportAsMarkdown(report: AiInsightReportRecord): string {
+  const scopeDesc = report.customScopeLabel
+    ? `${SCOPE_LABELS[report.scope]} (${report.customScopeLabel})`
+    : SCOPE_LABELS[report.scope]
   const lines = [
     `# ${report.title}`,
-    `Scope: ${SCOPE_LABELS[report.scope]} | Engine: ${report.engineMode} (${report.modelUsed ?? "local"})`,
+    `Scope: ${scopeDesc}${report.targetUser ? ` | Member: ${report.targetUser.name}` : ""} | Engine: ${report.engineMode} (${report.modelUsed ?? "local"})`,
     "",
     report.summary,
     "",
@@ -232,6 +310,11 @@ export function InsightsView() {
 
   const [scope, setScope] = useState<InsightScope>("CLUB_PULSE")
   const [selectedEventId, setSelectedEventId] = useState<string>("none")
+  const [selectedMemberId, setSelectedMemberId] = useState<string>("none")
+  const [customScopeLabel, setCustomScopeLabel] = useState("")
+  const [customContexts, setCustomContexts] = useState<
+    CustomInsightContextKey[]
+  >(["CLUB", "ACADEMY"])
   const [focusQuestion, setFocusQuestion] = useState("")
   const [preferLocalOnly, setPreferLocalOnly] = useState(false)
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null)
@@ -305,20 +388,80 @@ export function InsightsView() {
 
   const effectiveEventId = useMemo(() => {
     if (selectedEventId !== "none") return selectedEventId
-    return workspace?.eventsForSelection[0]?.id ?? "none"
-  }, [selectedEventId, workspace])
+    if (effectiveScope === "EVENT_RETROSPECTIVE") {
+      return workspace?.eventsForSelection[0]?.id ?? "none"
+    }
+    return "none"
+  }, [effectiveScope, selectedEventId, workspace])
+
+  const effectiveMemberId = useMemo(() => {
+    if (selectedMemberId !== "none") return selectedMemberId
+    if (effectiveScope === "MEMBER_COACHING") {
+      return workspace?.membersForSelection[0]?.id ?? "none"
+    }
+    return "none"
+  }, [effectiveScope, selectedMemberId, workspace])
+
+  const permittedCustomContexts = useMemo(
+    () =>
+      CUSTOM_CONTEXT_OPTIONS.filter((opt) => {
+        if (opt.key === "CLUB") return allowedScopes.includes("CLUB_PULSE")
+        if (opt.key === "EVENTS")
+          return allowedScopes.includes("EVENT_RETROSPECTIVE")
+        if (opt.key === "STORE_FINANCE")
+          return allowedScopes.includes("STORE_FORECAST")
+        if (opt.key === "MEMBER_CP")
+          return allowedScopes.includes("MEMBER_COACHING")
+        return true
+      }),
+    [allowedScopes],
+  )
+
+  const activeCustomContexts = useMemo(
+    () =>
+      customContexts.filter((k) =>
+        permittedCustomContexts.some((p) => p.key === k),
+      ),
+    [customContexts, permittedCustomContexts],
+  )
+
+  const toggleCustomContext = (key: CustomInsightContextKey) => {
+    setCustomContexts((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    )
+  }
 
   const handleGenerate = async (e: FormEvent) => {
     e.preventDefault()
     setBanner(null)
     setGenerating(true)
     try {
+      const contextsForSubmit =
+        effectiveScope === "CUSTOM"
+          ? activeCustomContexts.length > 0
+            ? activeCustomContexts
+            : [permittedCustomContexts[0]?.key ?? "ACADEMY"]
+          : undefined
       const next = await generateInsightReport({
         scope: effectiveScope,
         eventId:
-          effectiveScope === "EVENT_RETROSPECTIVE" && effectiveEventId !== "none"
+          (effectiveScope === "EVENT_RETROSPECTIVE" ||
+            (effectiveScope === "CUSTOM" &&
+              contextsForSubmit?.includes("EVENTS"))) &&
+          effectiveEventId !== "none"
             ? effectiveEventId
             : null,
+        targetUserId:
+          effectiveScope === "MEMBER_COACHING" || effectiveScope === "CUSTOM"
+            ? effectiveMemberId !== "none"
+              ? effectiveMemberId
+              : null
+            : null,
+        customScopeLabel:
+          effectiveScope === "CUSTOM"
+            ? customScopeLabel.trim() || null
+            : null,
+        customContexts: contextsForSubmit,
         focusQuestion: focusQuestion.trim() || null,
         preferLocalOnly,
       })
@@ -517,9 +660,14 @@ export function InsightsView() {
                   </Select>
                 </div>
 
-                {effectiveScope === "EVENT_RETROSPECTIVE" && (
+                {(effectiveScope === "EVENT_RETROSPECTIVE" ||
+                  (effectiveScope === "CUSTOM" &&
+                    activeCustomContexts.includes("EVENTS"))) && (
                   <div className="space-y-1.5">
-                    <Label>Target Event Workspace</Label>
+                    <Label>
+                      Target Event Workspace
+                      {effectiveScope === "CUSTOM" ? " (Optional)" : ""}
+                    </Label>
                     <Select
                       value={effectiveEventId}
                       onValueChange={setSelectedEventId}
@@ -528,6 +676,11 @@ export function InsightsView() {
                         <SelectValue placeholder="Choose event" />
                       </SelectTrigger>
                       <SelectContent>
+                        {effectiveScope === "CUSTOM" && (
+                          <SelectItem value="none">
+                            All recent events / auto
+                          </SelectItem>
+                        )}
                         {workspace.eventsForSelection.length === 0 ? (
                           <SelectItem value="none">
                             No events created yet
@@ -544,25 +697,129 @@ export function InsightsView() {
                   </div>
                 )}
 
+                {(effectiveScope === "MEMBER_COACHING" ||
+                  (effectiveScope === "CUSTOM" &&
+                    allowedScopes.includes("MEMBER_COACHING"))) && (
+                  <div className="space-y-1.5">
+                    <Label className="flex items-center gap-1.5">
+                      <Users className="size-3.5 text-muted-foreground" />
+                      Target Member
+                      {effectiveScope === "CUSTOM"
+                        ? " (Optional / Auto-detect)"
+                        : ""}
+                    </Label>
+                    <Select
+                      value={effectiveMemberId}
+                      onValueChange={(v) => {
+                        setSelectedMemberId(v)
+                        if (v !== "none" && !customContexts.includes("MEMBER_CP")) {
+                          setCustomContexts((prev) => [...prev, "MEMBER_CP"])
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="text-xs">
+                        <SelectValue placeholder="Select member" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {effectiveScope === "CUSTOM" && (
+                          <SelectItem value="none">
+                            Auto-detect member from prompt
+                          </SelectItem>
+                        )}
+                        {workspace.membersForSelection.length === 0 ? (
+                          <SelectItem value="none">
+                            No active members found
+                          </SelectItem>
+                        ) : (
+                          workspace.membersForSelection.map((member) => (
+                            <SelectItem key={member.id} value={member.id}>
+                              {member.name} ({getMemberHandleChips(member)})
+                            </SelectItem>
+                          ))
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {effectiveScope === "CUSTOM" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="custom-scope-label">
+                      Custom Scope Name (Optional)
+                    </Label>
+                    <Input
+                      id="custom-scope-label"
+                      value={customScopeLabel}
+                      onChange={(e) => setCustomScopeLabel(e.target.value)}
+                      placeholder="e.g. Pre-ICPC Roster Check or Freshers CP Audit"
+                      maxLength={80}
+                      className="text-xs"
+                    />
+                  </div>
+                )}
+
                 <div
                   className={`space-y-1.5 ${
-                    effectiveScope === "EVENT_RETROSPECTIVE"
+                    effectiveScope === "EVENT_RETROSPECTIVE" ||
+                    effectiveScope === "MEMBER_COACHING"
                       ? ""
-                      : "md:col-span-2"
+                      : effectiveScope === "CUSTOM"
+                        ? "md:col-span-3"
+                        : "md:col-span-2"
                   }`}
                 >
                   <Label htmlFor="insight-focus">
-                    Focus Prompt (Optional)
+                    {effectiveScope === "CUSTOM"
+                      ? "Custom Question / Focus Prompt"
+                      : "Focus Prompt (Optional)"}
                   </Label>
                   <Input
                     id="insight-focus"
                     value={focusQuestion}
                     onChange={(e) => setFocusQuestion(e.target.value)}
-                    placeholder="e.g. Highlight contest prep focus areas or next priorities"
+                    placeholder={
+                      effectiveScope === "MEMBER_COACHING" ||
+                      effectiveScope === "CUSTOM"
+                        ? "e.g. Analyze Ujjwal's CF, CodeChef, LeetCode & GitHub for weak topics and rating blockers"
+                        : "e.g. Highlight contest prep focus areas or concrete blockers"
+                    }
                     className="text-xs"
                   />
                 </div>
               </div>
+
+              {effectiveScope === "CUSTOM" && (
+                <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <SlidersHorizontal className="size-3" />
+                    Included Telemetry Slices
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {permittedCustomContexts.map((opt) => {
+                      const active = activeCustomContexts.includes(opt.key)
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => toggleCustomContext(opt.key)}
+                          className={`rounded-md border px-2.5 py-1 text-left transition-colors ${
+                            active
+                              ? "border-indigo-500/60 bg-indigo-500/10 text-foreground"
+                              : "border-border bg-background text-muted-foreground hover:bg-muted/40"
+                          }`}
+                        >
+                          <div className="text-[11px] font-medium">
+                            {opt.label}
+                          </div>
+                          <div className="font-mono text-[9px] text-muted-foreground">
+                            {opt.hint}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
@@ -583,7 +840,9 @@ export function InsightsView() {
                   disabled={
                     generating ||
                     (effectiveScope === "EVENT_RETROSPECTIVE" &&
-                      effectiveEventId === "none")
+                      effectiveEventId === "none") ||
+                    (effectiveScope === "MEMBER_COACHING" &&
+                      effectiveMemberId === "none")
                   }
                   className="gap-1.5 text-xs"
                 >
@@ -649,7 +908,10 @@ export function InsightsView() {
                     {report.title}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                    {SCOPE_LABELS[report.scope]}
+                    {report.customScopeLabel
+                      ? `Custom: ${report.customScopeLabel}`
+                      : SCOPE_LABELS[report.scope]}
+                    {report.targetUser ? ` · ${report.targetUser.name}` : ""}
                   </div>
                 </button>
               )
@@ -678,6 +940,22 @@ export function InsightsView() {
                           className="font-mono text-[10px]"
                         >
                           {activeReport.modelUsed}
+                        </Badge>
+                      )}
+                      {activeReport.customScopeLabel && (
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px]"
+                        >
+                          Scope: {activeReport.customScopeLabel}
+                        </Badge>
+                      )}
+                      {activeReport.targetUser && (
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px]"
+                        >
+                          Member: {activeReport.targetUser.name}
                         </Badge>
                       )}
                       {activeReport.event && (
@@ -812,24 +1090,305 @@ export function InsightsView() {
                   </div>
                 )}
 
-                <div className="border-t border-border/70 pt-4">
-                  <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    Captured Telemetry Snapshot
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(activeReport.metricsSnapshot).map(
-                      ([key, val]) => (
-                        <Badge
-                          key={key}
-                          variant="outline"
-                          className="font-mono text-[10px]"
-                        >
-                          {key}: {String(val)}
-                        </Badge>
-                      ),
-                    )}
-                  </div>
-                </div>
+                {(() => {
+                  const platforms = asPlatformTelemetry(
+                    activeReport.metricsSnapshot,
+                  )
+                  const scalarMetrics = flattenScalarMetrics(
+                    activeReport.metricsSnapshot,
+                  )
+                  return (
+                    <>
+                      {platforms && (
+                        <div className="border-t border-border/70 pt-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Live Multi-Platform Telemetry
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              Fetched{" "}
+                              {new Date(platforms.fetchedAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                            <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">
+                                  Codeforces{" "}
+                                  {platforms.codeforces.handle
+                                    ? `(@${platforms.codeforces.handle})`
+                                    : ""}
+                                </span>
+                                <Badge
+                                  variant={
+                                    platforms.codeforces.status === "ok"
+                                      ? "indigo"
+                                      : "outline"
+                                  }
+                                  className="font-mono text-[9px]"
+                                >
+                                  {platforms.codeforces.status.toUpperCase()}
+                                </Badge>
+                              </div>
+                              {platforms.codeforces.status === "ok" ? (
+                                <div className="space-y-1 text-[11px] text-muted-foreground">
+                                  <div>
+                                    Rating:{" "}
+                                    <span className="font-mono text-foreground">
+                                      {platforms.codeforces.rating ?? "unrated"}
+                                    </span>{" "}
+                                    (peak {platforms.codeforces.maxRating ?? "—"}
+                                    {platforms.codeforces.rankTitle
+                                      ? `, ${platforms.codeforces.rankTitle}`
+                                      : ""}
+                                    )
+                                  </div>
+                                  <div>
+                                    Solved: {platforms.codeforces.problemsSolvedTotal}{" "}
+                                    total · {platforms.codeforces.problemsSolved30d}{" "}
+                                    in 30d · {platforms.codeforces.problemsSolved7d}{" "}
+                                    in 7d
+                                  </div>
+                                  <div>
+                                    Buckets: ≤1100 (
+                                    {platforms.codeforces.ratingBuckets.upTo1100}
+                                    ) · 1200–1400 (
+                                    {
+                                      platforms.codeforces.ratingBuckets
+                                        .r1200to1400
+                                    }
+                                    ) · 1500–1700 (
+                                    {
+                                      platforms.codeforces.ratingBuckets
+                                        .r1500to1700
+                                    }
+                                    ) · 1800+ (
+                                    {
+                                      platforms.codeforces.ratingBuckets
+                                        .r1800Plus
+                                    }
+                                    )
+                                  </div>
+                                  <div>
+                                    Verdicts: OK {platforms.codeforces.verdictBreakdown.ok}{" "}
+                                    · WA {platforms.codeforces.verdictBreakdown.wrongAnswer}{" "}
+                                    · TLE {platforms.codeforces.verdictBreakdown.timeLimit}
+                                  </div>
+                                  {platforms.codeforces.weakCoreTags.length >
+                                    0 && (
+                                    <div>
+                                      Weak core tags:{" "}
+                                      {platforms.codeforces.weakCoreTags
+                                        .slice(0, 4)
+                                        .join(", ")}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {platforms.codeforces.status === "not_linked"
+                                    ? "No Codeforces handle linked."
+                                    : (platforms.codeforces.error ??
+                                      "Codeforces lookup failed.")}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">
+                                  LeetCode{" "}
+                                  {platforms.leetcode.handle
+                                    ? `(@${platforms.leetcode.handle})`
+                                    : ""}
+                                </span>
+                                <Badge
+                                  variant={
+                                    platforms.leetcode.status === "ok"
+                                      ? "indigo"
+                                      : "outline"
+                                  }
+                                  className="font-mono text-[9px]"
+                                >
+                                  {platforms.leetcode.status.toUpperCase()}
+                                </Badge>
+                              </div>
+                              {platforms.leetcode.status === "ok" ? (
+                                <div className="space-y-1 text-[11px] text-muted-foreground">
+                                  <div>
+                                    Solved:{" "}
+                                    <span className="font-mono text-foreground">
+                                      {platforms.leetcode.totalSolved}
+                                    </span>{" "}
+                                    (E {platforms.leetcode.easySolved} / M{" "}
+                                    {platforms.leetcode.mediumSolved} / H{" "}
+                                    {platforms.leetcode.hardSolved})
+                                  </div>
+                                  <div>
+                                    Contest rating:{" "}
+                                    {platforms.leetcode.contestRating ?? "N/A"}{" "}
+                                    · Contests:{" "}
+                                    {platforms.leetcode.contestsAttended} · AC%{" "}
+                                    {platforms.leetcode.acceptanceRatePct ??
+                                      "—"}
+                                  </div>
+                                  {platforms.leetcode.topTags.length > 0 && (
+                                    <div>
+                                      Top tags:{" "}
+                                      {platforms.leetcode.topTags
+                                        .slice(0, 4)
+                                        .map((t) => `${t.tag} (${t.solved})`)
+                                        .join(", ")}
+                                    </div>
+                                  )}
+                                  {platforms.leetcode.weakAdvancedTags.length >
+                                    0 && (
+                                    <div>
+                                      Gaps:{" "}
+                                      {platforms.leetcode.weakAdvancedTags
+                                        .slice(0, 4)
+                                        .join(", ")}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {platforms.leetcode.status === "not_linked"
+                                    ? "No LeetCode handle linked."
+                                    : (platforms.leetcode.error ??
+                                      "LeetCode lookup failed.")}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">
+                                  CodeChef{" "}
+                                  {platforms.codechef.handle
+                                    ? `(@${platforms.codechef.handle})`
+                                    : ""}
+                                </span>
+                                <Badge
+                                  variant={
+                                    platforms.codechef.status === "ok"
+                                      ? "indigo"
+                                      : "outline"
+                                  }
+                                  className="font-mono text-[9px]"
+                                >
+                                  {platforms.codechef.status.toUpperCase()}
+                                </Badge>
+                              </div>
+                              {platforms.codechef.status === "ok" ? (
+                                <div className="space-y-1 text-[11px] text-muted-foreground">
+                                  <div>
+                                    Rating:{" "}
+                                    <span className="font-mono text-foreground">
+                                      {platforms.codechef.rating ?? "unrated"}
+                                    </span>{" "}
+                                    {platforms.codechef.stars
+                                      ? `(${platforms.codechef.stars}★)`
+                                      : ""}{" "}
+                                    · Peak:{" "}
+                                    {platforms.codechef.maxRating ?? "—"}
+                                  </div>
+                                  <div>
+                                    {platforms.codechef.division ?? "Division —"}{" "}
+                                    · Global rank:{" "}
+                                    {platforms.codechef.globalRank ?? "—"} ·
+                                    Solved:{" "}
+                                    {platforms.codechef.totalSolved ?? "—"}
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {platforms.codechef.status === "not_linked"
+                                    ? "No CodeChef handle linked."
+                                    : (platforms.codechef.error ??
+                                      "CodeChef lookup failed.")}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">
+                                  GitHub{" "}
+                                  {platforms.github.handle
+                                    ? `(@${platforms.github.handle})`
+                                    : ""}
+                                </span>
+                                <Badge
+                                  variant={
+                                    platforms.github.status === "ok"
+                                      ? "indigo"
+                                      : "outline"
+                                  }
+                                  className="font-mono text-[9px]"
+                                >
+                                  {platforms.github.status.toUpperCase()}
+                                </Badge>
+                              </div>
+                              {platforms.github.status === "ok" ? (
+                                <div className="space-y-1 text-[11px] text-muted-foreground">
+                                  <div>
+                                    Repos:{" "}
+                                    <span className="font-mono text-foreground">
+                                      {platforms.github.publicRepos}
+                                    </span>{" "}
+                                    · Followers: {platforms.github.followers}
+                                  </div>
+                                  {platforms.github.topLanguages.length > 0 && (
+                                    <div>
+                                      Languages:{" "}
+                                      {platforms.github.topLanguages.join(", ")}
+                                    </div>
+                                  )}
+                                  {platforms.github.recentRepos.length > 0 && (
+                                    <div>
+                                      Recent:{" "}
+                                      {platforms.github.recentRepos
+                                        .slice(0, 3)
+                                        .map((r) => r.name)
+                                        .join(", ")}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {platforms.github.status === "not_linked"
+                                    ? "No GitHub handle linked."
+                                    : (platforms.github.error ??
+                                      "GitHub lookup failed.")}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {scalarMetrics.length > 0 && (
+                        <div className="border-t border-border/70 pt-4">
+                          <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Captured Telemetry Snapshot
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {scalarMetrics.map(([key, val]) => (
+                              <Badge
+                                key={key}
+                                variant="outline"
+                                className="font-mono text-[10px]"
+                              >
+                                {key}: {val}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )
+                })()}
               </CardContent>
             </Card>
           )}

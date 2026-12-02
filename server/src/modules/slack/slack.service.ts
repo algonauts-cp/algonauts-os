@@ -5,7 +5,7 @@ import {
   SlackDispatchStatus,
   SlackWorkspaceKind,
 } from "../../generated/prisma/client.js"
-import { decryptSecret, encryptSecret } from "../../lib/crypto.js"
+import { encryptSecret, tryDecryptSecret } from "../../lib/crypto.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import { slugifyLabel } from "../../lib/slug.js"
@@ -458,7 +458,13 @@ export async function discoverRemoteSlackChannels(workspaceId: string) {
     )
   }
 
-  const botToken = decryptSecret(ws.botTokenEnc)
+  const botToken = tryDecryptSecret(ws.botTokenEnc)
+  if (!botToken) {
+    throw new HttpError(
+      409,
+      "Stored Slack Bot Token could not be decrypted. Re-enter the token in Slack Hub → Workspaces.",
+    )
+  }
   try {
     const channels = await fetchWorkspaceChannels(botToken)
     return { channels }
@@ -624,7 +630,10 @@ export async function syncSlackIdentities(params: {
   const errors: { workspace: string; email: string; error: string }[] = []
 
   for (const ws of workspaces) {
-    const botToken = decryptSecret(ws.botTokenEnc!)
+    const botToken = ws.botTokenEnc ? tryDecryptSecret(ws.botTokenEnc) : null
+    if (!botToken) {
+      continue
+    }
     for (const user of users) {
       try {
         const match = await lookupSlackUserByEmail(botToken, user.email)
@@ -845,7 +854,13 @@ export async function sendDirectSlackPing(params: {
     )
   }
 
-  const botToken = decryptSecret(chosen.workspace.botTokenEnc!)
+  const botToken = tryDecryptSecret(chosen.workspace.botTokenEnc)
+  if (!botToken) {
+    throw new HttpError(
+      409,
+      "Stored Slack Bot Token could not be decrypted. Re-enter the token in Slack Hub → Workspaces.",
+    )
+  }
   const text = formatSlackLinkText(
     `*Ping from ${params.actor.name}* via Algonauts OS:\n${params.input.message}`,
     params.input.linkUrl,
@@ -895,6 +910,108 @@ export async function sendDirectSlackPing(params: {
   }
 }
 
+interface WorkspaceIdentityMention {
+  slackUserId: string
+  slackHandle: string | null
+  user: {
+    id: string
+    name: string
+    email: string
+  }
+}
+
+export function formatSlackMentionsForWorkspace(
+  text: string,
+  identities: WorkspaceIdentityMention[],
+): string {
+  const byExactLookup = new Map<string, string>()
+  const handleLookup = new Map<string, string>()
+  const firstNameMatches = new Map<string, string[]>()
+
+  for (const identity of identities) {
+    const uid = identity.slackUserId.trim()
+    if (!uid) continue
+
+    const fullName = identity.user.name.trim().toLowerCase()
+    if (fullName) {
+      byExactLookup.set(fullName, uid)
+      const collapsed = fullName.replace(/\s+/g, "")
+      handleLookup.set(collapsed, uid)
+      handleLookup.set(fullName.replace(/\s+/g, "."), uid)
+      handleLookup.set(fullName.replace(/\s+/g, "_"), uid)
+
+      const first = fullName.split(/\s+/)[0]
+      if (first && first.length >= 2) {
+        const list = firstNameMatches.get(first) ?? []
+        list.push(uid)
+        firstNameMatches.set(first, list)
+      }
+    }
+
+    const emailLocal = identity.user.email.split("@")[0]?.trim().toLowerCase()
+    if (emailLocal) {
+      byExactLookup.set(emailLocal, uid)
+      handleLookup.set(emailLocal, uid)
+    }
+
+    const rawHandle = identity.slackHandle?.replace(/^@+/, "").trim().toLowerCase()
+    if (rawHandle) {
+      byExactLookup.set(rawHandle, uid)
+      handleLookup.set(rawHandle, uid)
+      handleLookup.set(rawHandle.replace(/\s+/g, ""), uid)
+      handleLookup.set(rawHandle.replace(/\s+/g, "."), uid)
+      handleLookup.set(rawHandle.replace(/\s+/g, "_"), uid)
+    }
+  }
+
+  for (const [first, ids] of firstNameMatches.entries()) {
+    if (ids.length === 1 && !handleLookup.has(first)) {
+      handleLookup.set(first, ids[0])
+    }
+  }
+
+  let formatted = text
+
+  // 1. Convert special channel-wide mentions at word/start boundaries (skips emails & already-escaped <!channel>)
+  formatted = formatted
+    .replace(/(^|[\s(["'])@channel(?![a-zA-Z0-9._-])/gi, "$1<!channel>")
+    .replace(/(^|[\s(["'])@here(?![a-zA-Z0-9._-])/gi, "$1<!here>")
+    .replace(/(^|[\s(["'])@everyone(?![a-zA-Z0-9._-])/gi, "$1<!everyone>")
+
+  // 2. Convert bracketed member mentions @[Member Name]
+  formatted = formatted.replace(
+    /(^|[\s(["'])@\[([^\]]+)\]/g,
+    (_full, prefix: string, label: string) => {
+      const cleanLabel = label.trim()
+      const uid =
+        byExactLookup.get(cleanLabel.toLowerCase()) ??
+        handleLookup.get(cleanLabel.toLowerCase().replace(/\s+/g, ""))
+      return uid ? `${prefix}<@${uid}>` : `${prefix}@${cleanLabel}`
+    },
+  )
+
+  // 3. Convert raw Slack ID mentions @U0123ABCD -> <@U0123ABCD>
+  formatted = formatted.replace(
+    /(^|[\s(["'])@([UW][A-Z0-9]{6,})(?![a-zA-Z0-9._-])/g,
+    "$1<@$2>",
+  )
+
+  // 4. Convert single-token @handle / @username / @emailPrefix mentions
+  formatted = formatted.replace(
+    /(^|[\s(["'])@([a-zA-Z0-9._-]{2,64})(?![a-zA-Z0-9._-])/g,
+    (full, prefix: string, token: string) => {
+      const key = token.toLowerCase()
+      if (key === "channel" || key === "here" || key === "everyone") {
+        return full
+      }
+      const uid = byExactLookup.get(key) ?? handleLookup.get(key)
+      return uid ? `${prefix}<@${uid}>` : full
+    },
+  )
+
+  return formatted
+}
+
 export async function dispatchTextToSlackChannels(params: {
   channelIds: string[]
   kind: SlackDispatchKind
@@ -912,7 +1029,17 @@ export async function dispatchTextToSlackChannels(params: {
       isActive: true,
       workspace: { isActive: true },
     },
-    include: { workspace: true },
+    include: {
+      workspace: {
+        include: {
+          identities: {
+            include: {
+              user: { select: { id: true, name: true, email: true } },
+            },
+          },
+        },
+      },
+    },
   })
 
   if (channels.length === 0) {
@@ -922,17 +1049,22 @@ export async function dispatchTextToSlackChannels(params: {
   const results = await Promise.all(
     channels.map(async (channel) => {
       const botToken = channel.workspace.botTokenEnc
-        ? decryptSecret(channel.workspace.botTokenEnc)
+        ? tryDecryptSecret(channel.workspace.botTokenEnc)
         : null
       const webhookUrl = channel.webhookUrlEnc
-        ? decryptSecret(channel.webhookUrlEnc)
+        ? tryDecryptSecret(channel.webhookUrlEnc)
         : null
+
+      const resolvedText = formatSlackMentionsForWorkspace(
+        params.fullText,
+        channel.workspace.identities ?? [],
+      )
 
       const outcome = await postChannelMessage({
         botToken,
         slackChannelId: channel.slackChannelId,
         webhookUrl,
-        text: params.fullText,
+        text: resolvedText,
       })
 
       await prisma.slackDispatchLog.create({
@@ -1172,10 +1304,10 @@ export async function notifyCoordinatorAuditChannels(params: {
     await Promise.all(
       auditChannels.map(async (channel) => {
         const botToken = channel.workspace.botTokenEnc
-          ? decryptSecret(channel.workspace.botTokenEnc)
+          ? tryDecryptSecret(channel.workspace.botTokenEnc)
           : null
         const webhookUrl = channel.webhookUrlEnc
-          ? decryptSecret(channel.webhookUrlEnc)
+          ? tryDecryptSecret(channel.webhookUrlEnc)
           : null
 
         const outcome = await postChannelMessage({

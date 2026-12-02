@@ -18,11 +18,24 @@ const SCOPE_VALUES = [
   InsightScope.EVENT_RETROSPECTIVE,
   InsightScope.ACADEMY_COACHING,
   InsightScope.STORE_FORECAST,
+  InsightScope.MEMBER_COACHING,
+  InsightScope.CUSTOM,
+] as const
+
+const CUSTOM_CONTEXT_VALUES = [
+  "CLUB",
+  "EVENTS",
+  "ACADEMY",
+  "STORE_FINANCE",
+  "MEMBER_CP",
 ] as const
 
 export const generateInsightSchema = z.object({
   scope: z.enum(SCOPE_VALUES).default(InsightScope.CLUB_PULSE),
   eventId: z.string().trim().optional().nullable(),
+  targetUserId: z.string().trim().optional().nullable(),
+  customScopeLabel: z.string().trim().max(80).optional().nullable(),
+  customContexts: z.array(z.enum(CUSTOM_CONTEXT_VALUES)).max(5).optional(),
   focusQuestion: z.string().trim().max(400).optional().nullable(),
   preferLocalOnly: z.boolean().default(false),
 })
@@ -49,6 +62,23 @@ function getAllowedInsightScopes(actor: AuthUser): InsightScope[] {
   scopes.push(InsightScope.ACADEMY_COACHING)
   if (actorCanAccessWorkspace(actor, "logistics")) {
     scopes.push(InsightScope.STORE_FORECAST)
+  }
+  if (
+    actor.isAdmin ||
+    actorCanAccessWorkspace(actor, "members") ||
+    actorCanAccessWorkspace(actor, "departments") ||
+    actor.permissions.includes("academy:manage_contests")
+  ) {
+    scopes.push(InsightScope.MEMBER_COACHING)
+  }
+  if (
+    actor.isAdmin ||
+    actorCanAccessWorkspace(actor, "members") ||
+    actorCanAccessWorkspace(actor, "events") ||
+    actorCanAccessWorkspace(actor, "departments") ||
+    actor.permissions.includes("academy:manage_contests")
+  ) {
+    scopes.push(InsightScope.CUSTOM)
   }
   return scopes
 }
@@ -114,24 +144,46 @@ export async function getInsightsWorkspace(actor: AuthUser) {
   const canSelectEvents = providerConfig.allowedScopes.includes(
     InsightScope.EVENT_RETROSPECTIVE,
   )
+  const canSelectMembers =
+    providerConfig.allowedScopes.includes(InsightScope.MEMBER_COACHING) ||
+    providerConfig.allowedScopes.includes(InsightScope.CUSTOM)
 
-  const [reports, events] = await Promise.all([
+  const [reports, events, members] = await Promise.all([
     prisma.aiInsightReport.findMany({
       where: {
         scope: { in: providerConfig.allowedScopes },
       },
       include: {
         event: { select: { id: true, title: true, status: true } },
+        targetUser: { select: { id: true, name: true, email: true } },
         createdBy: { select: { id: true, name: true, email: true } },
       },
       orderBy: { createdAt: "desc" },
       take: 30,
     }),
-    canSelectEvents
+    canSelectEvents || providerConfig.allowedScopes.includes(InsightScope.CUSTOM)
       ? prisma.event.findMany({
           select: { id: true, title: true, status: true, startsAt: true },
           orderBy: { startsAt: "desc" },
           take: 40,
+        })
+      : Promise.resolve([]),
+    canSelectMembers
+      ? prisma.user.findMany({
+          where: { isActive: true },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            graduationYear: true,
+            batch: true,
+            cfHandle: true,
+            leetcodeHandle: true,
+            codechefHandle: true,
+            githubHandle: true,
+          },
+          orderBy: { name: "asc" },
+          take: 150,
         })
       : Promise.resolve([]),
   ])
@@ -147,9 +199,21 @@ export async function getInsightsWorkspace(actor: AuthUser) {
       status: ev.status,
       startsAt: ev.startsAt.toISOString(),
     })),
+    membersForSelection: members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      email: m.email,
+      graduationYear: m.graduationYear,
+      batch: m.batch,
+      cfHandle: m.cfHandle,
+      leetcodeHandle: m.leetcodeHandle,
+      codechefHandle: m.codechefHandle,
+      githubHandle: m.githubHandle,
+    })),
     reports: reports.map((r) => ({
       id: r.id,
       scope: r.scope,
+      customScopeLabel: r.customScopeLabel,
       engineMode: r.engineMode,
       modelUsed: r.modelUsed,
       title: r.title,
@@ -167,6 +231,7 @@ export async function getInsightsWorkspace(actor: AuthUser) {
           : {},
       fallbackReason: r.fallbackReason,
       event: r.event,
+      targetUser: r.targetUser,
       createdBy: r.createdBy,
       createdAt: r.createdAt.toISOString(),
     })),
@@ -247,10 +312,16 @@ export async function generateInsightReport(params: {
     )
   }
 
-  const localDraft = await synthesizeInsightDraft({
-    scope: params.input.scope,
-    eventId: params.input.eventId,
-  })
+  const { draft: localDraft, resolvedTargetUserId } =
+    await synthesizeInsightDraft({
+      scope: params.input.scope,
+      eventId: params.input.eventId,
+      targetUserId: params.input.targetUserId,
+      customScopeLabel: params.input.customScopeLabel,
+      customContexts: params.input.customContexts,
+      focusQuestion: params.input.focusQuestion,
+      allowedScopes: providerConfig.allowedScopes,
+    })
 
   let finalDraft = localDraft
   let engineMode: InsightEngineMode = InsightEngineMode.LOCAL_SYNTHESIS
@@ -266,6 +337,7 @@ export async function generateInsightReport(params: {
       apiKey: providerConfig.activeApiKey,
       modelName: providerConfig.modelName,
       scope: params.input.scope,
+      customScopeLabel: params.input.customScopeLabel,
       focusQuestion: params.input.focusQuestion,
       draft: localDraft,
     })
@@ -279,11 +351,28 @@ export async function generateInsightReport(params: {
     }
   }
 
+  const persistedEventId =
+    params.input.scope === InsightScope.EVENT_RETROSPECTIVE ||
+    params.input.scope === InsightScope.CUSTOM
+      ? params.input.eventId?.trim() || null
+      : null
+  const persistedTargetUserId =
+    params.input.scope === InsightScope.MEMBER_COACHING ||
+    params.input.scope === InsightScope.CUSTOM
+      ? resolvedTargetUserId
+      : null
+  const persistedCustomLabel =
+    params.input.scope === InsightScope.CUSTOM
+      ? params.input.customScopeLabel?.trim() || null
+      : null
+
   const prisma = requirePrismaClient()
   await prisma.$transaction(async (tx) => {
     const created = await tx.aiInsightReport.create({
       data: {
         scope: params.input.scope,
+        customScopeLabel: persistedCustomLabel,
+        targetUserId: persistedTargetUserId,
         engineMode,
         modelUsed,
         title: finalDraft.title,
@@ -293,10 +382,7 @@ export async function generateInsightReport(params: {
         recommendations: finalDraft.recommendations as unknown as object,
         metricsSnapshot: finalDraft.metricsSnapshot as object,
         fallbackReason,
-        eventId:
-          params.input.scope === InsightScope.EVENT_RETROSPECTIVE
-            ? params.input.eventId ?? null
-            : null,
+        eventId: persistedEventId,
         createdByUserId: params.actor.id,
       },
       select: { id: true, scope: true, engineMode: true, title: true },
@@ -310,7 +396,13 @@ export async function generateInsightReport(params: {
           reportId: created.id,
           scope: created.scope,
           engineMode: created.engineMode,
-          ...(params.input.eventId ? { eventId: params.input.eventId } : {}),
+          ...(persistedEventId ? { eventId: persistedEventId } : {}),
+          ...(persistedTargetUserId
+            ? { targetUserId: persistedTargetUserId }
+            : {}),
+          ...(persistedCustomLabel
+            ? { customScopeLabel: persistedCustomLabel }
+            : {}),
         },
       },
     })

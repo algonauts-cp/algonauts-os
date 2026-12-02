@@ -10,6 +10,7 @@ import {
   PERMISSION_CATALOG,
   resolveEffectivePermissions,
 } from "../modules/roles/permissions.js"
+import { formatSlackMentionsForWorkspace } from "../modules/slack/slack.service.js"
 
 const testState = vi.hoisted(() => ({
   sessions: new Map<string, AuthUser>(),
@@ -72,6 +73,119 @@ const testState = vi.hoisted(() => ({
     createdAt: Date
     updatedAt: Date
   }>,
+  insightMembers: [] as Array<{
+    id: string
+    name: string
+    email: string
+    isActive: boolean
+    graduationYear: number | null
+    batch: string | null
+    cfHandle: string | null
+    leetcodeHandle: string | null
+    codechefHandle: string | null
+    githubHandle: string | null
+  }>,
+  aiInsightReports: [] as Array<Record<string, unknown>>,
+}))
+
+vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
+  fetchMemberCrossPlatformProfile: vi.fn(
+    async (handles: {
+      cfHandle: string | null | undefined
+      leetcodeHandle: string | null | undefined
+      codechefHandle: string | null | undefined
+      githubHandle: string | null | undefined
+    }) => ({
+      fetchedAt: "2026-12-02T00:00:00.000Z",
+      codeforces: {
+        platform: "codeforces" as const,
+        handle: handles.cfHandle ?? "",
+        status: handles.cfHandle ? ("ok" as const) : ("not_linked" as const),
+        rating: 1485,
+        maxRating: 1520,
+        rankTitle: "specialist",
+        maxRankTitle: "specialist",
+        problemsSolvedTotal: 210,
+        problemsSolved7d: 6,
+        problemsSolved30d: 24,
+        recentContests: [
+          {
+            contestName: "Codeforces Round 990 (Div. 2)",
+            oldRating: 1450,
+            newRating: 1485,
+            delta: 35,
+            dateIso: "2026-11-20",
+          },
+        ],
+        ratingBuckets: {
+          upTo1100: 85,
+          r1200to1400: 78,
+          r1500to1700: 41,
+          r1800Plus: 6,
+        },
+        verdictBreakdown: {
+          ok: 230,
+          wrongAnswer: 145,
+          timeLimit: 32,
+          runtimeOrOther: 18,
+        },
+        topTags: [
+          { tag: "greedy", solved: 82 },
+          { tag: "implementation", solved: 76 },
+        ],
+        weakCoreTags: ["dp", "graphs"],
+        avgSolvedRating: 1320,
+      },
+      leetcode: {
+        platform: "leetcode" as const,
+        handle: handles.leetcodeHandle ?? "",
+        status: handles.leetcodeHandle
+          ? ("ok" as const)
+          : ("not_linked" as const),
+        totalSolved: 312,
+        easySolved: 130,
+        mediumSolved: 158,
+        hardSolved: 24,
+        acceptanceRatePct: 61.4,
+        contestRating: 1742,
+        contestsAttended: 18,
+        globalRanking: 48210,
+        topPercentage: 11.2,
+        topTags: [
+          { tag: "Array", solved: 140, level: "fundamental" },
+          { tag: "Binary Search", solved: 42, level: "intermediate" },
+        ],
+        weakAdvancedTags: ["Dynamic Programming", "Trie"],
+        topLanguages: [{ language: "C++", solved: 280 }],
+      },
+      codechef: {
+        platform: "codechef" as const,
+        handle: handles.codechefHandle ?? "",
+        status: handles.codechefHandle
+          ? ("ok" as const)
+          : ("not_linked" as const),
+        rating: 1690,
+        maxRating: 1715,
+        stars: 3,
+        division: "Div 2",
+        globalRank: 9120,
+        totalSolved: 95,
+      },
+      github: {
+        platform: "github" as const,
+        handle: handles.githubHandle ?? "",
+        status: handles.githubHandle
+          ? ("ok" as const)
+          : ("not_linked" as const),
+        publicRepos: 19,
+        followers: 42,
+        topLanguages: ["TypeScript", "C++"],
+        recentRepos: [
+          { name: "algonauts-os", language: "TypeScript", stars: 12 },
+        ],
+      },
+    }),
+  ),
 }))
 
 vi.mock("../config/env.js", () => ({
@@ -115,7 +229,51 @@ vi.mock("../lib/prisma.js", () => ({
         })),
       },
       aiInsightReport: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(
+          async (args?: { where?: { scope?: { in?: string[] } } }) => {
+            const allowed = args?.where?.scope?.in
+            if (!allowed) return testState.aiInsightReports
+            return testState.aiInsightReports.filter((r) =>
+              allowed.includes(String(r["scope"])),
+            )
+          },
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const target = data["targetUserId"]
+            ? testState.insightMembers.find(
+                (m) => m.id === data["targetUserId"],
+              )
+            : null
+          const created = {
+            id: `ir-${testState.aiInsightReports.length + 1}`,
+            scope: data["scope"],
+            customScopeLabel:
+              (data["customScopeLabel"] as string | null) ?? null,
+            targetUserId: (data["targetUserId"] as string | null) ?? null,
+            engineMode: data["engineMode"],
+            modelUsed: (data["modelUsed"] as string | null) ?? null,
+            title: data["title"],
+            summary: data["summary"],
+            highlights: data["highlights"],
+            risks: data["risks"],
+            recommendations: data["recommendations"],
+            metricsSnapshot: data["metricsSnapshot"],
+            fallbackReason: (data["fallbackReason"] as string | null) ?? null,
+            eventId: (data["eventId"] as string | null) ?? null,
+            event: null,
+            targetUser: target
+              ? { id: target.id, name: target.name, email: target.email }
+              : null,
+            createdBy: {
+              id: String(data["createdByUserId"] ?? "u-admin"),
+              name: "Test Officer",
+              email: "officer@algonauts.dev",
+            },
+            createdAt: new Date(),
+          }
+          testState.aiInsightReports.unshift(created)
+          return created
+        }),
       },
       mailTemplate: {
         findMany: vi.fn(async () => []),
@@ -126,11 +284,51 @@ vi.mock("../lib/prisma.js", () => ({
       department: {
         findMany: vi.fn(async () => []),
       },
+      meeting: {
+        findMany: vi.fn(async () => []),
+      },
+      eventTask: {
+        findMany: vi.fn(async () => []),
+        count: vi.fn(async () => 0),
+      },
+      eventIncident: {
+        findMany: vi.fn(async () => []),
+      },
+      inventoryCheckout: {
+        findMany: vi.fn(async () => []),
+      },
+      procurementRequest: {
+        findMany: vi.fn(async () => []),
+      },
+      codeforcesProfile: {
+        findMany: vi.fn(async () => []),
+      },
+      academyContest: {
+        count: vi.fn(async () => 0),
+        findMany: vi.fn(async () => []),
+      },
+      financeTransaction: {
+        findMany: vi.fn(async () => []),
+      },
+      reimbursementClaim: {
+        findMany: vi.fn(async () => []),
+      },
       clubForm: {
         findMany: vi.fn(async () => []),
       },
       user: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(async () => testState.insightMembers),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const found = testState.insightMembers.find((m) => m.id === where.id)
+          if (!found) return null
+          return {
+            ...found,
+            departmentMemberships: [],
+            userRoles: [],
+            contestParticipations: [],
+            eventRosterMemberships: [],
+          }
+        }),
       },
       slackTemplate: {
         findMany: vi.fn(async () => testState.slackTemplates),
@@ -404,6 +602,8 @@ describe("Workspace RBAC & Hardening", () => {
     testState.sessions.clear()
     testState.eventLogisticsItems = []
     testState.slackTemplates = []
+    testState.insightMembers = []
+    testState.aiInsightReports = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -1045,5 +1245,157 @@ describe("Workspace RBAC & Hardening", () => {
       token: "tok-slack-broadcaster",
     })
     expect(delCustom.status).toBe(200)
+  })
+
+  it("formats @channel/@here/@everyone and per-workspace @member mentions while keeping emails intact", () => {
+    const identities = [
+      {
+        slackUserId: "U08UJWAL1",
+        slackHandle: "ujjwal.jain",
+        user: {
+          id: "u-1",
+          name: "Ujjwal Jain",
+          email: "e25b070819@adypu.edu.in",
+        },
+      },
+    ]
+
+    const formatted = formatSlackMentionsForWorkspace(
+      "Hey @channel and @here! Ping @[Ujjwal Jain], @e25b070819, @U08OTHER1, or email e25b070819@adypu.edu.in. @[Missing User] <!everyone>",
+      identities,
+    )
+
+    expect(formatted).toBe(
+      "Hey <!channel> and <!here>! Ping <@U08UJWAL1>, <@U08UJWAL1>, <@U08OTHER1>, or email e25b070819@adypu.edu.in. @Missing User <!everyone>",
+    )
+  })
+
+  it("enforces MEMBER_COACHING and CUSTOM insight RBAC and synthesizes live CF/LC/CC/GH member dossiers", async () => {
+    testState.insightMembers = [
+      {
+        id: "u-ujjwal",
+        name: "Ujjwal Jain",
+        email: "e25b070819@adypu.edu.in",
+        isActive: true,
+        graduationYear: 2029,
+        batch: "2025-29",
+        cfHandle: "skullxcode",
+        leetcodeHandle: "ujjwal_lc",
+        codechefHandle: "ujjwal_cc",
+        githubHandle: "skullxcode",
+      },
+    ]
+
+    testState.sessions.set(
+      "tok-basic-insights",
+      makeUser({
+        id: "u-basic",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:insights"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-coach",
+      makeUser({
+        id: "u-coach",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:insights", "academy:manage_contests"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-admin-insights",
+      makeUser({
+        id: "u-admin-insights",
+        baseRole: BaseRole.SUPER_ADMIN,
+      }),
+    )
+
+    const blockedMemberScope = await apiRequest("/api/insights/generate", {
+      method: "POST",
+      token: "tok-basic-insights",
+      body: { scope: "MEMBER_COACHING", targetUserId: "u-ujjwal" },
+    })
+    expect(blockedMemberScope.status).toBe(403)
+
+    const blockedCustomScope = await apiRequest("/api/insights/generate", {
+      method: "POST",
+      token: "tok-basic-insights",
+      body: { scope: "CUSTOM", customScopeLabel: "Ujjwal Audit" },
+    })
+    expect(blockedCustomScope.status).toBe(403)
+
+    const coachWorkspace = await apiRequest("/api/insights", {
+      token: "tok-coach",
+    })
+    expect(coachWorkspace.status).toBe(200)
+    expect(
+      (coachWorkspace.data?.["providerConfig"] as Record<string, unknown>)?.[
+        "allowedScopes"
+      ],
+    ).toEqual(
+      expect.arrayContaining(["ACADEMY_COACHING", "MEMBER_COACHING", "CUSTOM"]),
+    )
+    expect(coachWorkspace.data?.["membersForSelection"]).toHaveLength(1)
+
+    const memberReportRes = await apiRequest("/api/insights/generate", {
+      method: "POST",
+      token: "tok-coach",
+      body: {
+        scope: "MEMBER_COACHING",
+        targetUserId: "u-ujjwal",
+        preferLocalOnly: true,
+      },
+    })
+    expect(memberReportRes.status).toBe(201)
+    const reports = memberReportRes.data?.["reports"] as Array<
+      Record<string, unknown>
+    >
+    expect(reports).toHaveLength(1)
+    const latest = reports[0]!
+    expect(latest["scope"]).toBe("MEMBER_COACHING")
+    expect(latest["targetUser"]).toMatchObject({
+      id: "u-ujjwal",
+      name: "Ujjwal Jain",
+    })
+    expect(String(latest["summary"])).toContain("1485")
+    expect(String(latest["summary"])).toContain("312")
+    expect(String(latest["summary"])).toContain("1690")
+    expect(String(latest["summary"])).toContain("19")
+
+    const platforms = (latest["metricsSnapshot"] as Record<string, unknown>)?.[
+      "platforms"
+    ] as Record<string, Record<string, unknown>>
+    expect(platforms?.["codeforces"]?.["handle"]).toBe("skullxcode")
+    expect(platforms?.["leetcode"]?.["totalSolved"]).toBe(312)
+    expect(platforms?.["codechef"]?.["stars"]).toBe(3)
+    expect(platforms?.["github"]?.["publicRepos"]).toBe(19)
+
+    const customReportRes = await apiRequest("/api/insights/generate", {
+      method: "POST",
+      token: "tok-admin-insights",
+      body: {
+        scope: "CUSTOM",
+        customScopeLabel: "Pre-ICPC Deep Audit",
+        customContexts: ["ACADEMY", "MEMBER_CP"],
+        focusQuestion:
+          "How is Ujjwal Jain performing across Codeforces, CodeChef, and LeetCode?",
+        preferLocalOnly: true,
+      },
+    })
+    expect(customReportRes.status).toBe(201)
+    const customReports = customReportRes.data?.["reports"] as Array<
+      Record<string, unknown>
+    >
+    const customLatest = customReports[0]!
+    expect(customLatest["scope"]).toBe("CUSTOM")
+    expect(customLatest["customScopeLabel"]).toBe("Pre-ICPC Deep Audit")
+    expect(customLatest["targetUser"]).toMatchObject({
+      id: "u-ujjwal",
+      name: "Ujjwal Jain",
+    })
+    const customPlatforms = (
+      customLatest["metricsSnapshot"] as Record<string, unknown>
+    )?.["platforms"] as Record<string, Record<string, unknown>>
+    expect(customPlatforms?.["leetcode"]?.["totalSolved"]).toBe(312)
   })
 })
