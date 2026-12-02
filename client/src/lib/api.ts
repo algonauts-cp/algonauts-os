@@ -2810,6 +2810,84 @@ export type InsightScope =
   | "EVENT_RETROSPECTIVE"
   | "ACADEMY_COACHING"
   | "STORE_FORECAST"
+  | "MEMBER_COACHING"
+  | "CUSTOM"
+
+export type CustomInsightContextKey =
+  | "CLUB"
+  | "EVENTS"
+  | "ACADEMY"
+  | "STORE_FINANCE"
+  | "MEMBER_CP"
+
+export interface MemberCrossPlatformTelemetry {
+  fetchedAt: string
+  codeforces: {
+    platform: "codeforces"
+    handle: string
+    status: "ok" | "error" | "not_linked"
+    error?: string
+    rating: number | null
+    maxRating: number | null
+    rankTitle: string | null
+    problemsSolvedTotal: number
+    problemsSolved7d: number
+    problemsSolved30d: number
+    ratingBuckets: {
+      upTo1100: number
+      r1200to1400: number
+      r1500to1700: number
+      r1800Plus: number
+    }
+    verdictBreakdown: {
+      ok: number
+      wrongAnswer: number
+      timeLimit: number
+      runtimeOrOther: number
+    }
+    topTags: Array<{ tag: string; solved: number }>
+    weakCoreTags: string[]
+    avgSolvedRating: number | null
+  }
+  leetcode: {
+    platform: "leetcode"
+    handle: string
+    status: "ok" | "error" | "not_linked"
+    error?: string
+    totalSolved: number
+    easySolved: number
+    mediumSolved: number
+    hardSolved: number
+    acceptanceRatePct: number | null
+    contestRating: number | null
+    contestsAttended: number
+    topTags: Array<{ tag: string; solved: number; level: string }>
+    weakAdvancedTags: string[]
+    topLanguages: Array<{ language: string; solved: number }>
+  }
+  codechef: {
+    platform: "codechef"
+    handle: string
+    status: "ok" | "error" | "not_linked"
+    error?: string
+    rating: number | null
+    maxRating: number | null
+    stars: number | null
+    division: string | null
+    globalRank: number | null
+    totalSolved: number | null
+  }
+  github: {
+    platform: "github"
+    handle: string
+    status: "ok" | "error" | "not_linked"
+    error?: string
+    publicRepos: number
+    followers: number
+    topLanguages: string[]
+    recentRepos: Array<{ name: string; language: string | null; stars: number }>
+  }
+}
 
 export type InsightEngineMode = "LOCAL_SYNTHESIS" | "GEMINI_ENHANCED"
 
@@ -2842,6 +2920,7 @@ export interface AiInsightRecommendation {
 export interface AiInsightReportRecord {
   id: string
   scope: InsightScope
+  customScopeLabel: string | null
   engineMode: InsightEngineMode
   modelUsed: string | null
   title: string
@@ -2852,8 +2931,21 @@ export interface AiInsightReportRecord {
   metricsSnapshot: Record<string, unknown>
   fallbackReason: string | null
   event: { id: string; title: string; status: EventStatus } | null
+  targetUser: { id: string; name: string; email: string } | null
   createdBy: { id: string; name: string; email: string } | null
   createdAt: string
+}
+
+export interface InsightMemberSelection {
+  id: string
+  name: string
+  email: string
+  graduationYear: number | null
+  batch: string | null
+  cfHandle: string | null
+  leetcodeHandle: string | null
+  codechefHandle: string | null
+  githubHandle: string | null
 }
 
 export interface AiInsightsWorkspace {
@@ -2864,6 +2956,7 @@ export interface AiInsightsWorkspace {
     status: EventStatus
     startsAt: string
   }>
+  membersForSelection: InsightMemberSelection[]
   reports: AiInsightReportRecord[]
 }
 
@@ -2888,6 +2981,9 @@ export async function updateAiProviderSettings(input: {
 export async function generateInsightReport(input: {
   scope: InsightScope
   eventId?: string | null
+  targetUserId?: string | null
+  customScopeLabel?: string | null
+  customContexts?: CustomInsightContextKey[]
   focusQuestion?: string | null
   preferLocalOnly?: boolean
 }): Promise<AiInsightsWorkspace> {

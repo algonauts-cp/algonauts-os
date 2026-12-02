@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   AlertCircle,
   CheckCircle2,
@@ -489,6 +489,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
   const [isBroadcasting, setIsBroadcasting] = useState(false)
   const [broadcastResult, setBroadcastResult] =
     useState<SlackBroadcastResult | null>(null)
+  const broadcastTextareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const [tplName, setTplName] = useState("")
   const [tplTitle, setTplTitle] = useState("")
@@ -607,6 +608,36 @@ export function SlackView({ actor }: { actor: AuthUser }) {
     setLinkUrl(tpl.linkUrl ?? "")
     setBroadcastResult(null)
     setSubTab("broadcast")
+  }
+
+  const insertIntoText = (
+    current: string,
+    token: string,
+    setter: (next: string) => void,
+    textarea?: HTMLTextAreaElement | null,
+  ) => {
+    if (textarea) {
+      const start = textarea.selectionStart ?? current.length
+      const end = textarea.selectionEnd ?? current.length
+      const before = current.slice(0, start)
+      const after = current.slice(end)
+      const needsLeadingSpace =
+        before.length > 0 && !/\s$/.test(before) ? " " : ""
+      const needsTrailingSpace =
+        after.length > 0 && !/^\s/.test(after) ? " " : after.length === 0 ? " " : ""
+      const inserted = `${needsLeadingSpace}${token}${needsTrailingSpace}`
+      const next = `${before}${inserted}${after}`
+      setter(next)
+      const nextCursor = start + inserted.length
+      requestAnimationFrame(() => {
+        textarea.focus()
+        textarea.setSelectionRange(nextCursor, nextCursor)
+      })
+      return
+    }
+    const prefix =
+      current.length > 0 && !/\s$/.test(current) ? `${current} ` : current
+    setter(`${prefix}${token} `)
   }
 
   const handleCreateTemplate = async (e: FormEvent) => {
@@ -917,16 +948,79 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="bc-message">Message</Label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label htmlFor="bc-message">Message</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(["@channel", "@here", "@everyone"] as const).map(
+                        (token) => (
+                          <button
+                            key={token}
+                            type="button"
+                            onClick={() =>
+                              insertIntoText(
+                                message,
+                                token,
+                                setMessage,
+                                broadcastTextareaRef.current,
+                              )
+                            }
+                            className="rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-foreground/30 hover:bg-muted"
+                          >
+                            {token}
+                          </button>
+                        ),
+                      )}
+                      {pingTargets.length > 0 && (
+                        <Select
+                          value=""
+                          onValueChange={(targetId) => {
+                            const member = pingTargets.find(
+                              (m) => m.id === targetId,
+                            )
+                            if (member) {
+                              insertIntoText(
+                                message,
+                                `@[${member.name}]`,
+                                setMessage,
+                                broadcastTextareaRef.current,
+                              )
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-6 w-40 px-2 font-mono text-[11px]">
+                            <SelectValue placeholder="@mention member..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {pingTargets.map((member) => (
+                              <SelectItem key={member.id} value={member.id}>
+                                {member.name}
+                                {member.slackIdentities.length > 0
+                                  ? ` · @${member.slackIdentities[0].workspaceName}`
+                                  : " (unsynced)"}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
+                  </div>
                   <textarea
+                    ref={broadcastTextareaRef}
                     id="bc-message"
                     required
                     rows={5}
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Div. 2 Round starts at 8:05 PM sharp. Register before 7:45 PM."
+                    placeholder="Hey @channel — Div. 2 Round starts at 8:05 PM sharp. Ping @[Ujjwal Jain] if you need help."
                     className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                   />
+                  <p className="font-mono text-[10px] text-muted-foreground">
+                    Supports real Slack mentions: <code className="text-foreground">@channel</code>,{" "}
+                    <code className="text-foreground">@here</code>,{" "}
+                    <code className="text-foreground">@everyone</code>, and synced{" "}
+                    <code className="text-foreground">@[Member Name]</code> /{" "}
+                    <code className="text-foreground">@handle</code>.
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1091,9 +1185,27 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="slack-tpl-message" className="text-xs">
-                    Slack Message (`mrkdwn`)
-                  </Label>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <Label htmlFor="slack-tpl-message" className="text-xs">
+                      Slack Message (`mrkdwn`)
+                    </Label>
+                    <div className="flex items-center gap-1">
+                      {(["@channel", "@here", "@everyone"] as const).map(
+                        (token) => (
+                          <button
+                            key={token}
+                            type="button"
+                            onClick={() =>
+                              insertIntoText(tplMessage, token, setTplMessage)
+                            }
+                            className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted"
+                          >
+                            {token}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  </div>
                   <textarea
                     id="slack-tpl-message"
                     rows={6}
