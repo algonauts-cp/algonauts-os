@@ -46,6 +46,20 @@ const testState = vi.hoisted(() => ({
     updatedBy: { id: string; name: string; email: string } | null
     updatedAt: Date
   } | null,
+  mailSetting: null as {
+    id: string
+    provider: string
+    senderName: string
+    senderEmail: string
+    replyToEmail: string | null
+    apiKeyEnc: string | null
+    gmailAccountEmail: string | null
+    gmailRefreshTokenEnc: string | null
+    gmailAccessTokenEnc: string | null
+    gmailAccessTokenExpiresAt: Date | null
+    autoSendFormPasses: boolean
+    updatedAt: Date
+  } | null,
 }))
 
 vi.mock("../config/env.js", () => ({
@@ -90,6 +104,24 @@ vi.mock("../lib/prisma.js", () => ({
       },
       aiInsightReport: {
         findMany: vi.fn(async () => []),
+      },
+      mailProviderSetting: {
+        upsert: vi.fn(async () =>
+          testState.mailSetting ?? {
+            id: "default",
+            provider: "DRY_RUN",
+            senderName: "Algonauts Programming Club",
+            senderEmail: "algonautscp@gmail.com",
+            replyToEmail: null,
+            apiKeyEnc: null,
+            gmailAccountEmail: null,
+            gmailRefreshTokenEnc: null,
+            gmailAccessTokenEnc: null,
+            gmailAccessTokenExpiresAt: null,
+            autoSendFormPasses: true,
+            updatedAt: new Date(),
+          },
+        ),
       },
       event: {
         findMany: vi.fn(async () => []),
@@ -311,6 +343,7 @@ describe("Workspace RBAC & Hardening", () => {
     testState.sessions.clear()
     testState.eventLogisticsItems = []
     testState.aiSetting = null
+    testState.mailSetting = null
   })
 
   async function apiRequest(
@@ -825,5 +858,38 @@ describe("Workspace RBAC & Hardening", () => {
     expect(csvText).toContain("itemName,category,requiredQty,securedQty")
     expect(csvText).toContain("HDMI Cables")
     expect(csvText).toContain("Extension Cord")
+  })
+
+  it("returns actionable 409 instead of 500 when stored Gmail OAuth tokens cannot be decrypted", async () => {
+    testState.sessions.set(
+      "tok-mailer-admin",
+      makeUser({ id: "u-mail-admin", baseRole: BaseRole.SUPER_ADMIN }),
+    )
+    testState.mailSetting = {
+      id: "default",
+      provider: "GMAIL_OAUTH",
+      senderName: "Algonauts Programming Club",
+      senderEmail: "algonautscp@gmail.com",
+      replyToEmail: null,
+      apiKeyEnc: null,
+      gmailAccountEmail: "algonautscp@gmail.com",
+      gmailRefreshTokenEnc: "v1:00112233445566778899aabb:00112233445566778899aabbccddeeff:deadbeef",
+      gmailAccessTokenEnc: "v1:00112233445566778899aabb:00112233445566778899aabbccddeeff:deadbeef",
+      gmailAccessTokenExpiresAt: new Date(Date.now() + 60_000),
+      autoSendFormPasses: true,
+      updatedAt: new Date(),
+    }
+
+    const res = await apiRequest("/api/mail/test", {
+      method: "POST",
+      token: "tok-mailer-admin",
+      body: {
+        toEmail: "algonautscp@gmail.com",
+        subject: "Test",
+        bodyMarkdown: "Hello team",
+      },
+    })
+    expect(res.status).toBe(409)
+    expect(String(res.data?.["error"] ?? "")).toContain("Disconnect Gmail")
   })
 })

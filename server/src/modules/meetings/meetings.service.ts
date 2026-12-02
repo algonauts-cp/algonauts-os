@@ -8,7 +8,7 @@ import {
   SlackDispatchKind,
 } from "../../generated/prisma/client.js"
 import { env } from "../../config/env.js"
-import { decryptSecret, encryptSecret } from "../../lib/crypto.js"
+import { encryptSecret, tryDecryptSecret } from "../../lib/crypto.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import { type AuthUser, isAdminRole } from "../auth/auth.service.js"
@@ -474,10 +474,14 @@ async function getActiveGoogleConnectionWithToken() {
     return null
   }
 
-  const refreshToken = decryptSecret(connection.refreshTokenEnc)
-  const currentAccessToken = connection.accessTokenEnc
-    ? decryptSecret(connection.accessTokenEnc)
-    : null
+  const refreshToken = tryDecryptSecret(connection.refreshTokenEnc)
+  if (!refreshToken) {
+    throw new HttpError(
+      409,
+      "Stored Google Calendar credentials could not be decrypted (APP_ENCRYPTION_KEY changed). Disconnect and reconnect Google Calendar in Meetings.",
+    )
+  }
+  const currentAccessToken = tryDecryptSecret(connection.accessTokenEnc)
 
   const tokenInfo = await resolveGoogleAccessToken({
     refreshToken,
@@ -675,9 +679,12 @@ export async function completeGoogleCalendarOAuth(params: {
     where: { accountEmail: exchanged.email },
   })
 
+  const reusableExistingRefresh = tryDecryptSecret(existing?.refreshTokenEnc)
+    ? existing?.refreshTokenEnc
+    : undefined
   const refreshTokenEnc = exchanged.refreshToken
     ? encryptSecret(exchanged.refreshToken)
-    : existing?.refreshTokenEnc
+    : reusableExistingRefresh
 
   if (!refreshTokenEnc) {
     throw new HttpError(

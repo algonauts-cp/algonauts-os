@@ -6,7 +6,7 @@ import {
   MailProviderType,
 } from "../../generated/prisma/client.js"
 import { env } from "../../config/env.js"
-import { decryptSecret, encryptSecret } from "../../lib/crypto.js"
+import { encryptSecret, tryDecryptSecret } from "../../lib/crypto.js"
 import {
   createSignedGoogleOAuthUrl,
   exchangeGoogleCodeForProfile,
@@ -175,7 +175,13 @@ async function resolveRuntimeTransportConfig() {
         `Configure a ${setting.provider} API key under Club Mailer Settings before sending.`,
       )
     }
-    apiKey = decryptSecret(setting.apiKeyEnc)
+    apiKey = tryDecryptSecret(setting.apiKeyEnc)
+    if (!apiKey) {
+      throw new HttpError(
+        409,
+        `Stored ${setting.provider} API key could not be decrypted. Re-enter and save your API key under Club Mailer → Settings & Logs.`,
+      )
+    }
   }
 
   let gmailAccessToken: string | null = null
@@ -186,12 +192,17 @@ async function resolveRuntimeTransportConfig() {
         "Connect algonautscp@gmail.com under Club Mailer Settings before sending with Gmail OAuth.",
       )
     }
+    const refreshToken = tryDecryptSecret(setting.gmailRefreshTokenEnc)
+    if (!refreshToken) {
+      throw new HttpError(
+        409,
+        "Stored Gmail OAuth credentials could not be decrypted (APP_ENCRYPTION_KEY changed). Open Settings & Logs, click Disconnect Gmail, and reconnect your Gmail account.",
+      )
+    }
     const tokenInfo = await refreshGoogleOAuthAccessToken({
       redirectUri: getGmailOAuthRedirectUri(),
-      refreshToken: decryptSecret(setting.gmailRefreshTokenEnc),
-      accessToken: setting.gmailAccessTokenEnc
-        ? decryptSecret(setting.gmailAccessTokenEnc)
-        : null,
+      refreshToken,
+      accessToken: tryDecryptSecret(setting.gmailAccessTokenEnc),
       accessTokenExpiresAt: setting.gmailAccessTokenExpiresAt,
     })
     gmailAccessToken = tokenInfo.accessToken
@@ -681,9 +692,12 @@ export async function completeGmailOAuth(params: {
     redirectUri: getGmailOAuthRedirectUri(),
   })
   const existing = await getOrCreateMailSettings()
+  const reusableExistingRefresh = tryDecryptSecret(existing.gmailRefreshTokenEnc)
+    ? existing.gmailRefreshTokenEnc
+    : null
   const refreshTokenEnc = exchanged.refreshToken
     ? encryptSecret(exchanged.refreshToken)
-    : existing.gmailRefreshTokenEnc
+    : reusableExistingRefresh
 
   if (!refreshTokenEnc) {
     throw new HttpError(
