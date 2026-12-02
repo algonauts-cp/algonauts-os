@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { AlertCircle, GitBranch, Lock, PackageCheck } from "lucide-react"
 import { SearchableMemberPicker } from "@/components/searchable-member-picker"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -194,6 +195,46 @@ function WorkflowTaskForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="workflow_task"
+        context={{ eventTitle: workspace.eventTitle }}
+        getCurrentValues={() => ({
+          title,
+          description,
+          phase,
+          priority,
+          dueAt,
+          estimatedMinutes,
+          verificationNote,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (typeof fields.description === "string")
+            setDescription(fields.description)
+          if (
+            fields.phase === "PRE_EVENT" ||
+            fields.phase === "DAY_BEFORE" ||
+            fields.phase === "EVENT_DAY" ||
+            fields.phase === "POST_EVENT"
+          ) {
+            setPhase(fields.phase)
+          }
+          if (
+            fields.priority === "LOW" ||
+            fields.priority === "MEDIUM" ||
+            fields.priority === "HIGH" ||
+            fields.priority === "CRITICAL"
+          ) {
+            setPriority(fields.priority)
+          }
+          if (typeof fields.dueAt === "string") setDueAt(fields.dueAt)
+          if (typeof fields.estimatedMinutes === "string")
+            setEstimatedMinutes(fields.estimatedMinutes)
+          if (typeof fields.verificationNote === "string")
+            setVerificationNote(fields.verificationNote)
+        }}
+        placeholder="e.g. Set up 250 CF handle accounts & print room seating posters before day-before dry run"
+      />
       {error && (
         <div
           role="alert"
@@ -541,6 +582,43 @@ function WorkflowAssetForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="workflow_asset"
+        context={{ eventTitle: workspace.eventTitle }}
+        getCurrentValues={() => ({
+          title,
+          assetType,
+          versionLabel,
+          stagingUrl,
+          finalUrl,
+          specs,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (
+            fields.assetType === "POSTER_DESIGN" ||
+            fields.assetType === "BANNER_PRINT" ||
+            fields.assetType === "PROBLEM_SET" ||
+            fields.assetType === "EDITORIAL_SOLUTIONS" ||
+            fields.assetType === "RULEBOOK" ||
+            fields.assetType === "SLIDE_DECK" ||
+            fields.assetType === "RUNBOOK" ||
+            fields.assetType === "FORM_LINK" ||
+            fields.assetType === "OTHER"
+          ) {
+            setAssetType(fields.assetType)
+          }
+          if (typeof fields.versionLabel === "string")
+            setVersionLabel(fields.versionLabel)
+          if (typeof fields.stagingUrl === "string")
+            setStagingUrl(fields.stagingUrl)
+          if (typeof fields.finalUrl === "string") setFinalUrl(fields.finalUrl)
+          if (typeof fields.specs === "string") setSpecs(fields.specs)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="e.g. 6ft standee banner CMYK print spec or Canva staging link..."
+      />
       {error && (
         <div
           role="alert"

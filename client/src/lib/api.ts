@@ -1110,6 +1110,7 @@ export async function createMeeting(input: {
   meetUrl?: string | null
   syncToGoogle?: boolean
   sendGoogleInvites?: boolean
+  openMeetAccess?: boolean
   reminderChannelIds?: string[]
 }): Promise<MeetingMutationResult> {
   return apiFetch<MeetingMutationResult>("/api/meetings", {
@@ -1136,6 +1137,7 @@ export async function updateMeeting(
     meetUrl?: string | null
     syncToGoogle?: boolean
     sendGoogleInvites?: boolean
+    openMeetAccess?: boolean
     reminderChannelIds?: string[]
   },
 ): Promise<MeetingMutationResult> {
@@ -1156,12 +1158,13 @@ export async function cancelMeeting(
 export async function syncMeetingToGoogle(
   meetingId: string,
   sendGoogleInvites = true,
+  openMeetAccess = true,
 ): Promise<MeetingMutationResult> {
   return apiFetch<MeetingMutationResult>(
     `/api/meetings/${meetingId}/sync-google`,
     {
       method: "POST",
-      body: JSON.stringify({ sendGoogleInvites }),
+      body: JSON.stringify({ sendGoogleInvites, openMeetAccess }),
     },
   )
 }
@@ -3998,4 +4001,67 @@ export async function downloadEventLogisticsCsv(
     `/api/events/${eventId}/logistics/export.csv`,
     `${slug}-logistics.csv`,
   )
+}
+
+export type AiFormKey =
+  | "meeting"
+  | "meeting_summary"
+  | "meeting_announce"
+  | "event"
+  | "event_room"
+  | "event_roster_role"
+  | "event_logistics"
+  | "execution_checkin"
+  | "execution_runsheet"
+  | "execution_incident"
+  | "workflow_task"
+  | "workflow_asset"
+  | "academy_contest"
+  | "academy_announce"
+  | "inventory_item"
+  | "inventory_checkout"
+  | "vendor"
+  | "procurement"
+  | "procurement_fulfill"
+  | "finance_claim"
+  | "finance_transaction"
+  | "finance_review"
+  | "form_builder"
+  | "mail_compose"
+  | "mail_template"
+  | "slack_channel"
+  | "slack_broadcast"
+  | "slack_template"
+  | "slack_ping"
+  | "member_profile"
+  | "department"
+  | "role"
+  | "insight_custom"
+  | "csv_import"
+
+export interface AiAutofillResponse {
+  formKey: AiFormKey
+  engineMode: "LOCAL_SYNTHESIS" | "GEMINI_ENHANCED"
+  modelUsed: string
+  fallbackReason: string | null
+  fields: Record<string, unknown>
+}
+
+export async function autofillFormWithAi(input: {
+  formKey: AiFormKey
+  prompt?: string
+  currentValues?: Record<string, unknown>
+  context?: Record<string, unknown>
+  preferLocalOnly?: boolean
+}): Promise<AiAutofillResponse> {
+  return apiFetch<AiAutofillResponse>("/api/ai/autofill", {
+    method: "POST",
+    body: JSON.stringify({
+      formKey: input.formKey,
+      prompt: input.prompt ?? "",
+      currentValues: input.currentValues ?? {},
+      context: input.context ?? {},
+      preferLocalOnly: input.preferLocalOnly ?? false,
+    }),
+  })
 }

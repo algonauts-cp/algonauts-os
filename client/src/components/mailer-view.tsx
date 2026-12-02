@@ -11,6 +11,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -947,6 +948,23 @@ export function MailerView({
 
             <form onSubmit={(e) => void handleSendBlast(e)}>
               <CardContent className="space-y-4 pt-4">
+                <AiAutofillBar
+                  formKey="mail_compose"
+                  getCurrentValues={() => ({
+                    subject,
+                    bodyMarkdown,
+                    linkUrl,
+                  })}
+                  onApply={(fields) => {
+                    if (typeof fields.subject === "string")
+                      setSubject(fields.subject)
+                    if (typeof fields.bodyMarkdown === "string")
+                      setBodyMarkdown(fields.bodyMarkdown)
+                    if (typeof fields.linkUrl === "string")
+                      setLinkUrl(fields.linkUrl)
+                  }}
+                  placeholder="Describe the email blast (supports {{name}}, {{event}}, {{passCode}})..."
+                />
                 <div className="space-y-1.5">
                   <Label htmlFor="mail-subject" className="text-xs">
                     Subject Line
@@ -1106,6 +1124,22 @@ export function MailerView({
             </CardHeader>
             <form onSubmit={(e) => void handleCreateTemplate(e)}>
               <CardContent className="space-y-3 pt-4">
+                <AiAutofillBar
+                  formKey="mail_template"
+                  getCurrentValues={() => ({
+                    name: tplName,
+                    subject: tplSubject,
+                    bodyMarkdown: tplBody,
+                  })}
+                  onApply={(fields) => {
+                    if (typeof fields.name === "string") setTplName(fields.name)
+                    if (typeof fields.subject === "string")
+                      setTplSubject(fields.subject)
+                    if (typeof fields.bodyMarkdown === "string")
+                      setTplBody(fields.bodyMarkdown)
+                  }}
+                  placeholder="Describe reusable email template to generate name, subject & body..."
+                />
                 <div className="space-y-1">
                   <Label htmlFor="tpl-name" className="text-xs">
                     Template Name

@@ -14,6 +14,7 @@ import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
 import { requireAuth, requireSuperAdmin } from "./middleware/require-auth.js"
 import { academyRouter } from "./modules/academy/academy.routes.js"
+import { aiRouter } from "./modules/ai/ai.routes.js"
 import { auditRouter } from "./modules/audit/audit.routes.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
@@ -146,6 +147,7 @@ export function createApp() {
   app.use("/api/workflows", workflowsRouter)
   app.use("/api/execution", executionRouter)
   app.use("/api/inbox", inboxRouter)
+  app.use("/api/ai", aiRouter)
   app.use("/api/insights", insightsRouter)
   app.use("/api/slack", slackRouter)
   app.use("/api/mail", mailRouter)

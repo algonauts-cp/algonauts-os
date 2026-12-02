@@ -10,6 +10,10 @@ import {
   PERMISSION_CATALOG,
   resolveEffectivePermissions,
 } from "../modules/roles/permissions.js"
+import {
+  CALENDAR_OAUTH_SCOPES,
+  ensureGoogleMeetOpenAccess,
+} from "../modules/meetings/google-calendar.js"
 import { formatSlackMentionsForWorkspace } from "../modules/slack/slack.service.js"
 
 const testState = vi.hoisted(() => ({
@@ -1397,5 +1401,164 @@ describe("Workspace RBAC & Hardening", () => {
       customLatest["metricsSnapshot"] as Record<string, unknown>
     )?.["platforms"] as Record<string, Record<string, unknown>>
     expect(customPlatforms?.["leetcode"]?.["totalSolved"]).toBe(312)
+  })
+
+  it("supports authenticated AI Autofill across profiles, MOM summaries, finance claims, forms, and CSVs", async () => {
+    const unauth = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      body: { formKey: "meeting", prompt: "Weekly sync" },
+    })
+    expect(unauth.status).toBe(401)
+
+    testState.sessions.set(
+      "tok-autofill-member",
+      makeUser({ id: "u-autofill", baseRole: BaseRole.MEMBER }),
+    )
+
+    const profileRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-autofill-member",
+      body: {
+        formKey: "member_profile",
+        prompt:
+          "Ujjwal e25b070819@adypu.edu.in batch 2025-29 https://codeforces.com/profile/skullxcode https://leetcode.com/u/ujjwal_lc/ https://www.codechef.com/users/ujjwal_cc https://github.com/skullxcode https://linkedin.com/in/ujjwal-jain",
+        preferLocalOnly: true,
+      },
+    })
+    expect(profileRes.status).toBe(200)
+    expect(profileRes.data?.["fields"]).toMatchObject({
+      email: "e25b070819@adypu.edu.in",
+      batch: "2025-29",
+      cfHandle: "skullxcode",
+      leetcodeHandle: "ujjwal_lc",
+      codechefHandle: "ujjwal_cc",
+      githubHandle: "skullxcode",
+      linkedinUrl: "https://linkedin.com/in/ujjwal-jain",
+    })
+
+    const momRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-autofill-member",
+      body: {
+        formKey: "meeting_summary",
+        prompt:
+          "Finalized ₹4000 printing budget. Ujjwal will send Slack notice by Thursday. Reviewed Lab 301 LAN setup.",
+        context: { title: "Winter Hackathon Sync", attendees: ["Ujjwal Jain"] },
+        preferLocalOnly: true,
+      },
+    })
+    expect(momRes.status).toBe(200)
+    const momText = String(
+      (momRes.data?.["fields"] as Record<string, unknown>)?.["notesSummary"],
+    )
+    expect(momText).toContain("Decisions Made")
+    expect(momText).toContain("Action Items")
+
+    const claimRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-autofill-member",
+      body: {
+        formKey: "finance_claim",
+        prompt: "Printed 2 vinyl standees ₹1450 paid via algonauts@okicici",
+        preferLocalOnly: true,
+      },
+    })
+    expect(claimRes.status).toBe(200)
+    expect(claimRes.data?.["fields"]).toMatchObject({
+      category: "PRINTING",
+      amountInr: "1450",
+      upiId: "algonauts@okicici",
+    })
+
+    const formRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-autofill-member",
+      body: {
+        formKey: "form_builder",
+        prompt: "Winter Hackathon Registration with Codeforces and GitHub and T-shirt size",
+        preferLocalOnly: true,
+      },
+    })
+    expect(formRes.status).toBe(200)
+    const generatedFields = (
+      formRes.data?.["fields"] as Record<string, unknown>
+    )?.["fields"] as Array<Record<string, unknown>>
+    expect(Array.isArray(generatedFields)).toBe(true)
+    expect(generatedFields.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it("requests Google Meet open-access scopes and patches Meet spaces to OPEN without breaking on API warnings", async () => {
+    expect(CALENDAR_OAUTH_SCOPES).toEqual(
+      expect.arrayContaining([
+        "https://www.googleapis.com/auth/meetings.space.created",
+        "https://www.googleapis.com/auth/meetings.space.settings",
+      ]),
+    )
+
+    const realFetch = globalThis.fetch
+    const calls: Array<{ url: string; method: string; body?: string }> = []
+    let simulateForbidden = false
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async (input, init): Promise<globalThis.Response> => {
+        const url = String(input)
+        if (!url.startsWith("https://meet.googleapis.com/")) {
+          return realFetch(input, init)
+        }
+        const method = init?.method ?? "GET"
+        calls.push({
+          url,
+          method,
+          body: typeof init?.body === "string" ? init.body : undefined,
+        })
+        if (simulateForbidden) {
+          return new Response(
+            JSON.stringify({
+              error: { message: "Request had insufficient authentication scopes." },
+            }),
+            { status: 403, headers: { "Content-Type": "application/json" } },
+          )
+        }
+        if (method === "GET") {
+          return new Response(
+            JSON.stringify({
+              name: "spaces/test-space-123",
+              config: { accessType: "TRUSTED" },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            name: "spaces/test-space-123",
+            config: { accessType: "OPEN", entryPointAccess: "ALL" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      },
+    )
+
+    try {
+      const okOutcome = await ensureGoogleMeetOpenAccess({
+        accessToken: "mock-token",
+        meetCode: "abc-defg-hij",
+      })
+      expect(okOutcome).toEqual({ openApplied: true, warning: null })
+      expect(calls).toHaveLength(2)
+      expect(calls[1]?.method).toBe("PATCH")
+      expect(calls[1]?.url).toContain("updateMask=config.accessType,config.entryPointAccess")
+      expect(JSON.parse(calls[1]!.body!)).toEqual({
+        config: { accessType: "OPEN", entryPointAccess: "ALL" },
+      })
+
+      simulateForbidden = true
+      const warnOutcome = await ensureGoogleMeetOpenAccess({
+        accessToken: "mock-token",
+        meetCode: "abc-defg-hij",
+      })
+      expect(warnOutcome.openApplied).toBe(false)
+      expect(warnOutcome.warning).toContain("insufficient authentication scopes")
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })

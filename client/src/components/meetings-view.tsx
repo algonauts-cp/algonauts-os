@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Copy,
   ExternalLink,
+  FileText,
   Hash,
   Link2Off,
   MapPin,
@@ -24,6 +25,7 @@ import {
   MeetingAnnounceDialog,
   MeetingEditorDialog,
 } from "@/components/meeting-dialogs"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -733,6 +735,14 @@ export function MeetingsView({
                                     ? "Calendar Cancelled"
                                     : "Local Only"}
                             </Badge>
+                            {meeting.notesSummary && (
+                              <Badge
+                                variant="indigo"
+                                className="font-mono text-[10px]"
+                              >
+                                MOM Summary
+                              </Badge>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground">
@@ -820,6 +830,17 @@ export function MeetingsView({
                         <p className="rounded-md border border-border bg-muted/30 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
                           Google sync note: {meeting.googleSyncError}
                         </p>
+                      )}
+
+                      {!isExpanded && meeting.notesSummary && (
+                        <div className="rounded-md border border-indigo-500/20 bg-indigo-500/[0.03] px-3 py-2 text-xs">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                            Meet Summary / MOM:{" "}
+                          </span>
+                          <span className="line-clamp-2 text-muted-foreground">
+                            {meeting.notesSummary}
+                          </span>
+                        </div>
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
@@ -948,6 +969,21 @@ export function MeetingsView({
                           <Button
                             type="button"
                             size="sm"
+                            variant={meeting.notesSummary ? "secondary" : "outline"}
+                            className="h-7 gap-1 px-2 text-xs"
+                            onClick={() => setExpandedId(meeting.id)}
+                          >
+                            <FileText className="size-3" />
+                            {meeting.notesSummary
+                              ? "View MOM"
+                              : canSchedule
+                                ? "Add Summary"
+                                : "Summary / MOM"}
+                          </Button>
+
+                          <Button
+                            type="button"
+                            size="sm"
                             variant="ghost"
                             className="h-7 gap-1 px-2 text-xs"
                             onClick={() =>
@@ -996,10 +1032,11 @@ export function MeetingsView({
                             </div>
                           )}
 
-                          <div className="rounded-lg border border-border p-3 space-y-2">
+                          <div className="rounded-lg border border-border p-3 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
-                              <Label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                                Meeting Notes / MOM
+                              <Label className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                                <FileText className="size-3.5" />
+                                Meeting Summary / MOM
                               </Label>
                               {canSchedule &&
                                 meeting.status !== "CANCELLED" && (
@@ -1015,27 +1052,53 @@ export function MeetingsView({
                                   >
                                     {busyActionKey === `notes:${meeting.id}`
                                       ? "Saving..."
-                                      : "Save Notes"}
+                                      : "Save Summary"}
                                   </Button>
                                 )}
                             </div>
                             {canSchedule && meeting.status !== "CANCELLED" ? (
-                              <textarea
-                                rows={3}
-                                value={notesValue}
-                                onChange={(e) =>
-                                  setNotesDraftById((prev) => ({
-                                    ...prev,
-                                    [meeting.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="Record decisions, action items, or recording links..."
-                                className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
-                              />
+                              <>
+                                <AiAutofillBar
+                                  formKey="meeting_summary"
+                                  getCurrentValues={() => ({
+                                    notesSummary: notesValue,
+                                  })}
+                                  context={{
+                                    title: meeting.title,
+                                    agenda: meeting.agenda ?? "",
+                                    description: meeting.description ?? "",
+                                    attendees: meeting.attendees.map(
+                                      (a) => a.name,
+                                    ),
+                                  }}
+                                  onApply={(fields) => {
+                                    if (typeof fields.notesSummary === "string") {
+                                      setNotesDraftById((prev) => ({
+                                        ...prev,
+                                        [meeting.id]: fields.notesSummary as string,
+                                      }))
+                                    }
+                                  }}
+                                  placeholder="Paste raw discussion notes or Meet transcript to format Summary, Decisions & Action Items..."
+                                  buttonLabel="AI Summarize"
+                                />
+                                <textarea
+                                  rows={5}
+                                  value={notesValue}
+                                  onChange={(e) =>
+                                    setNotesDraftById((prev) => ({
+                                      ...prev,
+                                      [meeting.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Record executive summary, key decisions, action items & recording link..."
+                                  className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+                                />
+                              </>
                             ) : (
                               <p className="whitespace-pre-wrap text-xs text-muted-foreground">
                                 {meeting.notesSummary ||
-                                  "No post-meeting notes recorded yet."}
+                                  "No post-meeting summary / MOM recorded yet."}
                               </p>
                             )}
                           </div>
@@ -1145,8 +1208,10 @@ export function MeetingsView({
                 <span className="font-mono">
                   {googleStatus?.clubEmailHint ?? "algonautscp@gmail.com"}
                 </span>
-                ) to automatically generate Google Meet links and calendar
-                invites.
+                ) to generate Open Google Meet links and calendar invites.
+                If previously connected, click Reconnect once and enable Google
+                Meet REST API in Cloud Console so Meet links default to Open
+                access (anyone with link can join without asking).
               </CardDescription>
             </CardHeader>
 

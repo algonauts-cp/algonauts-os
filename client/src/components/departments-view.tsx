@@ -16,6 +16,7 @@ import {
   UserPlus,
 } from "lucide-react"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -131,6 +132,23 @@ function DepartmentFormDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <AiAutofillBar
+            formKey="department"
+            getCurrentValues={() => ({
+              name,
+              description,
+              slackChannelHint,
+            })}
+            onApply={(fields) => {
+              if (typeof fields.name === "string") setName(fields.name)
+              if (typeof fields.description === "string")
+                setDescription(fields.description)
+              if (typeof fields.slackChannelHint === "string")
+                setSlackChannelHint(fields.slackChannelHint)
+            }}
+            placeholder="e.g. Sponsorship & Outreach team handling college grants & company partners"
+          />
+
           <div className="space-y-1.5">
             <Label htmlFor="dept-name">Department Name</Label>
             <Input

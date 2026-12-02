@@ -11,6 +11,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -150,6 +151,18 @@ function ClaimPayoutDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <AiAutofillBar
+            formKey="finance_review"
+            context={{ claimCode: claim.claimCode, title: claim.title }}
+            getCurrentValues={() => ({ paymentRef, reviewNote })}
+            onApply={(fields) => {
+              if (typeof fields.paymentRef === "string" && mode === "reimburse")
+                setPaymentRef(fields.paymentRef)
+              if (typeof fields.reviewNote === "string")
+                setReviewNote(fields.reviewNote)
+            }}
+            placeholder="Paste UTR reference or short payout/rejection note..."
+          />
           {error && (
             <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">
               {error}
@@ -955,6 +968,29 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
           </DialogHeader>
 
           <form onSubmit={(e) => void handleSubmitClaim(e)} className="space-y-3">
+            <AiAutofillBar
+              formKey="finance_claim"
+              getCurrentValues={() => ({
+                title: claimTitle,
+                category: claimCategory,
+                amountInr: claimAmount,
+                upiId: claimUpi,
+                receiptUrl: claimReceipt,
+                notes: claimNotes,
+              })}
+              onApply={(fields) => {
+                if (typeof fields.title === "string") setClaimTitle(fields.title)
+                if (typeof fields.category === "string")
+                  setClaimCategory(fields.category as FinanceCategory)
+                if (typeof fields.amountInr === "string")
+                  setClaimAmount(fields.amountInr)
+                if (typeof fields.upiId === "string") setClaimUpi(fields.upiId)
+                if (typeof fields.receiptUrl === "string")
+                  setClaimReceipt(fields.receiptUrl)
+                if (typeof fields.notes === "string") setClaimNotes(fields.notes)
+              }}
+              placeholder="Paste bill note (e.g. Printed 2 standees ₹1450 paid via ujjwal@okicici)..."
+            />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="rc-title" className="text-xs">
@@ -1101,6 +1137,32 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
           </DialogHeader>
 
           <form onSubmit={(e) => void handleSubmitTx(e)} className="space-y-3">
+            <AiAutofillBar
+              formKey="finance_transaction"
+              getCurrentValues={() => ({
+                kind: txKind,
+                category: txCategory,
+                title: txTitle,
+                amountInr: txAmount,
+                counterparty: txParty,
+                reference: txRef,
+              })}
+              onApply={(fields) => {
+                if (fields.kind === "INCOME" || fields.kind === "EXPENSE") {
+                  setTxKind(fields.kind)
+                }
+                if (typeof fields.category === "string")
+                  setTxCategory(fields.category as FinanceCategory)
+                if (typeof fields.title === "string") setTxTitle(fields.title)
+                if (typeof fields.amountInr === "string")
+                  setTxAmount(fields.amountInr)
+                if (typeof fields.counterparty === "string")
+                  setTxParty(fields.counterparty)
+                if (typeof fields.reference === "string")
+                  setTxRef(fields.reference)
+              }}
+              placeholder="Paste sponsor email or payment line (e.g. ₹15000 sponsorship from CodeChef Ref UTR-9876)..."
+            />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label className="text-xs">Entry Type</Label>

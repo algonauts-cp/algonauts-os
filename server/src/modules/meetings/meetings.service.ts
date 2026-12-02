@@ -71,6 +71,7 @@ export const createMeetingSchema = z.object({
   meetUrl: optionalUrlSchema,
   syncToGoogle: z.boolean().optional().default(false),
   sendGoogleInvites: z.boolean().optional().default(true),
+  openMeetAccess: z.boolean().optional().default(true),
   reminderChannelIds: z
     .array(z.string().trim().min(1))
     .max(20)
@@ -102,6 +103,7 @@ export const updateMeetingSchema = z.object({
   meetUrl: optionalUrlSchema,
   syncToGoogle: z.boolean().optional(),
   sendGoogleInvites: z.boolean().optional().default(true),
+  openMeetAccess: z.boolean().optional().default(true),
   reminderChannelIds: z.array(z.string().trim().min(1)).max(20).optional(),
 })
 
@@ -135,6 +137,7 @@ export const announceMeetingSchema = z.object({
 
 export const syncMeetingGoogleSchema = z.object({
   sendGoogleInvites: z.boolean().optional().default(true),
+  openMeetAccess: z.boolean().optional().default(true),
 })
 
 export const selectGoogleCalendarSchema = z.object({
@@ -510,6 +513,7 @@ async function syncMeetingRecordWithGoogle(params: {
   organizerName: string
   audienceLabel: string
   sendInvites: boolean
+  openMeetAccess?: boolean
 }): Promise<{ syncWarning: string | null }> {
   const prisma = requirePrismaClient()
 
@@ -563,6 +567,7 @@ async function syncMeetingRecordWithGoogle(params: {
         name: row.user.name,
       })),
       sendInvites: params.sendInvites,
+      openMeetAccess: params.openMeetAccess ?? true,
     })
 
     await prisma.$transaction([
@@ -574,7 +579,7 @@ async function syncMeetingRecordWithGoogle(params: {
           googleCalendarId: targetCalendarId,
           meetUrl: result.meetUrl ?? params.meeting.meetUrl,
           googleSyncStatus: GoogleCalendarStatus.SYNCED,
-          googleSyncError: null,
+          googleSyncError: result.meetAccessWarning,
         },
       }),
       prisma.googleCalendarConnection.update({
@@ -586,7 +591,7 @@ async function syncMeetingRecordWithGoogle(params: {
       }),
     ])
 
-    return { syncWarning: null }
+    return { syncWarning: result.meetAccessWarning }
   } catch (error) {
     const message =
       error instanceof Error
@@ -983,6 +988,7 @@ export async function createMeeting(params: {
       organizerName: params.actor.name,
       audienceLabel: audience.audienceLabel,
       sendInvites: params.input.sendGoogleInvites,
+      openMeetAccess: params.input.openMeetAccess,
     })
     syncWarning = syncOutcome.syncWarning
   }
@@ -1155,6 +1161,7 @@ export async function updateMeeting(params: {
         organizerName: params.actor.name,
         audienceLabel,
         sendInvites: params.input.sendGoogleInvites,
+        openMeetAccess: params.input.openMeetAccess,
       })
       syncWarning = syncOutcome.syncWarning
     } else if (params.input.syncToGoogle === true) {
@@ -1269,6 +1276,7 @@ export async function syncMeetingToGoogle(params: {
   actor: AuthUser
   meetingId: string
   sendGoogleInvites: boolean
+  openMeetAccess?: boolean
 }) {
   const prisma = requirePrismaClient()
   const existing = await prisma.meeting.findUnique({
@@ -1298,6 +1306,7 @@ export async function syncMeetingToGoogle(params: {
     organizerName: params.actor.name,
     audienceLabel,
     sendInvites: params.sendGoogleInvites,
+    openMeetAccess: params.openMeetAccess,
   })
 
   const latest = await prisma.meeting.findUniqueOrThrow({

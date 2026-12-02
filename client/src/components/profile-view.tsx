@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { AlertCircle, CheckCircle2, Code2, ExternalLink, Lock } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -173,6 +174,29 @@ export function ProfileView({
 
           <form onSubmit={(e) => void handleSubmit(e)}>
             <CardContent className="space-y-4 py-5">
+              <AiAutofillBar
+                formKey="member_profile"
+                getCurrentValues={() => ({
+                  cfHandle,
+                  leetcodeHandle,
+                  codechefHandle,
+                  githubHandle,
+                  linkedinUrl,
+                })}
+                onApply={(fields) => {
+                  if (typeof fields.cfHandle === "string") setCfHandle(fields.cfHandle)
+                  if (typeof fields.leetcodeHandle === "string")
+                    setLeetcodeHandle(fields.leetcodeHandle)
+                  if (typeof fields.codechefHandle === "string")
+                    setCodechefHandle(fields.codechefHandle)
+                  if (typeof fields.githubHandle === "string")
+                    setGithubHandle(fields.githubHandle)
+                  if (typeof fields.linkedinUrl === "string")
+                    setLinkedinUrl(fields.linkedinUrl)
+                  setSavedNotice(false)
+                }}
+                placeholder="Paste your profile links or bio (e.g. cf.com/profile/handle, github.com/user, linkedin.com/in/...)"
+              />
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">

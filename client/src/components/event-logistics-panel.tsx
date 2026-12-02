@@ -15,6 +15,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -1024,6 +1025,29 @@ function EventLogisticsItemDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <AiAutofillBar
+            formKey="event_logistics"
+            getCurrentValues={() => ({
+              itemName,
+              category,
+              requiredQty,
+              unitLabel,
+              estimatedUnitCostInr,
+              notes,
+            })}
+            onApply={(fields) => {
+              if (typeof fields.itemName === "string") setItemName(fields.itemName)
+              if (typeof fields.category === "string") setCategory(fields.category)
+              if (typeof fields.requiredQty === "string")
+                setRequiredQty(fields.requiredQty)
+              if (typeof fields.unitLabel === "string")
+                setUnitLabel(fields.unitLabel)
+              if (typeof fields.estimatedUnitCostInr === "string")
+                setEstimatedUnitCostInr(fields.estimatedUnitCostInr)
+              if (typeof fields.notes === "string") setNotes(fields.notes)
+            }}
+            placeholder="e.g. 6 extension boards at ₹450 each for Lab 301 podium"
+          />
           <div className="space-y-1.5">
             <Label htmlFor="log-item-name">Item Name</Label>
             <Input
@@ -1410,6 +1434,19 @@ function EventLogisticsCsvDialog({
         </DialogHeader>
 
         <div className="space-y-4">
+          <AiAutofillBar
+            formKey="csv_import"
+            context={{ csvMode: "logistics" }}
+            getCurrentValues={() => ({ csvText })}
+            onApply={(fields) => {
+              if (typeof fields.csvText === "string") {
+                setCsvText(fields.csvText)
+                setPreview(null)
+              }
+            }}
+            placeholder="Paste messy gear list (e.g. 6 extension boards ₹450 Lab 301) to convert into CSV..."
+            buttonLabel="Convert to CSV"
+          />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 font-mono text-xs hover:bg-muted">
               <Upload className="size-3.5" />

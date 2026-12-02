@@ -12,6 +12,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -743,18 +744,46 @@ export function InsightsView() {
                 )}
 
                 {effectiveScope === "CUSTOM" && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="custom-scope-label">
-                      Custom Scope Name (Optional)
-                    </Label>
-                    <Input
-                      id="custom-scope-label"
-                      value={customScopeLabel}
-                      onChange={(e) => setCustomScopeLabel(e.target.value)}
-                      placeholder="e.g. Pre-ICPC Roster Check or Freshers CP Audit"
-                      maxLength={80}
-                      className="text-xs"
+                  <div className="space-y-3 md:col-span-3">
+                    <AiAutofillBar
+                      formKey="insight_custom"
+                      getCurrentValues={() => ({
+                        customScopeLabel,
+                        focusQuestion,
+                        customContexts,
+                      })}
+                      onApply={(fields) => {
+                        if (typeof fields.customScopeLabel === "string")
+                          setCustomScopeLabel(fields.customScopeLabel)
+                        if (typeof fields.focusQuestion === "string")
+                          setFocusQuestion(fields.focusQuestion)
+                        if (Array.isArray(fields.customContexts)) {
+                          const allowedSet = new Set(
+                            permittedCustomContexts.map((p) => p.key),
+                          )
+                          const valid = fields.customContexts.filter(
+                            (k): k is CustomInsightContextKey =>
+                              typeof k === "string" &&
+                              allowedSet.has(k as CustomInsightContextKey),
+                          )
+                          if (valid.length > 0) setCustomContexts(valid)
+                        }
+                      }}
+                      placeholder="Describe what you want AI Insights to investigate (or paste a member question)..."
                     />
+                    <div className="space-y-1.5">
+                      <Label htmlFor="custom-scope-label">
+                        Custom Scope Name (Optional)
+                      </Label>
+                      <Input
+                        id="custom-scope-label"
+                        value={customScopeLabel}
+                        onChange={(e) => setCustomScopeLabel(e.target.value)}
+                        placeholder="e.g. Pre-ICPC Roster Check or Freshers CP Audit"
+                        maxLength={80}
+                        className="text-xs"
+                      />
+                    </div>
                   </div>
                 )}
 

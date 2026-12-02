@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { SearchableMemberPicker } from "@/components/searchable-member-picker"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -325,6 +326,24 @@ function ChannelFormDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <AiAutofillBar
+            formKey="slack_channel"
+            getCurrentValues={() => ({
+              name,
+              slackChannelId,
+              webhookUrl,
+              purpose,
+            })}
+            onApply={(fields) => {
+              if (typeof fields.name === "string") setName(fields.name)
+              if (typeof fields.slackChannelId === "string")
+                setSlackChannelId(fields.slackChannelId)
+              if (typeof fields.webhookUrl === "string")
+                setWebhookUrl(fields.webhookUrl)
+              if (typeof fields.purpose === "string") setPurpose(fields.purpose)
+            }}
+            placeholder="Paste channel name, Slack Channel ID (C0...), or webhook URL..."
+          />
           {workspace.hasBotToken && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -936,6 +955,18 @@ export function SlackView({ actor }: { actor: AuthUser }) {
 
             <form onSubmit={(e) => void handleBroadcast(e)}>
               <CardContent className="space-y-4 py-5">
+                <AiAutofillBar
+                  formKey="slack_broadcast"
+                  getCurrentValues={() => ({ title, message, linkUrl })}
+                  onApply={(fields) => {
+                    if (typeof fields.title === "string") setTitle(fields.title)
+                    if (typeof fields.message === "string")
+                      setMessage(fields.message)
+                    if (typeof fields.linkUrl === "string")
+                      setLinkUrl(fields.linkUrl)
+                  }}
+                  placeholder="Describe the Slack announcement (supports @channel, @here, @[Member])..."
+                />
                 <div className="space-y-1.5">
                   <Label htmlFor="bc-title">Title</Label>
                   <Input
@@ -1160,6 +1191,24 @@ export function SlackView({ actor }: { actor: AuthUser }) {
             </CardHeader>
             <form onSubmit={(e) => void handleCreateTemplate(e)}>
               <CardContent className="space-y-3 pt-4">
+                <AiAutofillBar
+                  formKey="slack_template"
+                  getCurrentValues={() => ({
+                    name: tplName,
+                    title: tplTitle,
+                    message: tplMessage,
+                    linkUrl: tplLinkUrl,
+                  })}
+                  onApply={(fields) => {
+                    if (typeof fields.name === "string") setTplName(fields.name)
+                    if (typeof fields.title === "string") setTplTitle(fields.title)
+                    if (typeof fields.message === "string")
+                      setTplMessage(fields.message)
+                    if (typeof fields.linkUrl === "string")
+                      setTplLinkUrl(fields.linkUrl)
+                  }}
+                  placeholder="Describe reusable Slack template (supports @channel & @[Member])..."
+                />
                 <div className="space-y-1">
                   <Label htmlFor="slack-tpl-name" className="text-xs">
                     Template Name
