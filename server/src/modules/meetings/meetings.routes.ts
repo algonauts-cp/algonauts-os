@@ -18,9 +18,11 @@ import {
   announceMeetingOnSlack,
   announceMeetingSchema,
   cancelMeeting,
+  clearMeetingHistory,
   completeGoogleCalendarOAuth,
   createMeeting,
   createMeetingSchema,
+  deleteMeeting,
   disconnectGoogleCalendar,
   dispatchDueMeetingReminders,
   getGoogleCalendarIntegrationStatus,
@@ -318,6 +320,35 @@ meetingsRouter.post(
   async (req: Request, res: Response, next) => {
     try {
       const result = await cancelMeeting({
+        actor: req.authUser!,
+        meetingId: getParam(req, "id"),
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+meetingsRouter.delete(
+  "/history",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await clearMeetingHistory({ actor: req.authUser! })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+meetingsRouter.delete(
+  "/:id",
+  requireAdmin,
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await deleteMeeting({
         actor: req.authUser!,
         meetingId: getParam(req, "id"),
       })

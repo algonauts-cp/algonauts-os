@@ -204,6 +204,14 @@ export interface DirectoryResponse {
   filters: {
     graduationYears: number[]
     batches: string[]
+    members: Array<{
+      id: string
+      name: string
+      email: string
+      graduationYear: number | null
+      batch: string | null
+      departmentIds: string[]
+    }>
   }
 }
 
@@ -1153,6 +1161,30 @@ export async function cancelMeeting(
   return apiFetch<MeetingMutationResult>(`/api/meetings/${meetingId}/cancel`, {
     method: "POST",
   })
+}
+
+export async function deleteMeeting(
+  meetingId: string,
+): Promise<{ deletedId: string; title: string; syncWarning: string | null }> {
+  return apiFetch<{
+    deletedId: string
+    title: string
+    syncWarning: string | null
+  }>(`/api/meetings/${meetingId}`, {
+    method: "DELETE",
+  })
+}
+
+export async function clearMeetingHistory(): Promise<{
+  deletedCount: number
+  syncWarning: string | null
+}> {
+  return apiFetch<{ deletedCount: number; syncWarning: string | null }>(
+    "/api/meetings/history",
+    {
+      method: "DELETE",
+    },
+  )
 }
 
 export async function syncMeetingToGoogle(
@@ -3390,6 +3422,14 @@ export interface MailWorkspaceResponse {
     }>
     graduationYears: number[]
     batches: string[]
+    members: Array<{
+      id: string
+      name: string
+      email: string
+      graduationYear: number | null
+      batch: string | null
+      departmentIds: string[]
+    }>
   }
 }
 
@@ -4028,6 +4068,7 @@ export type AiFormKey =
   | "finance_review"
   | "form_builder"
   | "mail_compose"
+  | "mail_custom_emails"
   | "mail_template"
   | "slack_channel"
   | "slack_broadcast"

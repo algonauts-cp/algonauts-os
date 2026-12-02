@@ -25,6 +25,7 @@ export const AI_AUTOFILL_FORM_KEYS = [
   "finance_review",
   "form_builder",
   "mail_compose",
+  "mail_custom_emails",
   "mail_template",
   "slack_channel",
   "slack_broadcast",
@@ -1088,6 +1089,59 @@ export const AI_FORM_BLUEPRINTS: Record<AiFormKey, AiFormBlueprint> = {
           "**Algonauts Core Team**",
         ].join("\n"),
         ...(url ? { linkUrl: url } : {}),
+      }
+    },
+  },
+
+  mail_custom_emails: {
+    label: "Custom Email Recipient List",
+    instructions:
+      "Extract all email addresses from the prompt AND match any club member names/batches mentioned against context.members to produce a clean comma-separated or newline-separated customEmailsText list (merging with currentValues.customEmailsText without duplicates).",
+    fields: {
+      customEmailsText: {
+        type: "string",
+        description: "Deduplicated list of valid email addresses",
+      },
+    },
+    localFallback: ({ prompt, currentValues, context }) => {
+      const existingRaw = cleanStr(currentValues["customEmailsText"])
+      const emails = new Set<string>(
+        (existingRaw.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).map(
+          (e) => e.toLowerCase(),
+        ),
+      )
+
+      const p = prompt.trim()
+      for (const hit of p.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []) {
+        emails.add(hit.toLowerCase())
+      }
+
+      const lower = p.toLowerCase()
+      const rawMembers = Array.isArray(context["members"])
+        ? (context["members"] as Array<{
+            name?: string
+            email?: string
+            batch?: string | null
+          }>)
+        : []
+      for (const m of rawMembers) {
+        const email = m.email?.trim().toLowerCase()
+        const name = m.name?.trim().toLowerCase()
+        if (!email) continue
+        const firstToken = name?.split(/\s+/)[0]
+        const emailPrefix = email.split("@")[0]?.toLowerCase()
+        if (
+          (name && lower.includes(name)) ||
+          (firstToken && firstToken.length >= 3 && lower.includes(firstToken)) ||
+          (emailPrefix && emailPrefix.length >= 3 && lower.includes(emailPrefix)) ||
+          (m.batch && lower.includes(m.batch.toLowerCase()))
+        ) {
+          emails.add(email)
+        }
+      }
+
+      return {
+        customEmailsText: Array.from(emails).join("\n"),
       }
     },
   },
