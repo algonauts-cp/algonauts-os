@@ -44,6 +44,15 @@ const GMAIL_OAUTH_SCOPES = [
 
 const STARTER_MAIL_TEMPLATES = [
   {
+    id: "builtin:platform-onboarding",
+    slug: "builtin-platform-onboarding",
+    name: "Algonauts OS Member Onboarding",
+    subject: "Welcome to Algonauts OS — Your Club Workspace Is Live",
+    bodyMarkdown:
+      "Hi {{name}},\n\nWelcome aboard! We have launched **Algonauts OS** (https://algonauts-os.onrender.com), our centralized operations and competitive programming workspace for **Algonauts (NST-ADYPU)**.\n\n**How to get started:**\n- Sign in at **https://algonauts-os.onrender.com** using your **@adypu.edu.in** Google Workspace account.\n- Open **My Profile** and link your **Codeforces**, **LeetCode**, **CodeChef**, and **GitHub** handles so leaderboard and contest stats sync automatically.\n- Explore the workspaces unlocked for your club role (**Academy**, **Meetings**, **Events & Logistics**, **Forms**, and more).\n\nIf you need access updates or run into any login trouble, reach out at **algonautscp@gmail.com**.",
+    isBuiltIn: true,
+  },
+  {
     id: "builtin:event-invite",
     slug: "builtin-event-invite",
     name: "Event Launch & Registration Invite",
@@ -58,7 +67,52 @@ const STARTER_MAIL_TEMPLATES = [
     name: "Registered Participants Reminder",
     subject: "Reminder & Check-In Pass ({{passCode}}) for {{event}}",
     bodyMarkdown:
-      "Hi {{name}},\n\nQuick reminder for **{{event}}**. Please keep your pass code handy at the Registration Desk for smooth entry.",
+      "Hi {{name}},\n\nQuick reminder for **{{event}}**. Please keep your pass code (**{{passCode}}**) handy at the Registration Desk for smooth entry.",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin:contest-callout",
+    slug: "builtin-contest-callout",
+    name: "Codeforces / ICPC Contest Reminder",
+    subject: "Contest Alert: Algonauts Ranked Round Tonight",
+    bodyMarkdown:
+      "Hi {{name}},\n\nQuick heads-up for tonight's competitive programming round.\n\n- **Target:** Join the live contest lobby 15 minutes early.\n- **Handle Sync:** Make sure your Codeforces handle is linked under **My Profile** on Algonauts OS so your rating delta counts toward the club standings.\n\nBring your A-game and review editorials afterward with the Academy squad!",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin:club-meeting",
+    slug: "builtin-club-meeting",
+    name: "Club Meeting & Agenda Brief",
+    subject: "Meeting Invite: Algonauts Sync & Operations Review",
+    bodyMarkdown:
+      "Hi {{name}},\n\nYou're invited to our upcoming **Algonauts** sync.\n\n- **Agenda:** Upcoming event milestones, Academy cohort progress, and department action items.\n- **Details & Meet Link:** Check the **Meetings** tab in Algonauts OS for the room assignment or Google Meet link.\n\nPlease RSVP in Meetings if you won't be able to attend in person.",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin:crew-volunteer-call",
+    slug: "builtin-crew-volunteer-call",
+    name: "Event Crew & Logistics Roster Call",
+    subject: "Crew Briefing & Logistics Setup: {{event}}",
+    bodyMarkdown:
+      "Hi {{name}},\n\nYou are scheduled on the operations crew for **{{event}}**.\n\n- Check your assigned room and operational role inside **Events → Floor & Room Map / Roster**.\n- Review pending equipment and room drop items inside **Events → Logistics** before setup.\n- Report to the check-in desk **45 minutes prior** to doors open.\n\nPing your Event Lead on Slack if you need a hand with gear or room handoff.",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin:last-chance-registration",
+    slug: "builtin-last-chance-registration",
+    name: "Last-Chance Registration Closing",
+    subject: "Final Hours to Register: {{event}}",
+    bodyMarkdown:
+      "Hi {{name}},\n\nSeats for **{{event}}** are nearly full and registrations close shortly.\n\nSubmit the registration form using the button below to lock in your spot and receive your check-in pass before the cutoff.",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin:speaker-sponsor-outreach",
+    slug: "builtin-speaker-sponsor-outreach",
+    name: "Speaker / Sponsor Partnership Outreach",
+    subject: "Collaboration Invite — Algonauts Programming Club (NST-ADYPU)",
+    bodyMarkdown:
+      "Hello {{name}},\n\nWarm greetings from **Algonauts**, the official Competitive Programming & Engineering Club at **Newton School of Technology, ADYPU (Pune)**.\n\nWe host campus-wide hackathons, technical workshops, and rated coding contests for 300+ engineering students, and would love to explore partnering with you for our upcoming initiative **{{event}}**.\n\nWould you be open to a quick 15-minute call this week? You can also review our club details via the link below.",
     isBuiltIn: true,
   },
   {
@@ -68,6 +122,15 @@ const STARTER_MAIL_TEMPLATES = [
     subject: "Thanks for joining {{event}} — Editorials & Feedback",
     bodyMarkdown:
       "Hi {{name}},\n\nThanks for participating in **{{event}}**. Solutions, resources, and feedback links are available below.",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin:feedback-certificate",
+    slug: "builtin-feedback-certificate",
+    name: "Event Feedback & Certificate Delivery",
+    subject: "Your Participation Follow-Up & Feedback — {{event}}",
+    bodyMarkdown:
+      "Hi {{name}},\n\nThank you for attending **{{event}}** with Algonauts!\n\nWe would love your quick 1-minute feedback on the session, speaker pacing, and logistics so we can make our next event even sharper. Use the link below to share your feedback and access post-event materials.",
     isBuiltIn: true,
   },
 ] as const

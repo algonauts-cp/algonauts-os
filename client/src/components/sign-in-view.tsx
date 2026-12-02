@@ -211,7 +211,7 @@ export function SignInView({
 
           <div className="space-y-1.5 text-center font-mono text-[10px] tracking-wider text-muted-foreground/75">
             <p>NST-ADYPU ALGONAUTS ENGINEERING · OAUTH 2.0 SESSION AUTH</p>
-            <div className="flex items-center justify-center gap-3 text-[11px]">
+            <div className="flex flex-wrap items-center justify-center gap-3 text-[11px]">
               <a
                 href="/privacy"
                 className="underline underline-offset-2 transition-colors hover:text-foreground"
@@ -225,6 +225,18 @@ export function SignInView({
               >
                 Terms of Service
               </a>
+              <span aria-hidden="true">·</span>
+              <span>
+                Built by{" "}
+                <a
+                  href="https://github.com/skullxcode"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2 transition-colors hover:text-foreground"
+                >
+                  skullxcode
+                </a>
+              </span>
             </div>
           </div>
         </div>
