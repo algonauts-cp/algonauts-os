@@ -9,10 +9,13 @@ import {
 } from "../../lib/google-oauth.js"
 
 const GOOGLE_CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
+const GOOGLE_MEET_API_BASE = "https://meet.googleapis.com/v2"
 
-const CALENDAR_OAUTH_SCOPES = [
+export const CALENDAR_OAUTH_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/meetings.space.created",
+  "https://www.googleapis.com/auth/meetings.space.settings",
   "openid",
   "email",
   "profile",
@@ -28,6 +31,7 @@ interface GoogleCalendarApiEvent {
   htmlLink?: string
   hangoutLink?: string
   conferenceData?: {
+    conferenceId?: string
     entryPoints?: GoogleCalendarEntryPoint[]
   }
 }
@@ -146,6 +150,88 @@ function extractMeetUrl(event: GoogleCalendarApiEvent): string | null {
   return videoEntry?.uri ?? null
 }
 
+function extractMeetCode(
+  event: GoogleCalendarApiEvent,
+  fallbackUrl?: string | null,
+): string | null {
+  if (event.conferenceData?.conferenceId) {
+    return event.conferenceData.conferenceId
+  }
+  const url = extractMeetUrl(event) ?? fallbackUrl ?? ""
+  const match = url.match(/meet\.google\.com\/([a-z0-9-]+)/i)
+  return match?.[1] ?? null
+}
+
+export async function ensureGoogleMeetOpenAccess(params: {
+  accessToken: string
+  meetCode: string
+}): Promise<{ openApplied: boolean; warning: string | null }> {
+  try {
+    const getRes = await fetchWithTimeout(
+      `${GOOGLE_MEET_API_BASE}/spaces/${encodeURIComponent(params.meetCode)}`,
+      {
+        headers: { Authorization: `Bearer ${params.accessToken}` },
+      },
+    )
+
+    if (!getRes.ok) {
+      const msg = await parseGoogleApiError(getRes)
+      return {
+        openApplied: false,
+        warning: `Meet link created, but Open-Access setting could not be verified (${msg}). Reconnect Google Sync with Meet permissions & ensure Google Meet REST API is enabled, or set Host Controls → Open in Meet.`,
+      }
+    }
+
+    const space = (await getRes.json()) as {
+      name?: string
+      config?: { accessType?: string; entryPointAccess?: string }
+    }
+
+    if (
+      space.config?.accessType === "OPEN" &&
+      space.config?.entryPointAccess === "ALL"
+    ) {
+      return { openApplied: true, warning: null }
+    }
+
+    const spacePath = space.name?.startsWith("spaces/")
+      ? space.name
+      : `spaces/${encodeURIComponent(params.meetCode)}`
+
+    const patchRes = await fetchWithTimeout(
+      `${GOOGLE_MEET_API_BASE}/${spacePath}?updateMask=config.accessType,config.entryPointAccess`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          config: {
+            accessType: "OPEN",
+            entryPointAccess: "ALL",
+          },
+        }),
+      },
+    )
+
+    if (!patchRes.ok) {
+      const msg = await parseGoogleApiError(patchRes)
+      return {
+        openApplied: false,
+        warning: `Meet link created, but auto-setting Open access failed (${msg}). Ensure Google Meet REST API is enabled & reconnect Google Sync, or set Host Controls → Open in Meet.`,
+      }
+    }
+
+    return { openApplied: true, warning: null }
+  } catch (err) {
+    return {
+      openApplied: false,
+      warning: `Meet link created, but Open-Access check errored (${err instanceof Error ? err.message : "network error"}).`,
+    }
+  }
+}
+
 export async function upsertGoogleCalendarEvent(params: {
   accessToken: string
   calendarId: string
@@ -160,10 +246,12 @@ export async function upsertGoogleCalendarEvent(params: {
   timezone: string
   attendees: Array<{ email: string; name?: string | null }>
   sendInvites: boolean
+  openMeetAccess?: boolean
 }): Promise<{
   eventId: string
   htmlLink: string | null
   meetUrl: string | null
+  meetAccessWarning: string | null
 }> {
   const seenEmails = new Set<string>()
   const uniqueAttendees = params.attendees
@@ -193,6 +281,8 @@ export async function upsertGoogleCalendarEvent(params: {
       timeZone: params.timezone,
     },
     attendees: uniqueAttendees,
+    guestsCanInviteOthers: true,
+    guestsCanSeeOtherGuests: true,
   }
 
   const shouldRequestMeet = !params.existingEventId || !params.existingMeetUrl
@@ -207,6 +297,28 @@ export async function upsertGoogleCalendarEvent(params: {
 
   const sendUpdates = params.sendInvites ? "all" : "none"
   const calendarEncoded = encodeURIComponent(params.calendarId || "primary")
+
+  const finalizeEvent = async (event: GoogleCalendarApiEvent) => {
+    if (!event.id) {
+      throw new Error("Google Calendar response omitted event ID.")
+    }
+    const meetUrl = extractMeetUrl(event) ?? params.existingMeetUrl ?? null
+    const meetCode = extractMeetCode(event, meetUrl)
+    let meetAccessWarning: string | null = null
+    if ((params.openMeetAccess ?? true) && meetCode) {
+      const outcome = await ensureGoogleMeetOpenAccess({
+        accessToken: params.accessToken,
+        meetCode,
+      })
+      meetAccessWarning = outcome.warning
+    }
+    return {
+      eventId: event.id,
+      htmlLink: event.htmlLink ?? null,
+      meetUrl,
+      meetAccessWarning,
+    }
+  }
 
   if (params.existingEventId) {
     const patchUrl =
@@ -223,14 +335,7 @@ export async function upsertGoogleCalendarEvent(params: {
 
     if (patchRes.ok) {
       const event = (await patchRes.json()) as GoogleCalendarApiEvent
-      if (!event.id) {
-        throw new Error("Google Calendar response omitted event ID.")
-      }
-      return {
-        eventId: event.id,
-        htmlLink: event.htmlLink ?? null,
-        meetUrl: extractMeetUrl(event) ?? params.existingMeetUrl ?? null,
-      }
+      return finalizeEvent(event)
     }
 
     if (patchRes.status !== 404 && patchRes.status !== 410) {
@@ -264,15 +369,7 @@ export async function upsertGoogleCalendarEvent(params: {
   }
 
   const created = (await createRes.json()) as GoogleCalendarApiEvent
-  if (!created.id) {
-    throw new Error("Google Calendar response omitted event ID.")
-  }
-
-  return {
-    eventId: created.id,
-    htmlLink: created.htmlLink ?? null,
-    meetUrl: extractMeetUrl(created),
-  }
+  return finalizeEvent(created)
 }
 
 export async function deleteGoogleCalendarEvent(params: {

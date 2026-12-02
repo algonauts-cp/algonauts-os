@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Shield,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -145,6 +146,27 @@ export function MemberFormDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <AiAutofillBar
+            formKey="member_profile"
+            getCurrentValues={() => ({
+              name,
+              email,
+              graduationYear,
+              batch,
+              cfHandle,
+            })}
+            onApply={(fields) => {
+              if (typeof fields.name === "string") setName(fields.name)
+              if (typeof fields.email === "string" && !isEdit)
+                setEmail(fields.email)
+              if (typeof fields.graduationYear === "string")
+                setGraduationYear(fields.graduationYear)
+              if (typeof fields.batch === "string") setBatch(fields.batch)
+              if (typeof fields.cfHandle === "string") setCfHandle(fields.cfHandle)
+            }}
+            placeholder="Paste member intro/email/CF link to extract fields..."
+          />
+
           <div className="space-y-1.5">
             <Label htmlFor="member-name">Full Name</Label>
             <Input
@@ -497,6 +519,19 @@ export function CsvImportDialog({
         </DialogHeader>
 
         <div className="space-y-4">
+          <AiAutofillBar
+            formKey="csv_import"
+            context={{ csvMode: "members" }}
+            getCurrentValues={() => ({ csvText })}
+            onApply={(fields) => {
+              if (typeof fields.csvText === "string") {
+                setCsvText(fields.csvText)
+                setPreview(null)
+              }
+            }}
+            placeholder="Paste messy member list (names, emails, batches, CF handles) to convert into CSV..."
+            buttonLabel="Convert to CSV"
+          />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Input
               type="file"

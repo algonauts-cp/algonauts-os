@@ -7,6 +7,7 @@ import {
   UserCheck,
 } from "lucide-react"
 import { SearchableMemberPicker } from "@/components/searchable-member-picker"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -139,6 +140,31 @@ function CheckinCreateForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="execution_checkin"
+        context={{ eventTitle: workspace.eventTitle }}
+        getCurrentValues={() => ({
+          participantName,
+          participantEmail,
+          rollNumber,
+          batch,
+          teamOrHandle,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.participantName === "string")
+            setParticipantName(fields.participantName)
+          if (typeof fields.participantEmail === "string")
+            setParticipantEmail(fields.participantEmail)
+          if (typeof fields.rollNumber === "string")
+            setRollNumber(fields.rollNumber)
+          if (typeof fields.batch === "string") setBatch(fields.batch)
+          if (typeof fields.teamOrHandle === "string")
+            setTeamOrHandle(fields.teamOrHandle)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="Paste walk-in message (name, email, roll no, handle)..."
+      />
       {error && (
         <div
           role="alert"
@@ -355,6 +381,16 @@ function CsvImportForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="csv_import"
+        context={{ csvMode: "checkin" }}
+        getCurrentValues={() => ({ csvText })}
+        onApply={(fields) => {
+          if (typeof fields.csvText === "string") setCsvText(fields.csvText)
+        }}
+        placeholder="Paste unstructured participant lines to convert into check-in CSV..."
+        buttonLabel="Convert to CSV"
+      />
       {error && (
         <div
           role="alert"
@@ -528,6 +564,28 @@ function RunsheetItemForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="execution_runsheet"
+        context={{ eventTitle: workspace.eventTitle }}
+        getCurrentValues={() => ({
+          title,
+          description,
+          scheduledAt,
+          durationMinutes,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (typeof fields.description === "string")
+            setDescription(fields.description)
+          if (typeof fields.scheduledAt === "string")
+            setScheduledAt(fields.scheduledAt)
+          if (typeof fields.durationMinutes === "string")
+            setDurationMinutes(fields.durationMinutes)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="e.g. Opening ceremony & judge demo 20 mins with stage mic"
+      />
       {error && (
         <div
           role="alert"
@@ -786,6 +844,43 @@ function IncidentForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="execution_incident"
+        context={{ eventTitle: workspace.eventTitle }}
+        getCurrentValues={() => ({
+          title,
+          description,
+          severity,
+          category,
+          resolutionNote,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (typeof fields.description === "string")
+            setDescription(fields.description)
+          if (
+            fields.severity === "LOW" ||
+            fields.severity === "MEDIUM" ||
+            fields.severity === "HIGH" ||
+            fields.severity === "CRITICAL"
+          ) {
+            setSeverity(fields.severity)
+          }
+          if (
+            fields.category === "TECH_AV" ||
+            fields.category === "NETWORK_JUDGE" ||
+            fields.category === "FACILITY_SEATING" ||
+            fields.category === "LOGISTICS_SUPPLIES" ||
+            fields.category === "PARTICIPANT_DISCIPLINE" ||
+            fields.category === "OTHER"
+          ) {
+            setCategory(fields.category)
+          }
+          if (typeof fields.resolutionNote === "string")
+            setResolutionNote(fields.resolutionNote)
+        }}
+        placeholder="e.g. Lab 302 projector HDMI cut out — urgent hardware backup needed"
+      />
       {error && (
         <div
           role="alert"

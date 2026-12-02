@@ -7,6 +7,7 @@ import {
   ShoppingCart,
   Store,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -150,6 +151,52 @@ function InventoryItemForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="inventory_item"
+        getCurrentValues={() => ({
+          name,
+          sku,
+          category,
+          totalQty,
+          minThreshold,
+          unitLabel,
+          condition,
+          storageLocation,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.name === "string") setName(fields.name)
+          if (typeof fields.sku === "string") setSku(fields.sku)
+          if (
+            fields.category === "AUDIO_VIDEO" ||
+            fields.category === "CABLES_ADAPTERS" ||
+            fields.category === "PRINT_SIGNAGE" ||
+            fields.category === "STATIONERY" ||
+            fields.category === "SWAG_PRIZES" ||
+            fields.category === "HARDWARE_MISC"
+          ) {
+            setCategory(fields.category)
+          }
+          if (typeof fields.totalQty === "string") setTotalQty(fields.totalQty)
+          if (typeof fields.minThreshold === "string")
+            setMinThreshold(fields.minThreshold)
+          if (typeof fields.unitLabel === "string")
+            setUnitLabel(fields.unitLabel)
+          if (
+            fields.condition === "NEW" ||
+            fields.condition === "GOOD" ||
+            fields.condition === "FAIR" ||
+            fields.condition === "DAMAGED" ||
+            fields.condition === "RETIRED"
+          ) {
+            setCondition(fields.condition)
+          }
+          if (typeof fields.storageLocation === "string")
+            setStorageLocation(fields.storageLocation)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="e.g. 12 HDMI 5m cables stored in Cupboard B..."
+      />
       {error && (
         <div
           role="alert"
@@ -426,6 +473,17 @@ function CheckoutItemForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="inventory_checkout"
+        getCurrentValues={() => ({ quantity, dueAt, purpose, notes })}
+        onApply={(fields) => {
+          if (typeof fields.quantity === "string") setQuantity(fields.quantity)
+          if (typeof fields.dueAt === "string") setDueAt(fields.dueAt)
+          if (typeof fields.purpose === "string") setPurpose(fields.purpose)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="e.g. Issuing 3 extension boards for Hackathon room 301 until Sunday..."
+      />
       {error && (
         <div
           role="alert"
@@ -673,6 +731,46 @@ function VendorForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="vendor"
+        getCurrentValues={() => ({
+          name,
+          category,
+          contactPerson,
+          contactChannel,
+          email,
+          address,
+          paymentTerms,
+          leadTimeDays,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.name === "string") setName(fields.name)
+          if (
+            fields.category === "PRINTING" ||
+            fields.category === "MERCHANDISE" ||
+            fields.category === "HARDWARE" ||
+            fields.category === "STATIONERY" ||
+            fields.category === "REFRESHMENTS" ||
+            fields.category === "AV_RENTAL" ||
+            fields.category === "OTHER"
+          ) {
+            setCategory(fields.category)
+          }
+          if (typeof fields.contactPerson === "string")
+            setContactPerson(fields.contactPerson)
+          if (typeof fields.contactChannel === "string")
+            setContactChannel(fields.contactChannel)
+          if (typeof fields.email === "string") setEmail(fields.email)
+          if (typeof fields.address === "string") setAddress(fields.address)
+          if (typeof fields.paymentTerms === "string")
+            setPaymentTerms(fields.paymentTerms)
+          if (typeof fields.leadTimeDays === "string")
+            setLeadTimeDays(fields.leadTimeDays)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="Paste vendor card, WhatsApp contact, or shop details..."
+      />
       {error && (
         <div
           role="alert"
@@ -946,6 +1044,35 @@ function ProcurementForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="procurement"
+        getCurrentValues={() => ({
+          title,
+          eventLabel,
+          plannedItemName,
+          plannedQty,
+          unitLabel,
+          estimatedCostInr,
+          neededBy,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (typeof fields.eventLabel === "string")
+            setEventLabel(fields.eventLabel)
+          if (typeof fields.plannedItemName === "string")
+            setPlannedItemName(fields.plannedItemName)
+          if (typeof fields.plannedQty === "string")
+            setPlannedQty(fields.plannedQty)
+          if (typeof fields.unitLabel === "string")
+            setUnitLabel(fields.unitLabel)
+          if (typeof fields.estimatedCostInr === "string")
+            setEstimatedCostInr(fields.estimatedCostInr)
+          if (typeof fields.neededBy === "string") setNeededBy(fields.neededBy)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="e.g. 200 printed contest certificates at ₹25 each needed by Friday..."
+      />
       {error && (
         <div
           role="alert"
@@ -1248,6 +1375,33 @@ function FulfillProcurementForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="procurement_fulfill"
+        getCurrentValues={() => ({
+          actualItemName,
+          actualQty,
+          actualCostInr,
+          isSubstituted,
+          substitutionReason,
+          receiptUrl,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.actualItemName === "string")
+            setActualItemName(fields.actualItemName)
+          if (typeof fields.actualQty === "string") setActualQty(fields.actualQty)
+          if (typeof fields.actualCostInr === "string")
+            setActualCostInr(fields.actualCostInr)
+          if (typeof fields.isSubstituted === "boolean")
+            setIsSubstituted(fields.isSubstituted)
+          if (typeof fields.substitutionReason === "string")
+            setSubstitutionReason(fields.substitutionReason)
+          if (typeof fields.receiptUrl === "string")
+            setReceiptUrl(fields.receiptUrl)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="Paste final vendor bill note (qty, INR paid, substitution reason)..."
+      />
       {error && (
         <div
           role="alert"

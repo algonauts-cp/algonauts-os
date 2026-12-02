@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { AlertCircle, CheckCircle2, Link2, Send } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -75,6 +76,16 @@ function SlackPingForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="slack_ping"
+        context={{ targetName }}
+        getCurrentValues={() => ({ message, linkUrl })}
+        onApply={(fields) => {
+          if (typeof fields.message === "string") setMessage(fields.message)
+          if (typeof fields.linkUrl === "string") setLinkUrl(fields.linkUrl)
+        }}
+        placeholder="Describe what to ping this member about..."
+      />
       {identities && identities.length > 0 ? (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-1.5">

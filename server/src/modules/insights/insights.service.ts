@@ -1,9 +1,10 @@
 import { z } from "zod"
 import { env } from "../../config/env.js"
 import { InsightEngineMode, InsightScope } from "../../generated/prisma/client.js"
-import { encryptSecret, tryDecryptSecret } from "../../lib/crypto.js"
+import { encryptSecret } from "../../lib/crypto.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
+import { resolveActiveGeminiProvider } from "../ai/ai-provider.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import { actorCanAccessWorkspace } from "../roles/permissions.js"
 import {
@@ -84,53 +85,23 @@ function getAllowedInsightScopes(actor: AuthUser): InsightScope[] {
 }
 
 async function resolveProviderConfig(actor: AuthUser) {
-  const prisma = requirePrismaClient()
-  const stored = await prisma.aiProviderSetting.findUnique({
-    where: { id: "default" },
-    include: {
-      updatedBy: { select: { id: true, name: true, email: true } },
-    },
-  })
-
-  const enabled = stored ? stored.enabled : true
-  const modelName = stored?.modelName ?? env.GEMINI_MODEL
-  const envKey = env.GEMINI_API_KEY?.trim() || null
-  const hasStoredKey = Boolean(stored?.apiKeyEnc)
-  const hasEnvKey = Boolean(envKey)
-
-  let activeApiKey: string | null = null
-  let activeSource: "stored" | "env" | "none" = "none"
-
-  if (enabled) {
-    if (stored?.apiKeyEnc) {
-      activeApiKey = tryDecryptSecret(stored.apiKeyEnc)
-      if (activeApiKey) {
-        activeSource = "stored"
-      }
-    }
-    if (!activeApiKey && envKey) {
-      activeApiKey = envKey
-      activeSource = "env"
-    }
-  }
-
+  const provider = await resolveActiveGeminiProvider()
   const allowedScopes = getAllowedInsightScopes(actor)
   const canConfigure = actor.isAdmin
 
   return {
-    enabled,
-    modelName,
-    hasStoredKey: canConfigure ? hasStoredKey : false,
-    hasEnvKey: canConfigure ? hasEnvKey : false,
+    enabled: provider.enabled,
+    modelName: provider.modelName,
+    hasStoredKey: canConfigure ? provider.hasStoredKey : false,
+    hasEnvKey: canConfigure ? provider.hasEnvKey : false,
     activeSource: canConfigure
-      ? activeSource
-      : activeApiKey
+      ? provider.activeSource
+      : provider.activeApiKey
         ? ("env" as const)
         : ("none" as const),
-    activeApiKey,
-    updatedBy: canConfigure ? (stored?.updatedBy ?? null) : null,
-    updatedAt:
-      canConfigure && stored ? stored.updatedAt.toISOString() : null,
+    activeApiKey: provider.activeApiKey,
+    updatedBy: canConfigure ? provider.updatedBy : null,
+    updatedAt: canConfigure ? provider.updatedAt : null,
     canConfigure,
     canGenerate: true,
     canDeleteReports: actor.isAdmin,

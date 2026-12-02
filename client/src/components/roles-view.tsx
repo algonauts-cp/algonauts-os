@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -178,6 +179,28 @@ function RoleFormDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <AiAutofillBar
+            formKey="role"
+            getCurrentValues={() => ({
+              name,
+              description,
+              permissions: selectedPermissions,
+            })}
+            onApply={(fields) => {
+              if (typeof fields.name === "string") setName(fields.name)
+              if (typeof fields.description === "string")
+                setDescription(fields.description)
+              if (Array.isArray(fields.permissions)) {
+                const next = fields.permissions.filter(
+                  (p): p is string =>
+                    typeof p === "string" && assignableKeys.has(p),
+                )
+                setSelectedPermissions(next)
+              }
+            }}
+            placeholder="e.g. Hackathon Operations Lead managing events, tasks, and storeroom logistics"
+          />
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="role-name">Role Name</Label>

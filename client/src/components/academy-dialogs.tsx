@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react"
 import { AlertCircle, Hash, Search, Trophy, Users } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -189,6 +190,49 @@ function ContestEditorForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="academy_contest"
+        getCurrentValues={() => ({
+          title,
+          platform,
+          externalContestId,
+          divisionOrTrack,
+          contestUrl,
+          editorialUrl,
+          startsAt,
+          endsAt,
+          problemCount,
+          description,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (
+            fields.platform === "CODEFORCES" ||
+            fields.platform === "VJUDGE" ||
+            fields.platform === "LEETCODE" ||
+            fields.platform === "ATCODER" ||
+            fields.platform === "CODECHEF" ||
+            fields.platform === "OTHER"
+          ) {
+            setPlatform(fields.platform)
+          }
+          if (typeof fields.externalContestId === "string")
+            setExternalContestId(fields.externalContestId)
+          if (typeof fields.divisionOrTrack === "string")
+            setDivisionOrTrack(fields.divisionOrTrack)
+          if (typeof fields.contestUrl === "string")
+            setContestUrl(fields.contestUrl)
+          if (typeof fields.editorialUrl === "string")
+            setEditorialUrl(fields.editorialUrl)
+          if (typeof fields.startsAt === "string") setStartsAt(fields.startsAt)
+          if (typeof fields.endsAt === "string") setEndsAt(fields.endsAt)
+          if (typeof fields.problemCount === "string")
+            setProblemCount(fields.problemCount)
+          if (typeof fields.description === "string")
+            setDescription(fields.description)
+        }}
+        placeholder="e.g. Codeforces Div 3 mashup contest #2034 covering binary search and greedy..."
+      />
       {error && (
         <div
           role="alert"
@@ -758,6 +802,16 @@ function AnnounceContestForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="academy_announce"
+        context={{ title: contest.title, platform: contest.platform }}
+        getCurrentValues={() => ({ customNote })}
+        onApply={(fields) => {
+          if (typeof fields.customNote === "string")
+            setCustomNote(fields.customNote)
+        }}
+        placeholder="Draft Slack announcement note for this contest..."
+      />
       {error && (
         <div
           role="alert"

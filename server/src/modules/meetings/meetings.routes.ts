@@ -343,6 +343,7 @@ meetingsRouter.post(
         actor: req.authUser!,
         meetingId: getParam(req, "id"),
         sendGoogleInvites: parsed.data.sendGoogleInvites,
+        openMeetAccess: parsed.data.openMeetAccess,
       })
       res.json(result)
     } catch (error) {

@@ -17,6 +17,7 @@ import {
   Trash2,
   UserPlus,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -532,6 +533,42 @@ function FormDetailEditor({
       <CardContent className="pt-5">
         {subTab === "builder" ? (
           <form onSubmit={(e) => void handleSaveForm(e)} className="space-y-6">
+            <AiAutofillBar
+              formKey="form_builder"
+              getCurrentValues={() => ({
+                title,
+                slug,
+                description,
+                confirmationMessage,
+                fields,
+              })}
+              onApply={(resFields) => {
+                if (typeof resFields.title === "string") setTitle(resFields.title)
+                if (typeof resFields.slug === "string") setSlug(resFields.slug)
+                if (typeof resFields.description === "string")
+                  setDescription(resFields.description)
+                if (typeof resFields.confirmationMessage === "string")
+                  setConfirmationMessage(resFields.confirmationMessage)
+                if (Array.isArray(resFields.fields)) {
+                  const mapped: DraftFieldRow[] = resFields.fields
+                    .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object"))
+                    .map((f, idx) => ({
+                      localId: `ai-fld-${Date.now()}-${idx}`,
+                      key: String(f.key ?? `field_${idx + 1}`),
+                      label: String(f.label ?? "Question"),
+                      helpText: String(f.helpText ?? ""),
+                      fieldType: String(f.fieldType ?? "SHORT_TEXT") as FormFieldType,
+                      required: Boolean(f.required),
+                      placeholder: String(f.placeholder ?? ""),
+                      optionsText: String(f.optionsText ?? ""),
+                      checkinMapping: String(f.checkinMapping ?? "NONE") as CheckinFieldMapping | "NONE",
+                    }))
+                  if (mapped.length > 0) setFields(mapped)
+                }
+              }}
+              placeholder="e.g. Build Winter Hackathon team registration with college email, GitHub, CF handle, T-shirt size..."
+              buttonLabel="AI Build Form"
+            />
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="form-title" className="text-xs">

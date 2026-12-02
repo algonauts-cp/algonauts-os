@@ -6,6 +6,7 @@ import {
   Search,
   Video,
 } from "lucide-react"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -102,11 +103,30 @@ function MeetingEditorForm({
     meeting ? meeting.googleSyncStatus === "SYNCED" : isGoogleConnected,
   )
   const [sendGoogleInvites, setSendGoogleInvites] = useState(true)
+  const [openMeetAccess, setOpenMeetAccess] = useState(true)
   const [reminderChannelIds, setReminderChannelIds] = useState<string[]>(
     meeting?.reminderChannelIds ?? [],
   )
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const handleAiFillMeeting = (fields: Record<string, unknown>) => {
+    if (typeof fields.title === "string") setTitle(fields.title)
+    if (
+      fields.audienceKind === "CLUB_WIDE" ||
+      fields.audienceKind === "DEPARTMENT" ||
+      fields.audienceKind === "CUSTOM"
+    ) {
+      setAudienceKind(fields.audienceKind)
+    }
+    if (typeof fields.startsAt === "string") setStartsAt(fields.startsAt)
+    if (typeof fields.endsAt === "string") setEndsAt(fields.endsAt)
+    if (typeof fields.timezone === "string") setTimezone(fields.timezone)
+    if (typeof fields.location === "string") setLocation(fields.location)
+    if (typeof fields.meetUrl === "string") setMeetUrl(fields.meetUrl)
+    if (typeof fields.agenda === "string") setAgenda(fields.agenda)
+    if (typeof fields.description === "string") setDescription(fields.description)
+  }
 
   const filteredMembers = useMemo(() => {
     const members = options?.members ?? []
@@ -176,6 +196,7 @@ function MeetingEditorForm({
         meetUrl: meetUrl.trim() || null,
         syncToGoogle,
         sendGoogleInvites,
+        openMeetAccess,
         reminderChannelIds,
       }
 
@@ -197,6 +218,23 @@ function MeetingEditorForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="meeting"
+        onApply={handleAiFillMeeting}
+        getCurrentValues={() => ({
+          title,
+          audienceKind,
+          startsAt,
+          endsAt,
+          timezone,
+          location,
+          meetUrl,
+          agenda,
+          description,
+        })}
+        placeholder="e.g. Weekly CP editorial tomorrow 6pm in Lab 301 covering binary search & DP..."
+      />
+
       {error && (
         <div
           role="alert"
@@ -387,15 +425,28 @@ function MeetingEditorForm({
         </label>
 
         {syncToGoogle && isGoogleConnected && (
-          <label className="ml-6 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={sendGoogleInvites}
-              onChange={(e) => setSendGoogleInvites(e.target.checked)}
-              className="size-3.5 accent-foreground"
-            />
-            <span>Send Google Calendar invites to member emails</span>
-          </label>
+          <div className="ml-6 space-y-2">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={sendGoogleInvites}
+                onChange={(e) => setSendGoogleInvites(e.target.checked)}
+                className="size-3.5 accent-foreground"
+              />
+              <span>Send Google Calendar invites to member emails</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={openMeetAccess}
+                onChange={(e) => setOpenMeetAccess(e.target.checked)}
+                className="size-3.5 accent-foreground"
+              />
+              <span>
+                Make Google Meet open for all (anyone with link can join without asking)
+              </span>
+            </label>
+          </div>
         )}
       </div>
 
@@ -577,6 +628,19 @@ function AnnounceMeetingForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="meeting_announce"
+        context={{
+          title: meeting.title,
+          meetUrl: meeting.meetUrl ?? "",
+          agenda: meeting.agenda ?? "",
+        }}
+        getCurrentValues={() => ({ customNote })}
+        onApply={(fields) => {
+          if (typeof fields.customNote === "string") setCustomNote(fields.customNote)
+        }}
+        placeholder="Draft Slack note or paste key instructions (supports @channel)..."
+      />
       {error && (
         <div
           role="alert"

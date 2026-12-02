@@ -12,6 +12,7 @@ import {
   type CampusSlotTemplate,
 } from "@/components/campus-blueprint-map"
 import { SearchableMemberPicker } from "@/components/searchable-member-picker"
+import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -262,6 +263,50 @@ function EventEditorForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="event"
+        getCurrentValues={() => ({
+          title,
+          category,
+          status,
+          startsAt,
+          endsAt,
+          venueSummary,
+          expectedParticipants,
+          description,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.title === "string") setTitle(fields.title)
+          if (
+            fields.category === "CONTEST" ||
+            fields.category === "WORKSHOP" ||
+            fields.category === "HACKATHON" ||
+            fields.category === "ORIENTATION" ||
+            fields.category === "GENERAL"
+          ) {
+            setCategory(fields.category)
+          }
+          if (
+            fields.status === "DRAFT" ||
+            fields.status === "PLANNING" ||
+            fields.status === "READY" ||
+            fields.status === "LIVE" ||
+            fields.status === "COMPLETED" ||
+            fields.status === "CANCELLED"
+          ) {
+            setStatus(fields.status)
+          }
+          if (typeof fields.startsAt === "string") setStartsAt(fields.startsAt)
+          if (typeof fields.endsAt === "string") setEndsAt(fields.endsAt)
+          if (typeof fields.venueSummary === "string")
+            setVenueSummary(fields.venueSummary)
+          if (typeof fields.expectedParticipants === "string")
+            setExpectedParticipants(fields.expectedParticipants)
+          if (typeof fields.description === "string")
+            setDescription(fields.description)
+        }}
+        placeholder="e.g. 4-hour campus ICPC coding sprint in Lab 301-304 for 150 participants..."
+      />
       {error && (
         <div
           role="alert"
@@ -580,6 +625,30 @@ function EventRoomForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="event_room"
+        getCurrentValues={() => ({
+          roomCode,
+          name,
+          building,
+          floorLabel,
+          capacity,
+          facilitiesText,
+          notes,
+        })}
+        onApply={(fields) => {
+          if (typeof fields.roomCode === "string") setRoomCode(fields.roomCode)
+          if (typeof fields.name === "string") setName(fields.name)
+          if (typeof fields.building === "string") setBuilding(fields.building)
+          if (typeof fields.floorLabel === "string")
+            setFloorLabel(fields.floorLabel)
+          if (typeof fields.capacity === "string") setCapacity(fields.capacity)
+          if (typeof fields.facilitiesText === "string")
+            setFacilitiesText(fields.facilitiesText)
+          if (typeof fields.notes === "string") setNotes(fields.notes)
+        }}
+        placeholder="e.g. Lab 302 Third Floor seating 70 with projector and LAN..."
+      />
       {error && (
         <div
           role="alert"
@@ -860,6 +929,14 @@ function RosterAddForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="event_roster_role"
+        getCurrentValues={() => ({ roleLabel })}
+        onApply={(fields) => {
+          if (typeof fields.roleLabel === "string") setRoleLabel(fields.roleLabel)
+        }}
+        placeholder="e.g. Lab 302 registration desk & CF check-in proctor"
+      />
       {error && (
         <div
           role="alert"
@@ -1038,6 +1115,14 @@ function RosterRoleForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <AiAutofillBar
+        formKey="event_roster_role"
+        getCurrentValues={() => ({ roleLabel })}
+        onApply={(fields) => {
+          if (typeof fields.roleLabel === "string") setRoleLabel(fields.roleLabel)
+        }}
+        placeholder="e.g. Main auditorium stage & mic coordinator"
+      />
       {error && (
         <div
           role="alert"
