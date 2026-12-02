@@ -90,6 +90,14 @@ const testState = vi.hoisted(() => ({
     githubHandle: string | null
   }>,
   aiInsightReports: [] as Array<Record<string, unknown>>,
+  meetings: [] as Array<{
+    id: string
+    title: string
+    status: string
+    endsAt: Date
+    googleCalendarEventId: string | null
+    googleCalendarId: string | null
+  }>,
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -289,7 +297,44 @@ vi.mock("../lib/prisma.js", () => ({
         findMany: vi.fn(async () => []),
       },
       meeting: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(
+          async (args?: {
+            where?: {
+              OR?: Array<{
+                status?: { in?: string[] }
+                endsAt?: { lt?: Date }
+              }>
+            }
+          }) => {
+            const clauses = args?.where?.OR
+            if (!clauses) return testState.meetings
+            return testState.meetings.filter((m) =>
+              clauses.some(
+                (c) =>
+                  (c.status?.in && c.status.in.includes(m.status)) ||
+                  (c.endsAt?.lt && m.endsAt < c.endsAt.lt),
+              ),
+            )
+          },
+        ),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          testState.meetings.find((m) => m.id === where.id) ?? null,
+        ),
+        delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+          testState.meetings = testState.meetings.filter((m) => m.id !== where.id)
+          return { id: where.id }
+        }),
+        deleteMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] } } }) => {
+            const set = new Set(where.id.in)
+            const before = testState.meetings.length
+            testState.meetings = testState.meetings.filter((m) => !set.has(m.id))
+            return { count: before - testState.meetings.length }
+          },
+        ),
+      },
+      googleCalendarConnection: {
+        findFirst: vi.fn(async () => null),
       },
       eventTask: {
         findMany: vi.fn(async () => []),
@@ -321,7 +366,16 @@ vi.mock("../lib/prisma.js", () => ({
         findMany: vi.fn(async () => []),
       },
       user: {
-        findMany: vi.fn(async () => testState.insightMembers),
+        findMany: vi.fn(
+          async (args?: { where?: { email?: { in?: string[] } } }) => {
+            const inEmails = args?.where?.email?.in
+            if (!inEmails) return testState.insightMembers
+            const lowered = new Set(inEmails.map((e) => e.toLowerCase()))
+            return testState.insightMembers.filter((m) =>
+              lowered.has(m.email.toLowerCase()),
+            )
+          },
+        ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
           const found = testState.insightMembers.find((m) => m.id === where.id)
           if (!found) return null
@@ -608,6 +662,7 @@ describe("Workspace RBAC & Hardening", () => {
     testState.slackTemplates = []
     testState.insightMembers = []
     testState.aiInsightReports = []
+    testState.meetings = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -1560,5 +1615,189 @@ describe("Workspace RBAC & Hardening", () => {
     } finally {
       vi.restoreAllMocks()
     }
+  })
+
+  it("restricts meeting and history deletion to Admin and clears past/closed meetings while preserving future scheduled ones", async () => {
+    const pastDate = new Date(Date.now() - 48 * 60 * 60_000)
+    const futureDate = new Date(Date.now() + 48 * 60 * 60_000)
+    testState.meetings = [
+      {
+        id: "m-upcoming-delete",
+        title: "Ad-hoc Sync to Delete",
+        status: "SCHEDULED",
+        endsAt: futureDate,
+        googleCalendarEventId: null,
+        googleCalendarId: null,
+      },
+      {
+        id: "m-upcoming-keep",
+        title: "Upcoming Contest Brief",
+        status: "SCHEDULED",
+        endsAt: futureDate,
+        googleCalendarEventId: null,
+        googleCalendarId: null,
+      },
+      {
+        id: "m-past-ended",
+        title: "Last Week Editorial",
+        status: "SCHEDULED",
+        endsAt: pastDate,
+        googleCalendarEventId: null,
+        googleCalendarId: null,
+      },
+      {
+        id: "m-completed",
+        title: "Completed Board Sync",
+        status: "COMPLETED",
+        endsAt: futureDate,
+        googleCalendarEventId: null,
+        googleCalendarId: null,
+      },
+      {
+        id: "m-cancelled",
+        title: "Cancelled Workshop Prep",
+        status: "CANCELLED",
+        endsAt: futureDate,
+        googleCalendarEventId: null,
+        googleCalendarId: null,
+      },
+    ]
+
+    testState.sessions.set(
+      "tok-meet-scheduler",
+      makeUser({
+        id: "u-sched",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:meetings", "meetings:schedule"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-meet-admin",
+      makeUser({ id: "u-m-admin", baseRole: BaseRole.SUPER_ADMIN }),
+    )
+
+    const nonAdminDelete = await apiRequest("/api/meetings/m-upcoming-delete", {
+      method: "DELETE",
+      token: "tok-meet-scheduler",
+    })
+    expect(nonAdminDelete.status).toBe(403)
+
+    const nonAdminHistory = await apiRequest("/api/meetings/history", {
+      method: "DELETE",
+      token: "tok-meet-scheduler",
+    })
+    expect(nonAdminHistory.status).toBe(403)
+
+    const singleDelete = await apiRequest("/api/meetings/m-upcoming-delete", {
+      method: "DELETE",
+      token: "tok-meet-admin",
+    })
+    expect(singleDelete.status).toBe(200)
+    expect(singleDelete.data).toMatchObject({
+      deletedId: "m-upcoming-delete",
+      title: "Ad-hoc Sync to Delete",
+    })
+    expect(testState.meetings.some((m) => m.id === "m-upcoming-delete")).toBe(
+      false,
+    )
+
+    const clearRes = await apiRequest("/api/meetings/history", {
+      method: "DELETE",
+      token: "tok-meet-admin",
+    })
+    expect(clearRes.status).toBe(200)
+    expect(clearRes.data?.["deletedCount"]).toBe(3)
+    expect(testState.meetings.map((m) => m.id)).toEqual(["m-upcoming-keep"])
+  })
+
+  it("exposes Mail member picker directory, resolves Custom Email Name <email> & member names, and supports AI email list extraction", async () => {
+    testState.insightMembers = [
+      {
+        id: "u-ujjwal",
+        name: "Ujjwal Jain",
+        email: "e25b070819@adypu.edu.in",
+        isActive: true,
+        graduationYear: 2029,
+        batch: "2025-29",
+        cfHandle: "skullxcode",
+        leetcodeHandle: null,
+        codechefHandle: null,
+        githubHandle: null,
+      },
+      {
+        id: "u-alice",
+        name: "Alice Verma",
+        email: "alice@adypu.edu.in",
+        isActive: true,
+        graduationYear: 2028,
+        batch: "2024-28",
+        cfHandle: null,
+        leetcodeHandle: null,
+        codechefHandle: null,
+        githubHandle: null,
+      },
+    ]
+
+    testState.sessions.set(
+      "tok-mail-sender",
+      makeUser({
+        id: "u-mail-sender",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:mail", "mail:send"],
+      }),
+    )
+
+    const wsRes = await apiRequest("/api/mail", { token: "tok-mail-sender" })
+    expect(wsRes.status).toBe(200)
+    const options = wsRes.data?.["options"] as Record<string, unknown>
+    expect(options?.["members"]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "Ujjwal Jain",
+          email: "e25b070819@adypu.edu.in",
+        }),
+      ]),
+    )
+
+    const aiEmailsRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-mail-sender",
+      body: {
+        formKey: "mail_custom_emails",
+        prompt: "Ujjwal Jain and guest.speaker@example.org",
+        context: {
+          members: testState.insightMembers.map((m) => ({
+            name: m.name,
+            email: m.email,
+            batch: m.batch,
+          })),
+        },
+        preferLocalOnly: true,
+      },
+    })
+    expect(aiEmailsRes.status).toBe(200)
+    const filledEmails = String(
+      (aiEmailsRes.data?.["fields"] as Record<string, unknown>)?.[
+        "customEmailsText"
+      ],
+    )
+    expect(filledEmails).toContain("e25b070819@adypu.edu.in")
+    expect(filledEmails).toContain("guest.speaker@example.org")
+
+    const previewRes = await apiRequest("/api/mail/preview-audience", {
+      method: "POST",
+      token: "tok-mail-sender",
+      body: {
+        scope: "CUSTOM_EMAILS",
+        customEmailsText:
+          "e25b070819@adypu.edu.in, External Mentor <mentor@example.com>",
+      },
+    })
+    expect(previewRes.status).toBe(200)
+    expect(previewRes.data?.["totalCount"]).toBe(2)
+    expect(previewRes.data?.["sample"]).toEqual([
+      { email: "e25b070819@adypu.edu.in", name: "Ujjwal Jain", passCode: null },
+      { email: "mentor@example.com", name: "External Mentor", passCode: null },
+    ])
   })
 })

@@ -17,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   Users,
   Video,
   XCircle,
@@ -35,6 +36,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PageHeader } from "@/components/ui/page-header"
@@ -57,6 +66,8 @@ import {
   ApiError,
   type AuthUser,
   cancelMeeting,
+  clearMeetingHistory,
+  deleteMeeting,
   disconnectGoogleCalendar,
   dispatchDueMeetingReminders,
   getGoogleCalendarAuthUrl,
@@ -165,6 +176,8 @@ export function MeetingsView({
   const [announceTarget, setAnnounceTarget] = useState<MeetingRecord | null>(
     null,
   )
+  const [deleteTarget, setDeleteTarget] = useState<MeetingRecord | null>(null)
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [notesDraftById, setNotesDraftById] = useState<Record<string, string>>(
     {},
@@ -372,6 +385,59 @@ export function MeetingsView({
         type: "error",
         message:
           err instanceof ApiError ? err.message : "Failed to cancel meeting.",
+      })
+    } finally {
+      setBusyActionKey(null)
+    }
+  }
+
+  const handleConfirmDeleteMeeting = async () => {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setBusyActionKey(`delete:${target.id}`)
+    try {
+      const res = await deleteMeeting(target.id)
+      setDeleteTarget(null)
+      setBanner({
+        type: res.syncWarning ? "warning" : "success",
+        message: res.syncWarning
+          ? `Deleted "${res.title}". Google note: ${res.syncWarning}`
+          : `Permanently deleted meeting "${res.title}".`,
+      })
+      void loadWorkspaceData()
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError ? err.message : "Failed to delete meeting.",
+      })
+    } finally {
+      setBusyActionKey(null)
+    }
+  }
+
+  const handleConfirmClearHistory = async () => {
+    setBusyActionKey("clear-history")
+    try {
+      const res = await clearMeetingHistory()
+      setClearHistoryOpen(false)
+      setBanner({
+        type: res.syncWarning ? "warning" : "success",
+        message:
+          res.deletedCount === 0
+            ? "No past, completed, or cancelled meetings found in history."
+            : res.syncWarning
+              ? `Cleared ${res.deletedCount} historical meeting(s). ${res.syncWarning}`
+              : `Cleared ${res.deletedCount} meeting(s) from history.`,
+      })
+      void loadWorkspaceData()
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Failed to clear meeting history.",
       })
     } finally {
       setBusyActionKey(null)
@@ -631,7 +697,7 @@ export function MeetingsView({
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(["upcoming", "past", "all"] as MeetingTimeFilter[]).map(
                 (item) => (
                   <Button
@@ -648,6 +714,20 @@ export function MeetingsView({
                     {item}
                   </Button>
                 ),
+              )}
+              {actor.isAdmin && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setClearHistoryOpen(true)}
+                  disabled={busyActionKey === "clear-history"}
+                  className="gap-1.5 border-destructive/40 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  title="Delete all past, completed, and cancelled meetings"
+                >
+                  <Trash2 className="size-3.5" />
+                  Clear History
+                </Button>
               )}
             </div>
 
@@ -964,6 +1044,22 @@ export function MeetingsView({
                                 </>
                               )}
                             </>
+                          )}
+
+                          {actor.isAdmin && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 gap-1 border-destructive/40 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              disabled={
+                                busyActionKey === `delete:${meeting.id}`
+                              }
+                              onClick={() => setDeleteTarget(meeting)}
+                            >
+                              <Trash2 className="size-3" />
+                              Delete
+                            </Button>
                           )}
 
                           <Button
@@ -1467,6 +1563,95 @@ export function MeetingsView({
           setBanner({ type: "success", message })
         }}
       />
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !busyActionKey?.startsWith("delete:")) {
+            setDeleteTarget(null)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Trash2 className="size-4 text-destructive" />
+              Delete Meeting Permanently
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              This will permanently remove{" "}
+              <strong className="text-foreground">
+                {deleteTarget?.title ?? "this meeting"}
+              </strong>
+              , its RSVP/attendance log, and its MOM summary (plus remove any
+              active Google Calendar event).
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={busyActionKey?.startsWith("delete:")}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleConfirmDeleteMeeting()}
+              disabled={Boolean(busyActionKey?.startsWith("delete:"))}
+            >
+              {busyActionKey?.startsWith("delete:")
+                ? "Deleting..."
+                : "Delete Meeting"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={clearHistoryOpen}
+        onOpenChange={(open) => {
+          if (!open && busyActionKey !== "clear-history") {
+            setClearHistoryOpen(false)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Trash2 className="size-4 text-destructive" />
+              Clear Meeting History
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Permanently deletes all past, completed, and cancelled meetings
+              along with their MOM notes and attendance logs. Upcoming scheduled
+              meetings are preserved.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setClearHistoryOpen(false)}
+              disabled={busyActionKey === "clear-history"}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleConfirmClearHistory()}
+              disabled={busyActionKey === "clear-history"}
+            >
+              {busyActionKey === "clear-history"
+                ? "Clearing History..."
+                : "Clear History"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

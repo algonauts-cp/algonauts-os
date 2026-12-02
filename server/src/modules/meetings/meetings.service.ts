@@ -1272,6 +1272,158 @@ export async function cancelMeeting(params: {
   }
 }
 
+export async function deleteMeeting(params: {
+  actor: AuthUser
+  meetingId: string
+}) {
+  if (!params.actor.isAdmin) {
+    throw new HttpError(403, "Only club administrators can delete meetings.")
+  }
+
+  const prisma = requirePrismaClient()
+  const existing = await prisma.meeting.findUnique({
+    where: { id: params.meetingId },
+    select: {
+      id: true,
+      title: true,
+      status: true,
+      googleCalendarEventId: true,
+      googleCalendarId: true,
+    },
+  })
+
+  if (!existing) {
+    throw new HttpError(404, "Meeting not found.")
+  }
+
+  let syncWarning: string | null = null
+  if (
+    existing.googleCalendarEventId &&
+    existing.status !== MeetingStatus.CANCELLED
+  ) {
+    try {
+      const activeGoogle = await getActiveGoogleConnectionWithToken()
+      if (activeGoogle) {
+        await deleteGoogleCalendarEvent({
+          accessToken: activeGoogle.accessToken,
+          calendarId:
+            existing.googleCalendarId ||
+            activeGoogle.connection.calendarId ||
+            "primary",
+          eventId: existing.googleCalendarEventId,
+        })
+      }
+    } catch (error) {
+      syncWarning =
+        error instanceof Error
+          ? error.message
+          : "Deleted from Algonauts OS, but failed to remove event from Google Calendar."
+    }
+  }
+
+  await prisma.meeting.delete({ where: { id: existing.id } })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params.actor.id,
+      action: "MEETING_DELETED",
+      metadata: {
+        meetingId: existing.id,
+        title: existing.title,
+      },
+    },
+  })
+
+  return {
+    deletedId: existing.id,
+    title: existing.title,
+    syncWarning,
+  }
+}
+
+export async function clearMeetingHistory(params: { actor: AuthUser }) {
+  if (!params.actor.isAdmin) {
+    throw new HttpError(
+      403,
+      "Only club administrators can clear meeting history.",
+    )
+  }
+
+  const prisma = requirePrismaClient()
+  const now = new Date()
+  const historyRows = await prisma.meeting.findMany({
+    where: {
+      OR: [
+        { status: { in: [MeetingStatus.COMPLETED, MeetingStatus.CANCELLED] } },
+        { endsAt: { lt: now } },
+      ],
+    },
+    select: {
+      id: true,
+      title: true,
+      status: true,
+      googleCalendarEventId: true,
+      googleCalendarId: true,
+    },
+  })
+
+  if (historyRows.length === 0) {
+    return { deletedCount: 0, syncWarning: null }
+  }
+
+  let syncFailedCount = 0
+  const calendarBacked = historyRows.filter(
+    (m) => m.googleCalendarEventId && m.status !== MeetingStatus.CANCELLED,
+  )
+  if (calendarBacked.length > 0) {
+    try {
+      const activeGoogle = await getActiveGoogleConnectionWithToken()
+      if (activeGoogle) {
+        for (const item of calendarBacked) {
+          try {
+            await deleteGoogleCalendarEvent({
+              accessToken: activeGoogle.accessToken,
+              calendarId:
+                item.googleCalendarId ||
+                activeGoogle.connection.calendarId ||
+                "primary",
+              eventId: item.googleCalendarEventId!,
+            })
+          } catch {
+            syncFailedCount += 1
+          }
+        }
+      }
+    } catch {
+      syncFailedCount = calendarBacked.length
+    }
+  }
+
+  const ids = historyRows.map((row) => row.id)
+  const deleted = await prisma.meeting.deleteMany({
+    where: { id: { in: ids } },
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      actorUserId: params.actor.id,
+      action: "MEETING_HISTORY_CLEARED",
+      metadata: {
+        deletedCount: deleted.count,
+        titles: historyRows.slice(0, 15).map((r) => r.title),
+      },
+    },
+  })
+
+  return {
+    deletedCount: deleted.count,
+    syncWarning:
+      syncFailedCount > 0
+        ? `Cleared meeting history locally, but ${syncFailedCount} Google Calendar event(s) could not be removed.`
+        : null,
+  }
+}
+
 export async function syncMeetingToGoogle(params: {
   actor: AuthUser
   meetingId: string

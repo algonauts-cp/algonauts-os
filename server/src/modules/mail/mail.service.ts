@@ -461,23 +461,60 @@ export async function resolveAudience(
 
     case "CUSTOM_EMAILS": {
       const rawText = filter.customEmailsText ?? ""
-      const tokens = rawText
-        .split(/[\s,;]+/)
-        .map((s) => s.trim().toLowerCase())
+      const chunks = rawText
+        .split(/[\r\n,;]+/)
+        .map((s) => s.trim())
         .filter(Boolean)
 
       const deduped = new Map<string, ResolvedMailRecipient>()
-      for (const candidate of tokens) {
-        if (!EMAIL_VALIDATOR.safeParse(candidate).success) {
-          throw new HttpError(400, `Invalid email address: ${candidate}`)
+      for (const chunk of chunks) {
+        const bracketMatch = chunk.match(/^(.*?)\s*<([^<>]+)>$/)
+        if (bracketMatch) {
+          const explicitName = bracketMatch[1]?.trim().replace(/^["']|["']$/g, "") || null
+          const candidate = bracketMatch[2]!.trim().toLowerCase()
+          if (!EMAIL_VALIDATOR.safeParse(candidate).success) {
+            throw new HttpError(400, `Invalid email address: ${candidate}`)
+          }
+          if (!deduped.has(candidate)) {
+            deduped.set(candidate, {
+              email: candidate,
+              name: explicitName,
+              passCode: null,
+            })
+          }
+          continue
         }
-        if (!deduped.has(candidate)) {
-          deduped.set(candidate, { email: candidate, name: null, passCode: null })
+
+        const subTokens = chunk.split(/\s+/).filter(Boolean)
+        for (const token of subTokens) {
+          const candidate = token.trim().toLowerCase()
+          if (!EMAIL_VALIDATOR.safeParse(candidate).success) {
+            throw new HttpError(400, `Invalid email address: ${candidate}`)
+          }
+          if (!deduped.has(candidate)) {
+            deduped.set(candidate, {
+              email: candidate,
+              name: null,
+              passCode: null,
+            })
+          }
         }
       }
 
       if (deduped.size === 0) {
         throw new HttpError(400, "Enter at least one valid email address.")
+      }
+
+      const matchedMembers = await prisma.user.findMany({
+        where: { email: { in: Array.from(deduped.keys()) } },
+        select: { email: true, name: true },
+      })
+      for (const member of matchedMembers) {
+        const key = member.email.trim().toLowerCase()
+        const existing = deduped.get(key)
+        if (existing && !existing.name) {
+          existing.name = member.name
+        }
       }
 
       const recipients = Array.from(deduped.values())
@@ -543,7 +580,16 @@ export async function getMailWorkspace(actor: AuthUser) {
     }),
     prisma.user.findMany({
       where: { isActive: true },
-      select: { graduationYear: true, batch: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        graduationYear: true,
+        batch: true,
+        departmentMemberships: { select: { departmentId: true } },
+      },
+      orderBy: { name: "asc" },
+      take: 500,
     }),
   ])
 
@@ -626,6 +672,16 @@ export async function getMailWorkspace(actor: AuthUser) {
       })),
       graduationYears,
       batches,
+      members: memberFilterRows.map((m) => ({
+        id: m.id,
+        name: m.name,
+        email: m.email,
+        graduationYear: m.graduationYear,
+        batch: m.batch,
+        departmentIds: (m.departmentMemberships ?? []).map(
+          (d) => d.departmentId,
+        ),
+      })),
     },
   }
 }

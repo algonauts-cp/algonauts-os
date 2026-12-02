@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,10 +6,13 @@ import {
   Mail,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Settings,
   Trash2,
+  UserPlus,
   Users,
+  X,
 } from "lucide-react"
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
@@ -355,6 +358,7 @@ export function MailerView({
   >("ALL")
   const [formId, setFormId] = useState("")
   const [customEmailsText, setCustomEmailsText] = useState("")
+  const [memberEmailSearch, setMemberEmailSearch] = useState("")
 
   const [preview, setPreview] = useState<MailAudiencePreviewResponse | null>(
     null,
@@ -416,6 +420,50 @@ export function MailerView({
       })
     return () => controller.abort()
   }, [])
+
+  const parsedCustomEmails = useMemo(() => {
+    const hits =
+      customEmailsText.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []
+    return Array.from(new Set(hits.map((e) => e.toLowerCase())))
+  }, [customEmailsText])
+
+  const memberNameByEmail = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const m of workspace?.options.members ?? []) {
+      map.set(m.email.toLowerCase(), m.name)
+    }
+    return map
+  }, [workspace?.options.members])
+
+  const filteredQuickMembers = useMemo(() => {
+    const all = workspace?.options.members ?? []
+    const q = memberEmailSearch.trim().toLowerCase()
+    if (!q) return all
+    return all.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        (m.batch ?? "").toLowerCase().includes(q) ||
+        (m.graduationYear ? String(m.graduationYear).includes(q) : false),
+    )
+  }, [memberEmailSearch, workspace?.options.members])
+
+  const addEmailsToCustomList = (emails: string[]) => {
+    const next = new Set(parsedCustomEmails)
+    for (const raw of emails) {
+      const clean = raw.trim().toLowerCase()
+      if (clean) next.add(clean)
+    }
+    setCustomEmailsText(Array.from(next).join("\n"))
+    setPreview(null)
+  }
+
+  const removeEmailFromCustomList = (emailToRemove: string) => {
+    const lower = emailToRemove.toLowerCase()
+    const next = parsedCustomEmails.filter((e) => e !== lower)
+    setCustomEmailsText(next.join("\n"))
+    setPreview(null)
+  }
 
   const buildAudiencePayload = (): MailAudienceFilterInput => ({
     scope,
@@ -852,21 +900,168 @@ export function MailerView({
               )}
 
               {scope === "CUSTOM_EMAILS" && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="mail-custom-emails" className="text-xs">
-                    Emails (comma, space, or newline separated)
-                  </Label>
-                  <textarea
-                    id="mail-custom-emails"
-                    rows={4}
-                    value={customEmailsText}
-                    onChange={(e) => {
-                      setCustomEmailsText(e.target.value)
-                      setPreview(null)
+                <div className="space-y-3 rounded-lg border border-border/80 bg-muted/15 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label htmlFor="mail-custom-emails" className="text-xs font-medium">
+                      Custom User / Email Picker ({parsedCustomEmails.length} selected)
+                    </Label>
+                    {parsedCustomEmails.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomEmailsText("")
+                          setPreview(null)
+                        }}
+                        className="font-mono text-[10px] text-muted-foreground hover:text-destructive"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+
+                  <AiAutofillBar
+                    formKey="mail_custom_emails"
+                    context={{
+                      members: (workspace.options.members ?? []).map((m) => ({
+                        name: m.name,
+                        email: m.email,
+                        batch: m.batch,
+                      })),
                     }}
-                    placeholder="alice@nst.edu, bob@nst.edu"
-                    className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring"
+                    getCurrentValues={() => ({ customEmailsText })}
+                    onApply={(fields) => {
+                      if (typeof fields.customEmailsText === "string") {
+                        setCustomEmailsText(fields.customEmailsText)
+                        setPreview(null)
+                      }
+                    }}
+                    placeholder="Type names or paste messy text (e.g. Ujjwal Jain, Alice, guest@gmail.com)..."
+                    buttonLabel="AI Fill Emails"
                   />
+
+                  <div className="space-y-1.5 rounded-md border border-border bg-background/80 p-2">
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted-foreground" />
+                        <Input
+                          value={memberEmailSearch}
+                          onChange={(e) => setMemberEmailSearch(e.target.value)}
+                          placeholder="Search club users by name, email, batch..."
+                          className="h-7 pl-7 text-xs"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={filteredQuickMembers.length === 0}
+                        onClick={() =>
+                          addEmailsToCustomList(
+                            filteredQuickMembers.map((m) => m.email),
+                          )
+                        }
+                        className="h-7 gap-1 px-2 text-[11px] shrink-0"
+                      >
+                        <UserPlus className="size-3" />
+                        Add All ({filteredQuickMembers.length})
+                      </Button>
+                    </div>
+
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {filteredQuickMembers.length === 0 ? (
+                        <p className="py-2 text-center font-mono text-[11px] text-muted-foreground">
+                          No matching active club members.
+                        </p>
+                      ) : (
+                        filteredQuickMembers.slice(0, 60).map((member) => {
+                          const lowerEmail = member.email.toLowerCase()
+                          const selected =
+                            parsedCustomEmails.includes(lowerEmail)
+                          return (
+                            <div
+                              key={member.id}
+                              className="flex items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-muted/50"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="font-medium truncate block">
+                                  {member.name}
+                                  {member.batch ? (
+                                    <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
+                                      ({member.batch})
+                                    </span>
+                                  ) : null}
+                                </span>
+                                <span className="font-mono text-[10px] text-muted-foreground truncate block">
+                                  {member.email}
+                                </span>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={selected ? "secondary" : "outline"}
+                                onClick={() =>
+                                  selected
+                                    ? removeEmailFromCustomList(member.email)
+                                    : addEmailsToCustomList([member.email])
+                                }
+                                className="h-6 px-2 text-[10px] shrink-0"
+                              >
+                                {selected ? "Added" : "+ Add"}
+                              </Button>
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {parsedCustomEmails.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {parsedCustomEmails.map((email) => {
+                        const matchedName = memberNameByEmail.get(email)
+                        return (
+                          <Badge
+                            key={email}
+                            variant="secondary"
+                            className="gap-1 pr-1 font-mono text-[10px]"
+                          >
+                            <span>
+                              {matchedName ? `${matchedName} · ` : ""}
+                              {email}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${email}`}
+                              onClick={() => removeEmailFromCustomList(email)}
+                              className="rounded-full p-0.5 hover:bg-background/80"
+                            >
+                              <X className="size-2.5" />
+                            </button>
+                          </Badge>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="mail-custom-emails"
+                      className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
+                    >
+                      Email IDs (comma, space, newline, or Name &lt;email&gt;)
+                    </Label>
+                    <textarea
+                      id="mail-custom-emails"
+                      rows={3}
+                      value={customEmailsText}
+                      onChange={(e) => {
+                        setCustomEmailsText(e.target.value)
+                        setPreview(null)
+                      }}
+                      placeholder="alice@adypu.edu.in, Ujjwal <bob@gmail.com>"
+                      className="w-full rounded-md border border-input bg-background/80 px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring"
+                    />
+                  </div>
                 </div>
               )}
 
