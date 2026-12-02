@@ -602,6 +602,36 @@ export function PublicFormView({ slug }: { slug: string }) {
           ) : null}
         </div>
       </main>
+
+      <footer className="relative z-10 pb-6 text-center font-mono text-[11px] text-muted-foreground/75">
+        <div className="flex flex-wrap items-center justify-center gap-2.5 px-4">
+          <span>
+            Built by{" "}
+            <a
+              href="https://github.com/skullxcode"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 transition-colors hover:text-foreground"
+            >
+              skullxcode
+            </a>
+          </span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/privacy"
+            className="underline underline-offset-2 transition-colors hover:text-foreground"
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/terms"
+            className="underline underline-offset-2 transition-colors hover:text-foreground"
+          >
+            Terms of Service
+          </a>
+        </div>
+      </footer>
     </div>
   )
 }

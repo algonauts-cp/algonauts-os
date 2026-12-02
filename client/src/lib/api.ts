@@ -352,6 +352,18 @@ export interface SlackDispatchLogRecord {
   createdAt: string
 }
 
+export interface SlackTemplateRecord {
+  id: string
+  slug: string
+  name: string
+  title: string
+  message: string
+  linkUrl: string | null
+  isBuiltIn: boolean
+  createdBy: { id: string; name: string } | null
+  updatedAt: string | null
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -879,6 +891,37 @@ export async function listSlackDispatchLogs(
   return apiFetch<{ logs: SlackDispatchLogRecord[] }>(
     `/api/slack/logs?limit=${limit}`,
     { signal },
+  )
+}
+
+export async function listSlackTemplates(
+  signal?: AbortSignal,
+): Promise<{ templates: SlackTemplateRecord[] }> {
+  return apiFetch<{ templates: SlackTemplateRecord[] }>("/api/slack/templates", {
+    signal,
+  })
+}
+
+export async function createSlackTemplate(input: {
+  name: string
+  title: string
+  message: string
+  linkUrl?: string | null
+}): Promise<{ templates: SlackTemplateRecord[] }> {
+  return apiFetch<{ templates: SlackTemplateRecord[] }>("/api/slack/templates", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteSlackTemplate(
+  templateId: string,
+): Promise<{ templates: SlackTemplateRecord[] }> {
+  return apiFetch<{ templates: SlackTemplateRecord[] }>(
+    `/api/slack/templates/${templateId}`,
+    {
+      method: "DELETE",
+    },
   )
 }
 

@@ -1006,6 +1006,116 @@ export async function broadcastToSlackChannels(params: {
   return dispatchResult
 }
 
+export const createSlackTemplateSchema = z.object({
+  name: z.string().trim().min(2, "Template name is required.").max(120),
+  title: z.string().trim().min(2, "Announcement title is required.").max(140),
+  message: z.string().trim().min(2, "Slack message is required.").max(3500),
+  linkUrl: optionalUrlSchema,
+})
+
+export interface SlackTemplateRecord {
+  id: string
+  slug: string
+  name: string
+  title: string
+  message: string
+  linkUrl: string | null
+  isBuiltIn: boolean
+  createdBy: { id: string; name: string } | null
+  updatedAt: string | null
+}
+
+const STARTER_SLACK_TEMPLATES: ReadonlyArray<{
+  id: string
+  slug: string
+  name: string
+  title: string
+  message: string
+  linkUrl: string | null
+}> = [
+  {
+    id: "builtin:slack-onboarding",
+    slug: "builtin-slack-onboarding",
+    name: "Algonauts OS Onboarding",
+    title: "🚀 Algonauts OS Is Live — Member Onboarding",
+    message:
+      "Hey team! 👋\n\n*Algonauts OS* is now live for club operations, Academy tracking, events, and coordination.\n\n*Get started in 2 minutes:*\n1. Open the portal and sign in with your *@adypu.edu.in* Google account.\n2. Head to *My Profile* and link your *Codeforces*, *LeetCode*, *CodeChef*, and *GitHub* handles.\n3. Explore your workspace tabs (*Academy*, *Meetings*, *Events & Logistics*, *Forms*, etc.).\n\n_Note: If the server was asleep, the first page load may take ~30s._",
+    linkUrl: "https://algonauts-os.onrender.com",
+  },
+  {
+    id: "builtin:slack-contest-tonight",
+    slug: "builtin-slack-contest-tonight",
+    name: "Codeforces Contest Reminder",
+    title: "⚡ Codeforces Contest Reminder · Tonight",
+    message:
+      "Heads up everyone! Rated round kicks off shortly.\n\n• Register before the lock window closes.\n• Make sure your *CF Handle* is linked in *Algonauts OS → My Profile* so your rating delta updates automatically.\n• Drop tricky problems in thread afterward for upsolving!",
+    linkUrl: "https://codeforces.com/contests",
+  },
+  {
+    id: "builtin:slack-event-launch",
+    slug: "builtin-slack-event-launch",
+    name: "Event Launch & Registrations",
+    title: "📣 Registrations Open — Upcoming Algonauts Event",
+    message:
+      "We're excited to announce our next campus session with *Algonauts*!\n\n• Limited seats — register early to lock in your *ALG-XXX Check-In Pass*.\n• Venue rooms and schedule details are live on the registration page.\n\nShare with your batchmates and grab your seat via the link below.",
+    linkUrl: null,
+  },
+  {
+    id: "builtin:slack-last-call",
+    slug: "builtin-slack-last-call",
+    name: "Last-Chance Registration Call",
+    title: "⏳ Final Few Hours — Registration Closing Soon",
+    message:
+      "Last call for everyone who hasn't registered yet!\n\nForms lock tonight and passes will be finalized for room capacity. Complete your registration now so you don't miss out.",
+    linkUrl: null,
+  },
+  {
+    id: "builtin:slack-meeting-reminder",
+    slug: "builtin-slack-meeting-reminder",
+    name: "Club / Department Sync Heads-Up",
+    title: "🗓️ Team Sync & Operations Check-In",
+    message:
+      "Quick reminder for our upcoming team sync.\n\n*Agenda:*\n• Upcoming event readiness & logistics blockers\n• Department handoffs & deadlines\n• Open Q&A\n\nCheck *Algonauts OS → Meetings* for the room number or Google Meet link.",
+    linkUrl: null,
+  },
+  {
+    id: "builtin:slack-crew-briefing",
+    slug: "builtin-slack-crew-briefing",
+    name: "Event Crew & Logistics Call",
+    title: "🛠️ Crew & Logistics Setup Call",
+    message:
+      "Attention Event Crew & Department Heads!\n\n• Review your assigned room on *Events → Floor & Room Map*.\n• Verify all required equipment & cables under *Events → Logistics* (mark packed/ready).\n• Report to the setup floor *45 mins before* doors open.",
+    linkUrl: null,
+  },
+  {
+    id: "builtin:slack-checkin-open",
+    slug: "builtin-slack-checkin-open",
+    name: "Check-In Desk Live",
+    title: "✅ Registration & QR Check-In Now Open",
+    message:
+      "Doors are open! 🎟️\n\nParticipants can head to the registration desk with their *ALG-XXX* check-in pass or QR code. Room allocations are displayed at the entrance.",
+    linkUrl: null,
+  },
+  {
+    id: "builtin:slack-session-recap",
+    slug: "builtin-slack-session-recap",
+    name: "Session Recap & Resources Drop",
+    title: "📚 Session Recap, Slides & Editorial Links",
+    message:
+      "Thanks for showing up in full force today! 🔥\n\nHere are the slides, practice sheet links, and editorial notes from the session. Drop any follow-up questions in thread!",
+    linkUrl: null,
+  },
+  {
+    id: "builtin:slack-academy-standings",
+    slug: "builtin-slack-academy-standings",
+    name: "Academy Weekly Leaderboard",
+    title: "🏆 Weekly Academy & CP Standings Update",
+    message:
+      "Weekly Codeforces & problem-solving stats have been synced on *Algonauts OS → Academy*!\n\nCheck where your batch ranks this week and keep the 7-day solve streak moving. 💪",
+    linkUrl: "https://algonauts-os.onrender.com/?tab=academy",
+  },
+]
+
 export async function listSlackDispatchLogs(limit = 50) {
   const prisma = requirePrismaClient()
   const rows = await prisma.slackDispatchLog.findMany({
@@ -1095,4 +1205,104 @@ export async function notifyCoordinatorAuditChannels(params: {
   } catch {
     // Audit Slack notifications are best-effort and must never fail database writes.
   }
+}
+
+export async function listSlackTemplates(): Promise<{
+  templates: SlackTemplateRecord[]
+}> {
+  const prisma = requirePrismaClient()
+  const customRows = await prisma.slackTemplate.findMany({
+    include: {
+      createdBy: { select: { id: true, name: true } },
+    },
+    orderBy: [{ updatedAt: "desc" }],
+  })
+
+  return {
+    templates: [
+      ...STARTER_SLACK_TEMPLATES.map((t) => ({
+        ...t,
+        isBuiltIn: true,
+        createdBy: null,
+        updatedAt: null,
+      })),
+      ...customRows.map((t) => ({
+        id: t.id,
+        slug: t.slug,
+        name: t.name,
+        title: t.title,
+        message: t.message,
+        linkUrl: t.linkUrl,
+        isBuiltIn: false,
+        createdBy: t.createdBy,
+        updatedAt: t.updatedAt.toISOString(),
+      })),
+    ],
+  }
+}
+
+export async function createSlackTemplate(params: {
+  actor: AuthUser
+  input: z.infer<typeof createSlackTemplateSchema>
+}): Promise<{ templates: SlackTemplateRecord[] }> {
+  if (!params.actor.isAdmin && !params.actor.permissions.includes("slack:broadcast")) {
+    throw new HttpError(
+      403,
+      "Creating Slack templates requires slack:broadcast permission.",
+    )
+  }
+
+  const prisma = requirePrismaClient()
+  const baseSlug = slugifyLabel(params.input.name) || "slack-template"
+  let candidate = baseSlug
+  let idx = 2
+  while (
+    await prisma.slackTemplate.findUnique({
+      where: { slug: candidate },
+      select: { id: true },
+    })
+  ) {
+    candidate = `${baseSlug}-${idx}`
+    idx += 1
+  }
+
+  await prisma.slackTemplate.create({
+    data: {
+      slug: candidate,
+      name: params.input.name.trim(),
+      title: params.input.title.trim(),
+      message: params.input.message.trim(),
+      linkUrl: params.input.linkUrl?.trim() || null,
+      createdByUserId: params.actor.id,
+    },
+  })
+
+  return listSlackTemplates()
+}
+
+export async function deleteSlackTemplate(params: {
+  actor: AuthUser
+  templateId: string
+}): Promise<{ templates: SlackTemplateRecord[] }> {
+  if (!params.actor.isAdmin && !params.actor.permissions.includes("slack:broadcast")) {
+    throw new HttpError(
+      403,
+      "Deleting Slack templates requires slack:broadcast permission.",
+    )
+  }
+  if (params.templateId.startsWith("builtin:")) {
+    throw new HttpError(400, "Built-in starter templates cannot be deleted.")
+  }
+
+  const prisma = requirePrismaClient()
+  const existing = await prisma.slackTemplate.findUnique({
+    where: { id: params.templateId },
+    select: { id: true },
+  })
+  if (!existing) {
+    throw new HttpError(404, "Slack template not found.")
+  }
+
+  await prisma.slackTemplate.delete({ where: { id: existing.id } })
+  return listSlackTemplates()
 }

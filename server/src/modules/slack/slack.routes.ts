@@ -14,14 +14,18 @@ import {
 import {
   broadcastSchema,
   broadcastToSlackChannels,
+  createSlackTemplate,
+  createSlackTemplateSchema,
   createSlackWorkspace,
   createWorkspaceSchema,
   deleteSlackChannel,
+  deleteSlackTemplate,
   deleteSlackWorkspace,
   directPingSchema,
   discoverRemoteSlackChannels,
   listSlackDispatchLogs,
   listSlackPingTargets,
+  listSlackTemplates,
   listSlackWorkspaces,
   sendDirectSlackPing,
   syncSlackIdentities,
@@ -305,6 +309,59 @@ slackRouter.get(
         typeof req.query["limit"] === "string" ? Number(req.query["limit"]) : 50
       const limit = Number.isInteger(rawLimit) ? rawLimit : 50
       const data = await listSlackDispatchLogs(limit)
+      res.json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+slackRouter.get(
+  "/templates",
+  requireAnyPermission(WORKSPACE_PERMISSIONS.slack, "Slack Hub access required."),
+  async (_req: Request, res: Response, next) => {
+    try {
+      const data = await listSlackTemplates()
+      res.json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+slackRouter.post(
+  "/templates",
+  requirePermission("slack:broadcast"),
+  async (req: Request, res: Response, next) => {
+    const parsed = createSlackTemplateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid Slack template payload.",
+      })
+      return
+    }
+    try {
+      const data = await createSlackTemplate({
+        actor: req.authUser!,
+        input: parsed.data,
+      })
+      res.status(201).json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+slackRouter.delete(
+  "/templates/:id",
+  requirePermission("slack:broadcast"),
+  async (req: Request, res: Response, next) => {
+    try {
+      const data = await deleteSlackTemplate({
+        actor: req.authUser!,
+        templateId: getParam(req, "id"),
+      })
       res.json(data)
     } catch (error) {
       handleRouteError(error, res, next)

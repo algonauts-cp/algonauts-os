@@ -415,6 +415,7 @@ model User {
   formSubmissions           ClubFormSubmission[]       @relation("ClubFormSubmittedBy")
   updatedMailSettings       MailProviderSetting[]      @relation("MailSettingUpdatedBy")
   createdMailTemplates      MailTemplate[]             @relation("MailTemplateCreatedBy")
+  createdSlackTemplates     SlackTemplate[]            @relation("SlackTemplateCreatedBy")
   mailDispatches            MailDispatchLog[]          @relation("MailDispatchActor")
   recordedFinanceEntries    FinanceTransaction[]       @relation("FinanceRecordedBy")
   submittedReimbursements   ReimbursementClaim[]       @relation("ClaimantUser")
@@ -576,6 +577,19 @@ model SlackDispatchLog {
 
   @@index([createdAt])
   @@index([kind, createdAt])
+}
+
+model SlackTemplate {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  title           String
+  message         String
+  linkUrl         String?
+  createdByUserId String?
+  createdBy       User?    @relation("SlackTemplateCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 
 model GoogleCalendarConnection {

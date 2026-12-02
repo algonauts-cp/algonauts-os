@@ -60,6 +60,18 @@ const testState = vi.hoisted(() => ({
     autoSendFormPasses: boolean
     updatedAt: Date
   } | null,
+  slackTemplates: [] as Array<{
+    id: string
+    slug: string
+    name: string
+    title: string
+    message: string
+    linkUrl: string | null
+    createdByUserId: string | null
+    createdBy: { id: string; name: string } | null
+    createdAt: Date
+    updatedAt: Date
+  }>,
 }))
 
 vi.mock("../config/env.js", () => ({
@@ -104,6 +116,55 @@ vi.mock("../lib/prisma.js", () => ({
       },
       aiInsightReport: {
         findMany: vi.fn(async () => []),
+      },
+      mailTemplate: {
+        findMany: vi.fn(async () => []),
+      },
+      mailDispatchLog: {
+        findMany: vi.fn(async () => []),
+      },
+      department: {
+        findMany: vi.fn(async () => []),
+      },
+      clubForm: {
+        findMany: vi.fn(async () => []),
+      },
+      user: {
+        findMany: vi.fn(async () => []),
+      },
+      slackTemplate: {
+        findMany: vi.fn(async () => testState.slackTemplates),
+        findUnique: vi.fn(
+          async ({ where }: { where: { id?: string; slug?: string } }) =>
+            testState.slackTemplates.find(
+              (t) =>
+                (where.id && t.id === where.id) ||
+                (where.slug && t.slug === where.slug),
+            ) ?? null,
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `st-${testState.slackTemplates.length + 1}`,
+            slug: String(data["slug"]),
+            name: String(data["name"]),
+            title: String(data["title"]),
+            message: String(data["message"]),
+            linkUrl: (data["linkUrl"] as string | null) ?? null,
+            createdByUserId:
+              (data["createdByUserId"] as string | null) ?? null,
+            createdBy: { id: "u-slack", name: "Slack Lead" },
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }
+          testState.slackTemplates.push(created)
+          return created
+        }),
+        delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+          testState.slackTemplates = testState.slackTemplates.filter(
+            (t) => t.id !== where.id,
+          )
+          return { id: where.id }
+        }),
       },
       mailProviderSetting: {
         upsert: vi.fn(async () =>
@@ -342,6 +403,7 @@ describe("Workspace RBAC & Hardening", () => {
   beforeEach(() => {
     testState.sessions.clear()
     testState.eventLogisticsItems = []
+    testState.slackTemplates = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -891,5 +953,97 @@ describe("Workspace RBAC & Hardening", () => {
     })
     expect(res.status).toBe(409)
     expect(String(res.data?.["error"] ?? "")).toContain("Disconnect Gmail")
+  })
+
+  it("exposes starter mail templates and supports Slack templates CRUD with RBAC", async () => {
+    testState.sessions.set(
+      "tok-mail-view",
+      makeUser({
+        id: "u-mail-view",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:mail"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-slack-view",
+      makeUser({
+        id: "u-slack-view",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:slack"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-slack-broadcaster",
+      makeUser({
+        id: "u-slack-bc",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:slack", "slack:broadcast"],
+      }),
+    )
+
+    const mailRes = await apiRequest("/api/mail", { token: "tok-mail-view" })
+    expect(mailRes.status).toBe(200)
+    const mailTemplates = mailRes.data?.["templates"] as Array<{ id: string }>
+    expect(mailTemplates.length).toBeGreaterThanOrEqual(10)
+    expect(mailTemplates.some((t) => t.id === "builtin:platform-onboarding")).toBe(
+      true,
+    )
+
+    const slackViewRes = await apiRequest("/api/slack/templates", {
+      token: "tok-slack-view",
+    })
+    expect(slackViewRes.status).toBe(200)
+    const initialSlackTemplates = slackViewRes.data?.["templates"] as Array<{
+      id: string
+    }>
+    expect(initialSlackTemplates.length).toBeGreaterThanOrEqual(9)
+    expect(
+      initialSlackTemplates.some((t) => t.id === "builtin:slack-onboarding"),
+    ).toBe(true)
+
+    const viewerCreate = await apiRequest("/api/slack/templates", {
+      method: "POST",
+      token: "tok-slack-view",
+      body: {
+        name: "Unauthorized",
+        title: "Nope",
+        message: "Should fail",
+      },
+    })
+    expect(viewerCreate.status).toBe(403)
+
+    const createdRes = await apiRequest("/api/slack/templates", {
+      method: "POST",
+      token: "tok-slack-broadcaster",
+      body: {
+        name: "Hackathon Kickoff",
+        title: "🚀 Hackathon Opening Ceremony",
+        message: "Report to the Auditorium by 9:30 AM!",
+        linkUrl: "https://algonauts-os.onrender.com",
+      },
+    })
+    expect(createdRes.status).toBe(201)
+    const updatedList = createdRes.data?.["templates"] as Array<{
+      id: string
+      isBuiltIn: boolean
+      name: string
+    }>
+    const customTpl = updatedList.find((t) => !t.isBuiltIn)
+    expect(customTpl?.name).toBe("Hackathon Kickoff")
+
+    const delBuiltin = await apiRequest(
+      "/api/slack/templates/builtin:slack-onboarding",
+      {
+        method: "DELETE",
+        token: "tok-slack-broadcaster",
+      },
+    )
+    expect(delBuiltin.status).toBe(400)
+
+    const delCustom = await apiRequest(`/api/slack/templates/${customTpl!.id}`, {
+      method: "DELETE",
+      token: "tok-slack-broadcaster",
+    })
+    expect(delCustom.status).toBe(200)
   })
 })

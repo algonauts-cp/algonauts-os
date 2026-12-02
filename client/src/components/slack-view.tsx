@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react"
 import {
   AlertCircle,
   CheckCircle2,
+  FileText,
   Hash,
   Megaphone,
   Plus,
@@ -54,18 +55,22 @@ import {
   ApiError,
   type AuthUser,
   broadcastToSlackChannels,
+  createSlackTemplate,
   createSlackWorkspace,
   deleteSlackChannel,
+  deleteSlackTemplate,
   deleteSlackWorkspace,
   discoverRemoteSlackChannels,
   listSlackDispatchLogs,
   listSlackPingTargets,
+  listSlackTemplates,
   listSlackWorkspaces,
   type RemoteSlackChannel,
   type SlackBroadcastResult,
   type SlackDispatchLogRecord,
   type SlackPingTargetMember,
   type SlackSyncSummary,
+  type SlackTemplateRecord,
   type SlackWorkspaceKind,
   type SlackWorkspaceRecord,
   syncSlackIdentities,
@@ -74,7 +79,12 @@ import {
 } from "@/lib/api"
 import { canSendSlackPing } from "@/lib/roles"
 
-type SlackSubTab = "broadcast" | "direct-ping" | "workspaces" | "sync"
+type SlackSubTab =
+  | "broadcast"
+  | "templates"
+  | "direct-ping"
+  | "workspaces"
+  | "sync"
 
 function formatTime(iso: string): string {
   const date = new Date(iso)
@@ -463,6 +473,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
     canBroadcast ? "broadcast" : canDirectPing ? "direct-ping" : "workspaces",
   )
   const [workspaces, setWorkspaces] = useState<SlackWorkspaceRecord[]>([])
+  const [templates, setTemplates] = useState<SlackTemplateRecord[]>([])
   const [logs, setLogs] = useState<SlackDispatchLogRecord[]>([])
   const [pingTargets, setPingTargets] = useState<SlackPingTargetMember[]>([])
   const [selectedTargetId, setSelectedTargetId] = useState("")
@@ -478,6 +489,12 @@ export function SlackView({ actor }: { actor: AuthUser }) {
   const [isBroadcasting, setIsBroadcasting] = useState(false)
   const [broadcastResult, setBroadcastResult] =
     useState<SlackBroadcastResult | null>(null)
+
+  const [tplName, setTplName] = useState("")
+  const [tplTitle, setTplTitle] = useState("")
+  const [tplMessage, setTplMessage] = useState("")
+  const [tplLinkUrl, setTplLinkUrl] = useState("")
+  const [creatingTpl, setCreatingTpl] = useState(false)
 
   const [wsDialogOpen, setWsDialogOpen] = useState(false)
   const [editingWs, setEditingWs] = useState<SlackWorkspaceRecord | null>(null)
@@ -497,6 +514,9 @@ export function SlackView({ actor }: { actor: AuthUser }) {
       canViewWorkspaces
         ? listSlackWorkspaces(controller.signal)
         : Promise.resolve({ workspaces: [] }),
+      canViewWorkspaces || canBroadcast
+        ? listSlackTemplates(controller.signal)
+        : Promise.resolve({ templates: [] }),
       actor.isAdmin
         ? listSlackDispatchLogs(60, controller.signal)
         : Promise.resolve({ logs: [] }),
@@ -504,9 +524,10 @@ export function SlackView({ actor }: { actor: AuthUser }) {
         ? listSlackPingTargets(controller.signal)
         : Promise.resolve({ targets: [] }),
     ])
-      .then(([wsRes, logsRes, targetsRes]) => {
+      .then(([wsRes, tplRes, logsRes, targetsRes]) => {
         if (!controller.signal.aborted) {
           setWorkspaces(wsRes.workspaces)
+          setTemplates(tplRes.templates)
           setLogs(logsRes.logs)
           setPingTargets(targetsRes.targets)
           setError(null)
@@ -527,7 +548,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
     return () => {
       controller.abort()
     }
-  }, [actor.isAdmin, canDirectPing, canViewWorkspaces, refreshTick])
+  }, [actor.isAdmin, canBroadcast, canDirectPing, canViewWorkspaces, refreshTick])
 
   const selectedPingTarget =
     pingTargets.find((target) => target.id === selectedTargetId) ?? null
@@ -577,6 +598,53 @@ export function SlackView({ actor }: { actor: AuthUser }) {
       setError(err instanceof ApiError ? err.message : "Broadcast failed.")
     } finally {
       setIsBroadcasting(false)
+    }
+  }
+
+  const handleApplyTemplate = (tpl: SlackTemplateRecord) => {
+    setTitle(tpl.title)
+    setMessage(tpl.message)
+    setLinkUrl(tpl.linkUrl ?? "")
+    setBroadcastResult(null)
+    setSubTab("broadcast")
+  }
+
+  const handleCreateTemplate = async (e: FormEvent) => {
+    e.preventDefault()
+    setCreatingTpl(true)
+    setError(null)
+    try {
+      const res = await createSlackTemplate({
+        name: tplName.trim(),
+        title: tplTitle.trim(),
+        message: tplMessage.trim(),
+        linkUrl: tplLinkUrl.trim() || null,
+      })
+      setTemplates(res.templates)
+      setTplName("")
+      setTplTitle("")
+      setTplMessage("")
+      setTplLinkUrl("")
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not save Slack template.",
+      )
+    } finally {
+      setCreatingTpl(false)
+    }
+  }
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    setError(null)
+    try {
+      const res = await deleteSlackTemplate(templateId)
+      setTemplates(res.templates)
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not delete Slack template.",
+      )
     }
   }
 
@@ -641,6 +709,12 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                       id: "broadcast" as const,
                       label: "Broadcast",
                       icon: <Megaphone className="size-3.5" />,
+                    },
+                    {
+                      id: "templates" as const,
+                      label: "Templates",
+                      icon: <FileText className="size-3.5" />,
+                      count: templates.length,
                     },
                   ]
                 : []),
@@ -796,13 +870,37 @@ export function SlackView({ actor }: { actor: AuthUser }) {
 
           <Card className="lg:col-span-3">
             <CardHeader className="border-b border-border/70 pb-4">
-              <CardTitle className="text-sm font-medium">
-                Compose Announcement
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Sends formatted text and optional link directly to selected
-                Slack channels.
-              </CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-medium">
+                    Compose Announcement
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Sends formatted text and optional link directly to selected
+                    Slack channels.
+                  </CardDescription>
+                </div>
+
+                {templates.length > 0 && (
+                  <Select
+                    onValueChange={(tplId) => {
+                      const tpl = templates.find((t) => t.id === tplId)
+                      if (tpl) handleApplyTemplate(tpl)
+                    }}
+                  >
+                    <SelectTrigger className="w-52 text-xs">
+                      <SelectValue placeholder="Load Slack template..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {templates.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
             </CardHeader>
 
             <form onSubmit={(e) => void handleBroadcast(e)}>
@@ -894,6 +992,136 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                   }
                 >
                   {isBroadcasting ? "Sending..." : "Broadcast to Slack"}
+                </Button>
+              </CardFooter>
+            </form>
+          </Card>
+        </div>
+      ) : subTab === "templates" && canBroadcast ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <Card className="lg:col-span-3">
+            <CardHeader className="border-b border-border/70 pb-4">
+              <CardTitle className="text-sm font-medium">
+                Reusable Slack Templates
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Built-in club presets and custom Slack announcements saved by
+                officers.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="divide-y divide-border/70 pt-2">
+              {templates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="flex flex-wrap items-start justify-between gap-3 py-3.5"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-medium">{tpl.name}</p>
+                      <Badge
+                        variant={tpl.isBuiltIn ? "secondary" : "outline"}
+                        className="font-mono text-[10px]"
+                      >
+                        {tpl.isBuiltIn ? "Starter" : "Custom"}
+                      </Badge>
+                    </div>
+                    <p className="truncate font-mono text-[11px] text-muted-foreground">
+                      Title: {tpl.title}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleApplyTemplate(tpl)}
+                    >
+                      Use Template
+                    </Button>
+                    {!tpl.isBuiltIn && (
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={() => void handleDeleteTemplate(tpl.id)}
+                        title="Delete Slack template"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2">
+            <CardHeader className="border-b border-border/70 pb-4">
+              <CardTitle className="text-sm font-medium">
+                Save New Slack Template
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Save reusable Slack `mrkdwn` announcements for repeated drives.
+              </CardDescription>
+            </CardHeader>
+            <form onSubmit={(e) => void handleCreateTemplate(e)}>
+              <CardContent className="space-y-3 pt-4">
+                <div className="space-y-1">
+                  <Label htmlFor="slack-tpl-name" className="text-xs">
+                    Template Name
+                  </Label>
+                  <Input
+                    id="slack-tpl-name"
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    placeholder="Hackathon Night Briefing"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="slack-tpl-title" className="text-xs">
+                    Announcement Title
+                  </Label>
+                  <Input
+                    id="slack-tpl-title"
+                    value={tplTitle}
+                    onChange={(e) => setTplTitle(e.target.value)}
+                    placeholder="🚀 Hackathon Kickoff — Room 301"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="slack-tpl-message" className="text-xs">
+                    Slack Message (`mrkdwn`)
+                  </Label>
+                  <textarea
+                    id="slack-tpl-message"
+                    rows={6}
+                    value={tplMessage}
+                    onChange={(e) => setTplMessage(e.target.value)}
+                    placeholder="Hey team! Reporting starts at 5:00 PM..."
+                    className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="slack-tpl-link" className="text-xs">
+                    Default Action URL (optional)
+                  </Label>
+                  <Input
+                    id="slack-tpl-link"
+                    type="url"
+                    value={tplLinkUrl}
+                    onChange={(e) => setTplLinkUrl(e.target.value)}
+                    placeholder="https://algonauts-os.onrender.com"
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </CardContent>
+              <CardFooter className="justify-end border-t border-border/70 pt-4">
+                <Button type="submit" disabled={creatingTpl} className="gap-1.5">
+                  <Plus className="size-3.5" />
+                  <span>{creatingTpl ? "Saving..." : "Save Template"}</span>
                 </Button>
               </CardFooter>
             </form>
