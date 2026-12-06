@@ -35,6 +35,7 @@ export function canAccessWorkspace(
 const PING_PERMISSIONS = [
   "team:manage_members",
   "academy:manage_contests",
+  "academy:manage_curriculum",
   "events:create",
   "events:manage_roles",
   "forms:manage",

@@ -4493,3 +4493,120 @@ export async function revokeCertificate(
     },
   )
 }
+
+export type SkillProblemPlatform = "CODEFORCES" | "LEETCODE" | "CSES" | "OTHER"
+
+export type SkillNodeProgressStatus =
+  | "LOCKED"
+  | "UNLOCKED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "SKIPPED_BY_TEST"
+
+export interface SkillTreeResource {
+  title: string
+  url: string
+  kind: "article" | "video" | "reference"
+}
+
+export interface SkillTreeProblemRecord {
+  id: string
+  title: string
+  platform: SkillProblemPlatform
+  externalId: string
+  url: string
+  difficulty: string | null
+  required: boolean
+  solved: boolean
+  source: string | null
+  submissionUrl: string | null
+  verifiedAt: string | null
+}
+
+export interface SkillTreeNodeRecord {
+  id: string
+  slug: string
+  title: string
+  category: string
+  summary: string | null
+  guideMarkdown: string | null
+  tier: number
+  posX: number
+  posY: number
+  minRequiredCount: number | null
+  requiredTarget: number
+  solvedCount: number
+  isPublished: boolean
+  resources: SkillTreeResource[]
+  status: SkillNodeProgressStatus
+  prerequisiteIds: string[]
+  blockingPrerequisiteIds: string[]
+  unlocksNodeIds: string[]
+  completedAt: string | null
+  skippedAt: string | null
+  problems: SkillTreeProblemRecord[]
+}
+
+export interface SkillTreeEdgeRecord {
+  id: string
+  fromNodeId: string
+  toNodeId: string
+}
+
+export interface AcademySkillTreeResponse {
+  summary: {
+    totalNodes: number
+    masteredCount: number
+    completedCount: number
+    skippedCount: number
+    inProgressCount: number
+    unlockedCount: number
+    lockedCount: number
+    solvedProblemsTotal: number
+    completionPct: number
+  }
+  canEditCurriculum: boolean
+  viewerHandles: {
+    cfHandle: string | null
+    leetcodeHandle: string | null
+  }
+  nodes: SkillTreeNodeRecord[]
+  edges: SkillTreeEdgeRecord[]
+  verification?: {
+    verifiedCount: number
+    verifiedTitles: string[]
+    message: string
+  }
+}
+
+export async function getAcademySkillTree(
+  signal?: AbortSignal,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>("/api/academy/skill-tree", {
+    signal,
+  })
+}
+
+export async function toggleSkillProblemCompletion(
+  problemId: string,
+  input: { completed?: boolean; submissionUrl?: string | null },
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    `/api/academy/skill-tree/problems/${problemId}/toggle`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function verifySkillNodeProblems(
+  nodeId: string,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}/verify`,
+    {
+      method: "POST",
+    },
+  )
+}

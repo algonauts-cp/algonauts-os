@@ -360,6 +360,21 @@ enum CertificateKind {
   SKILL_TRACK
 }
 
+enum SkillProblemPlatform {
+  CODEFORCES
+  LEETCODE
+  CSES
+  OTHER
+}
+
+enum SkillNodeProgressStatus {
+  LOCKED
+  UNLOCKED
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED_BY_TEST
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -439,6 +454,9 @@ model User {
   createdEventLogistics     EventLogisticsItem[]       @relation("EventLogisticsCreatedBy")
   certificatesReceived      Certificate[]              @relation("CertificateRecipient")
   certificatesIssued        Certificate[]              @relation("CertificateIssuedBy")
+  skillNodesCreated         SkillNode[]                @relation("SkillNodeCreatedBy")
+  skillNodeProgresses       MemberSkillNodeProgress[]
+  skillProblemCompletions   MemberSkillProblemCompletion[]
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -1415,4 +1433,89 @@ model Certificate {
   @@index([userId, issuedAt])
   @@index([eventId])
   @@index([contestId])
+}
+
+model SkillNode {
+  id               String   @id @default(cuid())
+  slug             String   @unique
+  title            String
+  category         String   @default("Core DSA")
+  summary          String?
+  guideMarkdown    String?
+  tier             Int      @default(1)
+  posX             Int      @default(100)
+  posY             Int      @default(100)
+  minRequiredCount Int?
+  resources        Json     @default("[]")
+  isPublished      Boolean  @default(true)
+  createdByUserId  String?
+  createdBy        User?    @relation("SkillNodeCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  outgoingEdges SkillEdge[]               @relation("SkillEdgeFrom")
+  incomingEdges SkillEdge[]               @relation("SkillEdgeTo")
+  problems      SkillNodeProblem[]
+  progresses    MemberSkillNodeProgress[]
+
+  @@index([tier, posY])
+}
+
+model SkillEdge {
+  id         String    @id @default(cuid())
+  fromNodeId String
+  fromNode   SkillNode @relation("SkillEdgeFrom", fields: [fromNodeId], references: [id], onDelete: Cascade)
+  toNodeId   String
+  toNode     SkillNode @relation("SkillEdgeTo", fields: [toNodeId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+
+  @@unique([fromNodeId, toNodeId])
+  @@index([toNodeId])
+}
+
+model SkillNodeProblem {
+  id         String               @id @default(cuid())
+  nodeId     String
+  node       SkillNode            @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  title      String
+  platform   SkillProblemPlatform @default(CODEFORCES)
+  externalId String
+  url        String
+  difficulty String?
+  required   Boolean              @default(true)
+  sortOrder  Int                  @default(0)
+  createdAt  DateTime             @default(now())
+
+  completions MemberSkillProblemCompletion[]
+
+  @@index([nodeId, sortOrder])
+}
+
+model MemberSkillNodeProgress {
+  id          String                  @id @default(cuid())
+  userId      String
+  user        User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nodeId      String
+  node        SkillNode               @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  status      SkillNodeProgressStatus @default(UNLOCKED)
+  completedAt DateTime?
+  skippedAt   DateTime?
+  updatedAt   DateTime                @updatedAt
+
+  @@unique([userId, nodeId])
+  @@index([nodeId])
+}
+
+model MemberSkillProblemCompletion {
+  id            String           @id @default(cuid())
+  userId        String
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId     String
+  problem       SkillNodeProblem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  source        String           @default("MANUAL")
+  submissionUrl String?
+  verifiedAt    DateTime         @default(now())
+
+  @@unique([userId, problemId])
+  @@index([userId])
 }

@@ -362,3 +362,44 @@ export async function fetchCodeforcesContestStandings(params: {
 
   return { contestName, standingsByLowerHandle, errorsByLowerHandle }
 }
+
+export async function fetchCodeforcesAcceptedSubmissions(
+  handle: string,
+): Promise<{
+  solvedCodes: Set<string>
+  latestAcceptedAtSecByCode: Map<string, number>
+}> {
+  const cleanHandle = handle.trim()
+  if (!cleanHandle) {
+    return {
+      solvedCodes: new Set(),
+      latestAcceptedAtSecByCode: new Map(),
+    }
+  }
+
+  const submissions = await fetchCodeforcesApi<CfSubmissionRaw[]>(
+    `user.status?handle=${encodeURIComponent(cleanHandle)}&from=1&count=2500`,
+  )
+
+  const solvedCodes = new Set<string>()
+  const latestAcceptedAtSecByCode = new Map<string, number>()
+
+  for (const sub of submissions) {
+    if (sub.verdict !== "OK") {
+      continue
+    }
+    const contestId = sub.problem.contestId
+    const index = sub.problem.index?.trim()
+    if (!contestId || !index) {
+      continue
+    }
+    const code = `${contestId}${index}`.toUpperCase()
+    solvedCodes.add(code)
+    const prev = latestAcceptedAtSecByCode.get(code)
+    if (prev === undefined || sub.creationTimeSeconds > prev) {
+      latestAcceptedAtSecByCode.set(code, sub.creationTimeSeconds)
+    }
+  }
+
+  return { solvedCodes, latestAcceptedAtSecByCode }
+}
