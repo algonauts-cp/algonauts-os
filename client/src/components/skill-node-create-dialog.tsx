@@ -52,17 +52,23 @@ export function SkillNodeCreateDialog({
       prerequisiteIds.includes(n.id),
     )
 
+    const angle = existingNodes.length * 2.39996
     const defaultX =
       selectedParents.length > 0
-        ? Math.max(...selectedParents.map((p) => p.posX)) + 300
-        : 60
+        ? Math.round(
+            selectedParents.reduce((sum, p) => sum + p.posX, 0) /
+              selectedParents.length +
+              Math.cos(angle) * 185,
+          )
+        : Math.round(620 + Math.cos(angle) * 220)
     const defaultY =
       selectedParents.length > 0
         ? Math.round(
             selectedParents.reduce((sum, p) => sum + p.posY, 0) /
-              selectedParents.length,
+              selectedParents.length +
+              Math.sin(angle) * 165,
           )
-        : 80 + (existingNodes.length % 5) * 120
+        : Math.round(440 + Math.sin(angle) * 190)
 
     await onCreateNode({
       title: draft.title.trim(),

@@ -5,6 +5,10 @@ import type {
   SkillTreeNodeRecord,
   SkillTreeResource,
 } from "@/lib/api"
+import {
+  computeConstellationLayout,
+  computeGraphMetrics,
+} from "@/lib/skill-tree-routing"
 
 export interface SkillNodeDraftProblem {
   localKey: string
@@ -209,67 +213,22 @@ export function applyAiFieldsToSkillNodeDraft(
   return next
 }
 
-/** Topologically compute clean horizontal DAG coordinates (tier columns + vertical spacing). */
+/** Compute organic Obsidian-style constellation positions while updating topological tiers. */
 export function computeAutoDagLayout(
   nodes: SkillTreeNodeRecord[],
   edges: SkillTreeEdgeRecord[],
 ): Array<{ nodeId: string; posX: number; posY: number; tier: number }> {
-  const incoming = new Map<string, string[]>()
-  for (const node of nodes) {
-    incoming.set(node.id, [])
-  }
-  for (const edge of edges) {
-    const list = incoming.get(edge.toNodeId)
-    if (list) list.push(edge.fromNodeId)
-  }
+  if (nodes.length === 0) return []
+  const centers = computeConstellationLayout(nodes, edges)
+  const { depthById } = computeGraphMetrics(nodes, edges)
 
-  const layerMemo = new Map<string, number>()
-  const visiting = new Set<string>()
-
-  const getLayer = (nodeId: string): number => {
-    const cached = layerMemo.get(nodeId)
-    if (cached !== undefined) return cached
-    if (visiting.has(nodeId)) return 0
-    visiting.add(nodeId)
-    const parents = incoming.get(nodeId) ?? []
-    let depth = 0
-    for (const pid of parents) {
-      depth = Math.max(depth, getLayer(pid) + 1)
+  return nodes.map((node) => {
+    const pt = centers[node.id] ?? { x: node.posX, y: node.posY }
+    return {
+      nodeId: node.id,
+      posX: Math.max(40, Math.round(pt.x)),
+      posY: Math.max(40, Math.round(pt.y)),
+      tier: (depthById.get(node.id) ?? 0) + 1,
     }
-    visiting.delete(nodeId)
-    layerMemo.set(nodeId, depth)
-    return depth
-  }
-
-  const byLayer = new Map<number, SkillTreeNodeRecord[]>()
-  for (const node of nodes) {
-    const layer = getLayer(node.id)
-    const list = byLayer.get(layer) ?? []
-    list.push(node)
-    byLayer.set(layer, list)
-  }
-
-  const updates: Array<{
-    nodeId: string
-    posX: number
-    posY: number
-    tier: number
-  }> = []
-
-  const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b)
-  for (const layer of sortedLayers) {
-    const colNodes = (byLayer.get(layer) ?? []).sort(
-      (a, b) => a.posY - b.posY || a.title.localeCompare(b.title),
-    )
-    colNodes.forEach((node, rowIdx) => {
-      updates.push({
-        nodeId: node.id,
-        posX: 40 + layer * 300,
-        posY: 60 + rowIdx * 135,
-        tier: layer + 1,
-      })
-    })
-  }
-
-  return updates
+  })
 }

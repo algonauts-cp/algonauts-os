@@ -41,8 +41,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Master time limits (~10^8 ops/sec), static range sums in O(1), and subarray parity/frequency tricks before moving to two pointers or recursion.",
     tier: 1,
-    posX: 40,
-    posY: 140,
+    posX: 314,
+    posY: 702,
     minRequiredCount: 2,
     prerequisites: [],
     resources: [
@@ -85,8 +85,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Learn when sorting simplifies an order-independent problem and how exchange arguments prove greedy optimality.",
     tier: 1,
-    posX: 40,
-    posY: 360,
+    posX: 492,
+    posY: 806,
     minRequiredCount: 2,
     prerequisites: [],
     resources: [
@@ -131,8 +131,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Expand the right pointer while maintaining feasibility and advance the left pointer monotonically to achieve O(N) over contiguous segments.",
     tier: 2,
-    posX: 350,
-    posY: 60,
+    posX: 668,
+    posY: 710,
     minRequiredCount: 2,
     prerequisites: ["arrays-complexity", "sorting-greedy"],
     resources: [
@@ -175,8 +175,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Whenever checking feasibility for a fixed X takes O(N) and passes a threshold predicate, binary search finds the exact optimum in O(N log MAX).",
     tier: 2,
-    posX: 350,
-    posY: 205,
+    posX: 706,
+    posY: 563,
     minRequiredCount: 2,
     prerequisites: ["arrays-complexity", "sorting-greedy"],
     resources: [
@@ -219,8 +219,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Trace recursion trees cleanly with base cases, make/undo choice invariants, and state pruning before scaling into DP and Trees.",
     tier: 2,
-    posX: 350,
-    posY: 350,
+    posX: 329,
+    posY: 534,
     minRequiredCount: 2,
     prerequisites: ["arrays-complexity"],
     resources: [
@@ -263,8 +263,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Prevent integer overflow under mod 10^9+7 / 998244353 and precompute factorization tables cleanly.",
     tier: 2,
-    posX: 350,
-    posY: 495,
+    posX: 504,
+    posY: 618,
     minRequiredCount: 2,
     prerequisites: ["arrays-complexity"],
     resources: [
@@ -302,8 +302,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Eliminate dominated candidates eagerly in monotonic stacks and queues for linear-time range nearest comparisons.",
     tier: 3,
-    posX: 660,
-    posY: 75,
+    posX: 887,
+    posY: 661,
     minRequiredCount: 2,
     prerequisites: ["two-pointers"],
     resources: [
@@ -346,8 +346,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Understand recursive divide-and-conquer over left/right children — the exact mental bridge to Segment Trees.",
     tier: 3,
-    posX: 660,
-    posY: 225,
+    posX: 526,
+    posY: 460,
     minRequiredCount: 2,
     prerequisites: ["recursion-backtracking", "binary-search"],
     resources: [
@@ -383,8 +383,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Model grids and relationships as adjacency lists cleanly and distinguish DFS stack trees from BFS level layers.",
     tier: 3,
-    posX: 660,
-    posY: 375,
+    posX: 730,
+    posY: 411,
     minRequiredCount: 2,
     prerequisites: ["recursion-backtracking", "stacks-queues"],
     resources: [
@@ -427,8 +427,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Represent subsets compactly as integers and compute modular binomials in O(1) using factorial tables.",
     tier: 3,
-    posX: 660,
-    posY: 515,
+    posX: 550,
+    posY: 303,
     minRequiredCount: 1,
     prerequisites: ["number-theory", "recursion-backtracking"],
     resources: [
@@ -466,8 +466,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Define state clearly (what information future transitions need), transition cleanly, and eliminate overlapping recursion subproblems.",
     tier: 4,
-    posX: 970,
-    posY: 80,
+    posX: 140,
+    posY: 443,
     minRequiredCount: 2,
     prerequisites: ["arrays-complexity", "recursion-backtracking"],
     resources: [
@@ -510,8 +510,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Never skip stale-distance checks (`if (d > dist[u]) continue`) when popping heap entries in Dijkstra.",
     tier: 4,
-    posX: 970,
-    posY: 225,
+    posX: 1104,
+    posY: 426,
     minRequiredCount: 2,
     prerequisites: ["graph-traversal", "stacks-queues"],
     resources: [
@@ -554,8 +554,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Combine sorting by edge weight with DSU to compute Minimum Spanning Trees and component counts in nearly O(alpha(N)).",
     tier: 4,
-    posX: 970,
-    posY: 365,
+    posX: 811,
+    posY: 833,
     minRequiredCount: 2,
     prerequisites: ["graph-traversal", "sorting-greedy"],
     resources: [
@@ -591,8 +591,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Precompute up[u][k] 2^k-th ancestors cleanly to answer Lowest Common Ancestor & path aggregate queries fast.",
     tier: 4,
-    posX: 970,
-    posY: 505,
+    posX: 912,
+    posY: 500,
     minRequiredCount: 1,
     prerequisites: ["trees-bst", "graph-traversal"],
     resources: [
@@ -630,8 +630,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Merging Arrays, Recursive divide-and-conquer, and Binary Tree intervals unlocks Segment Trees for custom monoid queries and range updates.",
     tier: 5,
-    posX: 1280,
-    posY: 110,
+    posX: 165,
+    posY: 278,
     minRequiredCount: 2,
     prerequisites: ["arrays-complexity", "recursion-backtracking", "trees-bst"],
     resources: [
@@ -681,8 +681,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Compact 10-line alternative to Segment Trees whenever your operation is invertible (prefix sum / XOR / frequency counts).",
     tier: 5,
-    posX: 1280,
-    posY: 255,
+    posX: 338,
+    posY: 371,
     minRequiredCount: 1,
     prerequisites: ["arrays-complexity", "bitmasks-combinatorics"],
     resources: [
@@ -718,8 +718,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Combine subset bitmasks with DP recurrences to handle small N <= 20 permutations and interval splitting.",
     tier: 5,
-    posX: 1280,
-    posY: 400,
+    posX: 229,
+    posY: 105,
     minRequiredCount: 1,
     prerequisites: ["dp-intro", "bitmasks-combinatorics"],
     resources: [
@@ -755,8 +755,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Compare arbitrary substrings in O(1) using dual random-base hashes and store integer bit prefixes in binary Tries.",
     tier: 5,
-    posX: 1280,
-    posY: 535,
+    posX: 745,
+    posY: 239,
     minRequiredCount: 1,
     prerequisites: ["trees-bst", "number-theory"],
     resources: [
@@ -794,8 +794,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Condense any directed graph into a DAG of strongly connected components to solve DAG DP & 2-SAT constraints.",
     tier: 6,
-    posX: 1590,
-    posY: 110,
+    posX: 587,
+    posY: 142,
     minRequiredCount: 1,
     prerequisites: ["graph-traversal", "stacks-queues", "dp-intro"],
     resources: [
@@ -838,8 +838,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Avoid hash collisions completely in exact pattern search and string periodicity problems.",
     tier: 6,
-    posX: 1590,
-    posY: 270,
+    posX: 927,
+    posY: 332,
     minRequiredCount: 1,
     prerequisites: ["two-pointers", "tries-hashing"],
     resources: [
@@ -875,8 +875,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "When updates or non-mergeable queries defeat Segment Trees, sort offline ranges by block(L) then R.",
     tier: 6,
-    posX: 1590,
-    posY: 410,
+    posX: 395,
+    posY: 211,
     minRequiredCount: 1,
     prerequisites: ["two-pointers", "segment-trees"],
     resources: [
@@ -905,8 +905,8 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     guideMarkdown:
       "Model resource assignment, Hall's theorem matchings, and vertex/edge capacities cleanly with residual graphs.",
     tier: 6,
-    posX: 1590,
-    posY: 545,
+    posX: 930,
+    posY: 145,
     minRequiredCount: 1,
     prerequisites: ["shortest-paths", "toposort-scc"],
     resources: [
