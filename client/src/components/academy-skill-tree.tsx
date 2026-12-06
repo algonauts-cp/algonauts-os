@@ -10,13 +10,20 @@ import {
   Link2,
   Lock,
   Maximize2,
+  Network,
+  Pencil,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react"
+import { SkillNodeCreateDialog } from "@/components/skill-node-create-dialog"
+import { SkillNodeEditorPanel } from "@/components/skill-node-editor-panel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -31,14 +38,24 @@ import { BentoStatCard } from "@/components/ui/page-header"
 import {
   type AcademySkillTreeResponse,
   ApiError,
+  createSkillEdge,
+  createSkillNode,
+  type CreateSkillNodeInput,
+  deleteSkillEdge,
+  deleteSkillNode,
   getAcademySkillTree,
+  resetSkillTreeToDefaults,
+  saveSkillTreeLayout,
   type SkillNodeProgressStatus,
   type SkillProblemPlatform,
   type SkillTreeNodeRecord,
   type SkillTreeProblemRecord,
   toggleSkillProblemCompletion,
+  updateSkillNode,
+  type UpdateSkillNodeInput,
   verifySkillNodeProblems,
 } from "@/lib/api"
+import { computeAutoDagLayout } from "@/lib/skill-tree-editor"
 
 const NODE_W = 240
 const NODE_H = 100
@@ -123,8 +140,28 @@ export function AcademySkillTreeView() {
     type: "success" | "warning" | "error"
     message: string
   } | null>(null)
+  const [editMode, setEditMode] = useState(false)
+  const [editorBusy, setEditorBusy] = useState(false)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [connectingFromNodeId, setConnectingFromNodeId] = useState<
+    string | null
+  >(null)
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+  const [dragNodePreview, setDragNodePreview] = useState<{
+    nodeId: string
+    posX: number
+    posY: number
+  } | null>(null)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const nodeDragRef = useRef<{
+    nodeId: string
+    startClientX: number
+    startClientY: number
+    origX: number
+    origY: number
+    moved: boolean
+  } | null>(null)
   const dragStateRef = useRef<{
     dragging: boolean
     moved: boolean
@@ -220,14 +257,124 @@ export function AcademySkillTreeView() {
     let maxX = 1200
     let maxY = 640
     for (const n of nodes) {
-      maxX = Math.max(maxX, n.posX + NODE_W + 90)
-      maxY = Math.max(maxY, n.posY + NODE_H + 80)
+      const px = dragNodePreview?.nodeId === n.id ? dragNodePreview.posX : n.posX
+      const py = dragNodePreview?.nodeId === n.id ? dragNodePreview.posY : n.posY
+      maxX = Math.max(maxX, px + NODE_W + 90)
+      maxY = Math.max(maxY, py + NODE_H + 80)
     }
     return { width: maxX, height: maxY }
-  }, [tree?.nodes])
+  }, [tree?.nodes, dragNodePreview])
+
+  const runEditorMutation = async (
+    action: () => Promise<AcademySkillTreeResponse>,
+    successMessage?: string,
+    after?: (next: AcademySkillTreeResponse) => void,
+  ) => {
+    setEditorBusy(true)
+    setBanner(null)
+    try {
+      const next = await action()
+      setTree(next)
+      setSelectedNodeId((prev) =>
+        prev && next.nodes.some((n) => n.id === prev)
+          ? prev
+          : (next.nodes[0]?.id ?? null),
+      )
+      after?.(next)
+      if (successMessage) {
+        setBanner({ type: "success", message: successMessage })
+      }
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError ? err.message : "Skill tree update failed.",
+      })
+    } finally {
+      setEditorBusy(false)
+      setDragNodePreview(null)
+    }
+  }
+
+  const handleCreateNode = async (input: CreateSkillNodeInput) => {
+    const prevIds = new Set((tree?.nodes ?? []).map((n) => n.id))
+    await runEditorMutation(
+      () => createSkillNode(input),
+      `Added topic "${input.title}".`,
+      (next) => {
+        setCreateDialogOpen(false)
+        const created = next.nodes.find((n) => !prevIds.has(n.id))
+        if (created) setSelectedNodeId(created.id)
+      },
+    )
+  }
+
+  const handleSaveNode = async (
+    nodeId: string,
+    input: UpdateSkillNodeInput,
+  ) => {
+    await runEditorMutation(
+      () => updateSkillNode(nodeId, input),
+      "Saved topic node changes.",
+    )
+  }
+
+  const handleDeleteNode = async (nodeId: string) => {
+    const title = nodeMap.get(nodeId)?.title ?? "topic node"
+    await runEditorMutation(
+      () => deleteSkillNode(nodeId),
+      `Deleted "${title}" from the Skill Tree.`,
+    )
+  }
+
+  const handleCreateEdge = async (fromNodeId: string, toNodeId: string) => {
+    const fromTitle = nodeMap.get(fromNodeId)?.title ?? "source"
+    const toTitle = nodeMap.get(toNodeId)?.title ?? "target"
+    await runEditorMutation(
+      () => createSkillEdge({ fromNodeId, toNodeId }),
+      `Connected prerequisite: ${fromTitle} -> ${toTitle}.`,
+    )
+  }
+
+  const handleDeleteEdge = async (edgeId: string) => {
+    await runEditorMutation(
+      () => deleteSkillEdge(edgeId),
+      "Removed prerequisite connection.",
+    )
+  }
+
+  const handleAutoLayout = async () => {
+    if (!tree || tree.nodes.length === 0) return
+    const positions = computeAutoDagLayout(tree.nodes, tree.edges)
+    await runEditorMutation(
+      () => saveSkillTreeLayout(positions),
+      "Arranged Skill Tree layers topologically.",
+    )
+  }
+
+  const handleRestoreDefaults = async () => {
+    await runEditorMutation(
+      () => resetSkillTreeToDefaults("MERGE_MISSING"),
+      "Restored any missing default Algonauts CP topics.",
+    )
+  }
+
+  const getNodeCoords = (node: SkillTreeNodeRecord) =>
+    dragNodePreview?.nodeId === node.id
+      ? { posX: dragNodePreview.posX, posY: dragNodePreview.posY }
+      : { posX: node.posX, posY: node.posY }
 
   const handleSelectNode = (nodeId: string) => {
     if (dragStateRef.current.moved) return
+    if (editMode && connectingFromNodeId) {
+      if (connectingFromNodeId === nodeId) {
+        setConnectingFromNodeId(null)
+        return
+      }
+      const sourceId = connectingFromNodeId
+      setConnectingFromNodeId(null)
+      void handleCreateEdge(sourceId, nodeId)
+    }
     setSelectedNodeId(nodeId)
   }
 
@@ -301,7 +448,14 @@ export function AcademySkillTreeView() {
   }
 
   return (
-    <div className="space-y-5">
+    <div
+      className="space-y-5"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && connectingFromNodeId) {
+          setConnectingFromNodeId(null)
+        }
+      }}
+    >
       {banner && (
         <div
           role={banner.type === "error" ? "alert" : "status"}
@@ -460,8 +614,93 @@ export function AcademySkillTreeView() {
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </Button>
+
+          {tree.canEditCurriculum && (
+            <>
+              <div className="mx-1 h-4 w-px bg-border" />
+              <Button
+                type="button"
+                size="sm"
+                variant={editMode ? "default" : "outline"}
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() => {
+                  setEditMode((v) => !v)
+                  setConnectingFromNodeId(null)
+                  setHoveredEdgeId(null)
+                }}
+              >
+                <Pencil className="size-3" />
+                <span>{editMode ? "Done Editing" : "Edit Graph"}</span>
+              </Button>
+            </>
+          )}
         </div>
       </div>
+
+      {tree.canEditCurriculum && editMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/35 bg-indigo-500/[0.06] p-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={editorBusy}
+              onClick={() => setCreateDialogOpen(true)}
+              className="h-7 gap-1 px-2.5 text-xs"
+            >
+              <Plus className="size-3.5" />
+              <span>Add Topic</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={editorBusy || tree.nodes.length === 0}
+              onClick={() => void handleAutoLayout()}
+              className="h-7 gap-1 px-2.5 text-xs"
+            >
+              <Network className="size-3.5" />
+              <span>Auto-Layout DAG</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={editorBusy}
+              onClick={() => void handleRestoreDefaults()}
+              title="Re-add any missing default seed topics without overwriting custom nodes"
+              className="h-7 gap-1 px-2.5 text-xs"
+            >
+              <RotateCcw className="size-3.5" />
+              <span>Restore Seed</span>
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+            {connectingFromNodeId ? (
+              <div className="flex items-center gap-2 rounded-md border border-indigo-500/50 bg-background px-2.5 py-1 text-foreground">
+                <span>
+                  Click destination node to require{" "}
+                  <strong>
+                    {nodeMap.get(connectingFromNodeId)?.title ?? "Source"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConnectingFromNodeId(null)}
+                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ) : (
+              <span>
+                Drag nodes to reposition · Click right-side port (●) to connect
+                prerequisite · Click an edge to unlink
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Split: Mindustry Graph Canvas + Selected Node Inspector */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
@@ -482,7 +721,8 @@ export function AcademySkillTreeView() {
               onPointerDown={(e) => {
                 if (
                   e.target instanceof Element &&
-                  e.target.closest("[data-skill-node='true']")
+                  (e.target.closest("[data-skill-node='true']") ||
+                    e.target.closest("[data-skill-edge='true']"))
                 ) {
                   return
                 }
@@ -498,6 +738,29 @@ export function AcademySkillTreeView() {
                 }
               }}
               onPointerMove={(e) => {
+                const activeNodeDrag = nodeDragRef.current
+                if (activeNodeDrag && editMode) {
+                  const dx = (e.clientX - activeNodeDrag.startClientX) / zoom
+                  const dy = (e.clientY - activeNodeDrag.startClientY) / zoom
+                  if (Math.hypot(dx, dy) > 4) {
+                    activeNodeDrag.moved = true
+                  }
+                  const posX = Math.max(
+                    20,
+                    Math.round((activeNodeDrag.origX + dx) / 10) * 10,
+                  )
+                  const posY = Math.max(
+                    20,
+                    Math.round((activeNodeDrag.origY + dy) / 10) * 10,
+                  )
+                  setDragNodePreview({
+                    nodeId: activeNodeDrag.nodeId,
+                    posX,
+                    posY,
+                  })
+                  return
+                }
+
                 const el = viewportRef.current
                 const st = dragStateRef.current
                 if (!el || !st.dragging) return
@@ -510,6 +773,29 @@ export function AcademySkillTreeView() {
                 el.scrollTop = st.scrollTop - dy
               }}
               onPointerUp={() => {
+                const activeNodeDrag = nodeDragRef.current
+                nodeDragRef.current = null
+                if (activeNodeDrag && editMode) {
+                  const preview = dragNodePreview
+                  if (
+                    activeNodeDrag.moved &&
+                    preview &&
+                    preview.nodeId === activeNodeDrag.nodeId &&
+                    (preview.posX !== activeNodeDrag.origX ||
+                      preview.posY !== activeNodeDrag.origY)
+                  ) {
+                    dragStateRef.current.moved = true
+                    void runEditorMutation(() =>
+                      updateSkillNode(preview.nodeId, {
+                        posX: preview.posX,
+                        posY: preview.posY,
+                      }),
+                    )
+                  } else {
+                    setDragNodePreview(null)
+                  }
+                }
+
                 dragStateRef.current.dragging = false
                 window.setTimeout(() => {
                   dragStateRef.current.moved = false
@@ -517,6 +803,8 @@ export function AcademySkillTreeView() {
               }}
               onPointerLeave={() => {
                 dragStateRef.current.dragging = false
+                nodeDragRef.current = null
+                setDragNodePreview(null)
               }}
               className="h-[580px] w-full cursor-grab overflow-auto bg-background bg-dot-grid active:cursor-grabbing dark:bg-[#09090d]"
             >
@@ -572,12 +860,16 @@ export function AcademySkillTreeView() {
                   const toNode = nodeMap.get(edge.toNodeId)
                   if (!fromNode || !toNode) return null
 
-                  const x1 = fromNode.posX + NODE_W
-                  const y1 = fromNode.posY + NODE_H / 2
-                  const x2 = toNode.posX
-                  const y2 = toNode.posY + NODE_H / 2
+                  const fromCoords = getNodeCoords(fromNode)
+                  const toCoords = getNodeCoords(toNode)
+                  const x1 = fromCoords.posX + NODE_W
+                  const y1 = fromCoords.posY + NODE_H / 2
+                  const x2 = toCoords.posX
+                  const y2 = toCoords.posY + NODE_H / 2
                   const dx = Math.max(42, Math.abs(x2 - x1) * 0.45)
                   const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+                  const midX = (x1 + x2) / 2
+                  const midY = (y1 + y2) / 2
 
                   const touchesSelected =
                     selectedNode?.id === fromNode.id ||
@@ -585,38 +877,108 @@ export function AcademySkillTreeView() {
                   const parentDone = isNodeMastered(fromNode.status)
                   const bothDone =
                     parentDone && isNodeMastered(toNode.status)
+                  const isEdgeHovered = editMode && hoveredEdgeId === edge.id
 
                   return (
-                    <path
+                    <g
                       key={edge.id}
-                      d={d}
-                      fill="none"
-                      strokeWidth={touchesSelected ? 2.5 : parentDone ? 1.8 : 1.3}
-                      strokeDasharray={parentDone ? undefined : "5 4"}
-                      className={
-                        touchesSelected
-                          ? "stroke-indigo-400"
-                          : bothDone
-                            ? "stroke-emerald-500/80"
+                      data-skill-edge="true"
+                      onMouseEnter={() => {
+                        if (editMode) setHoveredEdgeId(edge.id)
+                      }}
+                      onMouseLeave={() => {
+                        if (hoveredEdgeId === edge.id) setHoveredEdgeId(null)
+                      }}
+                    >
+                      <path
+                        d={d}
+                        fill="none"
+                        strokeWidth={
+                          isEdgeHovered
+                            ? 3
+                            : touchesSelected
+                              ? 2.5
+                              : parentDone
+                                ? 1.8
+                                : 1.3
+                        }
+                        strokeDasharray={parentDone ? undefined : "5 4"}
+                        className={
+                          isEdgeHovered
+                            ? "stroke-destructive"
+                            : touchesSelected
+                              ? "stroke-indigo-400"
+                              : bothDone
+                                ? "stroke-emerald-500/80"
+                                : parentDone
+                                  ? "stroke-emerald-500/45"
+                                  : "stroke-muted-foreground/35"
+                        }
+                        markerEnd={
+                          touchesSelected
+                            ? "url(#st-arrow-focus)"
                             : parentDone
-                              ? "stroke-emerald-500/45"
-                              : "stroke-muted-foreground/35"
-                      }
-                      markerEnd={
-                        touchesSelected
-                          ? "url(#st-arrow-focus)"
-                          : parentDone
-                            ? "url(#st-arrow-active)"
-                            : "url(#st-arrow-muted)"
-                      }
-                    />
+                              ? "url(#st-arrow-active)"
+                              : "url(#st-arrow-muted)"
+                        }
+                      />
+
+                      {editMode && (
+                        <>
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="transparent"
+                            strokeWidth={16}
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (!editorBusy) void handleDeleteEdge(edge.id)
+                            }}
+                          >
+                            <title>
+                              Click to disconnect {fromNode.title} -&gt;{" "}
+                              {toNode.title}
+                            </title>
+                          </path>
+                          {(isEdgeHovered || touchesSelected) && (
+                            <g
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                if (!editorBusy) void handleDeleteEdge(edge.id)
+                              }}
+                              className="cursor-pointer"
+                            >
+                              <circle
+                                cx={midX}
+                                cy={midY}
+                                r={9}
+                                className="fill-background stroke-destructive"
+                                strokeWidth={1.5}
+                              />
+                              <text
+                                x={midX}
+                                y={midY + 3.5}
+                                textAnchor="middle"
+                                className="fill-destructive font-mono text-[11px] font-bold"
+                              >
+                                ×
+                              </text>
+                            </g>
+                          )}
+                        </>
+                      )}
+                    </g>
                   )
                 })}
 
                 {tree.nodes.map((node) => {
                   const isSelected = selectedNode?.id === node.id
+                  const isWiringSource =
+                    editMode && connectingFromNodeId === node.id
                   const isDimmed = !matchingNodeIds.has(node.id)
                   const [line1, line2] = wrapNodeTitle(node.title)
+                  const { posX: nx, posY: ny } = getNodeCoords(node)
                   const pct =
                     node.problems.length > 0
                       ? Math.min(
@@ -626,17 +988,21 @@ export function AcademySkillTreeView() {
                         )
                       : 0
 
-                  const boxClass = isSelected
-                    ? "fill-zinc-900 stroke-indigo-400 dark:fill-zinc-100 dark:stroke-indigo-500"
-                    : node.status === "COMPLETED"
-                      ? "fill-emerald-500/12 stroke-emerald-500/70"
-                      : node.status === "SKIPPED_BY_TEST"
-                        ? "fill-amber-500/12 stroke-amber-500/75"
-                        : node.status === "IN_PROGRESS"
-                          ? "fill-indigo-500/12 stroke-indigo-400/75"
-                          : node.status === "UNLOCKED"
-                            ? "fill-card stroke-foreground/45 hover:stroke-indigo-400"
-                            : "fill-card/70 stroke-border"
+                  const boxClass = isWiringSource
+                    ? "fill-indigo-500/20 stroke-indigo-500"
+                    : isSelected
+                      ? "fill-zinc-900 stroke-indigo-400 dark:fill-zinc-100 dark:stroke-indigo-500"
+                      : !node.isPublished
+                        ? "fill-amber-500/10 stroke-amber-500/70"
+                        : node.status === "COMPLETED"
+                          ? "fill-emerald-500/12 stroke-emerald-500/70"
+                          : node.status === "SKIPPED_BY_TEST"
+                            ? "fill-amber-500/12 stroke-amber-500/75"
+                            : node.status === "IN_PROGRESS"
+                              ? "fill-indigo-500/12 stroke-indigo-400/75"
+                              : node.status === "UNLOCKED"
+                                ? "fill-card stroke-foreground/45 hover:stroke-indigo-400"
+                                : "fill-card/70 stroke-border"
 
                   const titleClass = isSelected
                     ? "fill-zinc-50 dark:fill-zinc-950"
@@ -650,18 +1016,39 @@ export function AcademySkillTreeView() {
                       key={node.id}
                       data-skill-node="true"
                       opacity={isDimmed ? 0.28 : 1}
+                      onPointerDown={(e) => {
+                        if (!editMode || connectingFromNodeId || editorBusy) {
+                          return
+                        }
+                        e.stopPropagation()
+                        nodeDragRef.current = {
+                          nodeId: node.id,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origX: node.posX,
+                          origY: node.posY,
+                          moved: false,
+                        }
+                      }}
                       onClick={() => handleSelectNode(node.id)}
-                      className="cursor-pointer transition-opacity"
+                      className={
+                        editMode
+                          ? connectingFromNodeId
+                            ? "cursor-crosshair transition-opacity"
+                            : "cursor-move transition-opacity"
+                          : "cursor-pointer transition-opacity"
+                      }
                     >
                       <rect
-                        x={node.posX}
-                        y={node.posY}
+                        x={nx}
+                        y={ny}
                         width={NODE_W}
                         height={NODE_H}
                         rx={10}
-                        strokeWidth={isSelected ? 2.5 : 1.5}
+                        strokeWidth={isSelected || isWiringSource ? 2.5 : 1.5}
                         strokeDasharray={
-                          node.status === "LOCKED" && !isSelected
+                          !node.isPublished ||
+                          (node.status === "LOCKED" && !isSelected)
                             ? "4 3"
                             : undefined
                         }
@@ -669,16 +1056,16 @@ export function AcademySkillTreeView() {
                       />
 
                       <text
-                        x={node.posX + 12}
-                        y={node.posY + 20}
+                        x={nx + 12}
+                        y={ny + 20}
                         className={`${subClass} font-mono text-[9px] font-bold`}
                       >
-                        {formatStatusLabel(node)}
+                        {node.isPublished ? formatStatusLabel(node) : "DRAFT"}
                       </text>
 
                       <text
-                        x={node.posX + NODE_W - 12}
-                        y={node.posY + 20}
+                        x={nx + NODE_W - 12}
+                        y={ny + 20}
                         textAnchor="end"
                         className={`${subClass} font-mono text-[9px]`}
                       >
@@ -686,16 +1073,16 @@ export function AcademySkillTreeView() {
                       </text>
 
                       <text
-                        x={node.posX + 12}
-                        y={node.posY + 42}
+                        x={nx + 12}
+                        y={ny + 42}
                         className={`${titleClass} text-[12px] font-semibold`}
                       >
                         {line1}
                       </text>
                       {line2 && (
                         <text
-                          x={node.posX + 12}
-                          y={node.posY + 57}
+                          x={nx + 12}
+                          y={ny + 57}
                           className={`${titleClass} text-[12px] font-semibold`}
                         >
                           {line2}
@@ -703,8 +1090,8 @@ export function AcademySkillTreeView() {
                       )}
 
                       <text
-                        x={node.posX + 12}
-                        y={node.posY + NODE_H - 14}
+                        x={nx + 12}
+                        y={ny + NODE_H - 14}
                         className={`${subClass} font-mono text-[10px]`}
                       >
                         {node.problems.length > 0
@@ -714,8 +1101,8 @@ export function AcademySkillTreeView() {
 
                       {node.prerequisiteIds.length > 1 && (
                         <text
-                          x={node.posX + NODE_W - 12}
-                          y={node.posY + NODE_H - 14}
+                          x={nx + NODE_W - 12}
+                          y={ny + NODE_H - 14}
                           textAnchor="end"
                           className={`${subClass} font-mono text-[9px]`}
                         >
@@ -726,16 +1113,16 @@ export function AcademySkillTreeView() {
                       {node.problems.length > 0 && (
                         <>
                           <rect
-                            x={node.posX + 10}
-                            y={node.posY + NODE_H - 7}
+                            x={nx + 10}
+                            y={ny + NODE_H - 7}
                             width={NODE_W - 20}
                             height={3}
                             rx={1.5}
                             className="fill-muted-foreground/20"
                           />
                           <rect
-                            x={node.posX + 10}
-                            y={node.posY + NODE_H - 7}
+                            x={nx + 10}
+                            y={ny + NODE_H - 7}
                             width={Math.round((NODE_W - 20) * pct)}
                             height={3}
                             rx={1.5}
@@ -746,6 +1133,35 @@ export function AcademySkillTreeView() {
                             }
                           />
                         </>
+                      )}
+
+                      {editMode && (
+                        <g
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setConnectingFromNodeId((prev) =>
+                              prev === node.id ? null : node.id,
+                            )
+                          }}
+                          className="cursor-pointer"
+                        >
+                          <circle
+                            cx={nx + NODE_W}
+                            cy={ny + NODE_H / 2}
+                            r={7.5}
+                            strokeWidth={2}
+                            className={
+                              isWiringSource
+                                ? "fill-indigo-500 stroke-background"
+                                : "fill-background stroke-indigo-500 hover:fill-indigo-500"
+                            }
+                          />
+                          <title>
+                            Wire prerequisite from {node.title} to another
+                            topic
+                          </title>
+                        </g>
                       )}
                     </g>
                   )
@@ -758,7 +1174,24 @@ export function AcademySkillTreeView() {
         {/* Right-Hand Node Inspector */}
         <div className="xl:col-span-5">
           {selectedNode ? (
-            <Card className="h-full">
+            editMode && tree.canEditCurriculum ? (
+              <SkillNodeEditorPanel
+                key={selectedNode.id}
+                node={selectedNode}
+                allNodes={tree.nodes}
+                edges={tree.edges}
+                busy={editorBusy}
+                onSaveNode={handleSaveNode}
+                onDeleteNode={handleDeleteNode}
+                onCreateEdge={handleCreateEdge}
+                onDeleteEdge={handleDeleteEdge}
+                onStartWireFrom={(fromId) => {
+                  setConnectingFromNodeId(fromId)
+                  setSelectedNodeId(fromId)
+                }}
+              />
+            ) : (
+              <Card className="h-full">
               <CardHeader className="border-b border-border/70 space-y-2 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1101,6 +1534,7 @@ export function AcademySkillTreeView() {
                 </div>
               </CardContent>
             </Card>
+            )
           ) : (
             <Card>
               <CardContent className="p-10 text-center text-xs text-muted-foreground">
@@ -1111,6 +1545,16 @@ export function AcademySkillTreeView() {
           )}
         </div>
       </div>
+
+      {tree.canEditCurriculum && (
+        <SkillNodeCreateDialog
+          open={createDialogOpen}
+          onOpenChange={setCreateDialogOpen}
+          existingNodes={tree.nodes}
+          busy={editorBusy}
+          onCreateNode={handleCreateNode}
+        />
+      )}
     </div>
   )
 }

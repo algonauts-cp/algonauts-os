@@ -15,6 +15,7 @@ export const AI_AUTOFILL_FORM_KEYS = [
   "workflow_asset",
   "academy_contest",
   "academy_announce",
+  "skill_node",
   "inventory_item",
   "inventory_checkout",
   "vendor",
@@ -41,7 +42,15 @@ export const AI_AUTOFILL_FORM_KEYS = [
 export type AiFormKey = (typeof AI_AUTOFILL_FORM_KEYS)[number]
 
 export interface AiBlueprintFieldSpec {
-  type: "string" | "number" | "boolean" | "enum" | "string_array" | "form_fields"
+  type:
+    | "string"
+    | "number"
+    | "boolean"
+    | "enum"
+    | "string_array"
+    | "form_fields"
+    | "skill_problems"
+    | "skill_resources"
   description: string
   enumValues?: readonly string[]
 }
@@ -646,6 +655,209 @@ export const AI_FORM_BLUEPRINTS: Record<AiFormKey, AiFormBlueprint> = {
         customNote: prompt.trim()
           ? `@channel Heads up for **${title}**: ${prompt.trim()}`
           : `@channel Warm up those templates! **${title}** starts soon — upsolve after the window closes and share approaches in thread.`,
+      }
+    },
+  },
+
+  skill_node: {
+    label: "Academy Skill Tree Topic Node",
+    instructions:
+      "Draft an Algonauts CP Skill Tree topic node with concise summary, study notes, category, tier depth (1-5), minRequiredCount, learning resources [{title, url, kind: article|video|reference}], and 2-4 curated problems [{title, platform: CODEFORCES|LEETCODE|CSES|OTHER, externalId, url, difficulty, required}].",
+    fields: {
+      title: { type: "string", description: "Topic title e.g. Monotonic Stack & Queue" },
+      slug: { type: "string", description: "URL-safe lowercase slug" },
+      category: {
+        type: "string",
+        description:
+          "Category such as Foundations, Core Techniques, Linear Structures, Trees & Graphs, Dynamic Programming, Range Queries, Math & Bits, Strings, or Advanced Graphs",
+      },
+      summary: { type: "string", description: "1-2 sentence overview of the topic" },
+      guideMarkdown: {
+        type: "string",
+        description: "Concise key ideas, time/space complexities, and common implementation pitfalls",
+      },
+      tier: { type: "string", description: "Integer tier depth (1-5) as string" },
+      minRequiredCount: {
+        type: "string",
+        description: "Minimum problems required to master topic as string (e.g. 2)",
+      },
+      resources: {
+        type: "skill_resources",
+        description: "Array of { title, url, kind } study resources",
+      },
+      problems: {
+        type: "skill_problems",
+        description: "Array of { title, platform, externalId, url, difficulty, required } practice problems",
+      },
+    },
+    localFallback: ({ prompt, currentValues }) => {
+      const raw = prompt.trim() || cleanStr(currentValues["title"]) || "Monotonic Stack & Sliding Window"
+      const title = firstHeadline(cleanStr(currentValues["title"]) || raw, "Monotonic Stack", 64)
+      const lower = `${title} ${raw}`.toLowerCase()
+
+      const category =
+        lower.includes("segment") || lower.includes("fenwick") || lower.includes("bit") || lower.includes("sparse")
+          ? "Range Queries"
+          : lower.includes("dp") || lower.includes("knapsack") || lower.includes("dynamic")
+            ? "Dynamic Programming"
+            : lower.includes("flow") || lower.includes("scc") || lower.includes("mst") || lower.includes("dijkstra")
+              ? "Advanced Graphs"
+              : lower.includes("tree") || lower.includes("bfs") || lower.includes("dfs") || lower.includes("graph")
+                ? "Trees & Graphs"
+                : lower.includes("trie") || lower.includes("kmp") || lower.includes("z-function") || lower.includes("string")
+                  ? "Strings"
+                  : lower.includes("math") || lower.includes("prime") || lower.includes("gcd") || lower.includes("combinatorics")
+                    ? "Math & Bits"
+                    : lower.includes("stack") || lower.includes("queue") || lower.includes("heap")
+                      ? "Linear Structures"
+                      : lower.includes("array") || lower.includes("prefix")
+                        ? "Foundations"
+                        : "Core Techniques"
+
+      const tier =
+        category === "Foundations"
+          ? "1"
+          : category === "Core Techniques" || category === "Linear Structures"
+            ? "2"
+            : category === "Trees & Graphs" || category === "Math & Bits"
+              ? "3"
+              : category === "Advanced Graphs"
+                ? "5"
+                : "4"
+
+      const extractedProblems: Array<Record<string, unknown>> = []
+      const cfMatches = raw.match(/\b([1-9][0-9]{2,3}[A-Za-z][0-9]?)\b/g) ?? []
+      for (const rawCode of cfMatches.slice(0, 3)) {
+        const code = rawCode.toUpperCase()
+        const m = code.match(/^(\d+)([A-Z]\d*)$/)
+        if (!m) continue
+        extractedProblems.push({
+          title: `Codeforces ${code}`,
+          platform: "CODEFORCES",
+          externalId: code,
+          url: `https://codeforces.com/problemset/problem/${m[1]}/${m[2]}`,
+          difficulty: "CF Practice",
+          required: true,
+        })
+      }
+
+      const lcSlug = raw.match(/leetcode\.com\/problems\/([a-z0-9-]+)/i)?.[1]
+      if (lcSlug) {
+        extractedProblems.push({
+          title: lcSlug
+            .split("-")
+            .map((w) => (w ? `${w[0].toUpperCase()}${w.slice(1)}` : ""))
+            .join(" "),
+          platform: "LEETCODE",
+          externalId: lcSlug.toLowerCase(),
+          url: `https://leetcode.com/problems/${lcSlug.toLowerCase()}/`,
+          difficulty: "Medium",
+          required: true,
+        })
+      }
+
+      const defaultProblems =
+        lower.includes("monotonic") || lower.includes("stack")
+          ? [
+              {
+                title: "Daily Temperatures",
+                platform: "LEETCODE",
+                externalId: "daily-temperatures",
+                url: "https://leetcode.com/problems/daily-temperatures/",
+                difficulty: "Medium",
+                required: true,
+              },
+              {
+                title: "Nearest Smaller Values",
+                platform: "CSES",
+                externalId: "1645",
+                url: "https://cses.fi/problemset/task/1645",
+                difficulty: "Sorting & Searching",
+                required: true,
+              },
+            ]
+          : lower.includes("dsu") || lower.includes("union") || lower.includes("kruskal")
+            ? [
+                {
+                  title: "Disjoint Sets Union",
+                  platform: "CSES",
+                  externalId: "1676",
+                  url: "https://cses.fi/problemset/task/1676",
+                  difficulty: "Graphs",
+                  required: true,
+                },
+                {
+                  title: "Cutting a graph / Roads not only in Berland",
+                  platform: "CODEFORCES",
+                  externalId: "25D",
+                  url: "https://codeforces.com/problemset/problem/25/D",
+                  difficulty: "1900",
+                  required: true,
+                },
+              ]
+            : lower.includes("digit") || lower.includes("bitmask") || lower.includes("dp")
+              ? [
+                  {
+                    title: "Boredom",
+                    platform: "CODEFORCES",
+                    externalId: "455A",
+                    url: "https://codeforces.com/problemset/problem/455/A",
+                    difficulty: "1500",
+                    required: true,
+                  },
+                  {
+                    title: "Dice Combinations",
+                    platform: "CSES",
+                    externalId: "1633",
+                    url: "https://cses.fi/problemset/task/1633",
+                    difficulty: "DP",
+                    required: true,
+                  },
+                ]
+              : [
+                  {
+                    title: "Sum of Two Values",
+                    platform: "CSES",
+                    externalId: "1640",
+                    url: "https://cses.fi/problemset/task/1640",
+                    difficulty: "Standard",
+                    required: true,
+                  },
+                  {
+                    title: "Interesting drink",
+                    platform: "CODEFORCES",
+                    externalId: "706B",
+                    url: "https://codeforces.com/problemset/problem/706/B",
+                    difficulty: "1100",
+                    required: true,
+                  },
+                ]
+
+      const problems =
+        extractedProblems.length > 0 ? extractedProblems : defaultProblems
+
+      return {
+        title,
+        slug: toSlug(title, "custom-topic"),
+        category,
+        summary: `Core theory, complexity invariants, and contest patterns for ${title}.`,
+        guideMarkdown:
+          "Identify the exact invariant and constraint bounds (N up to 10^5 -> O(N log N) or O(N)), verify edge cases on small inputs, and implement cleanly without overflow.",
+        tier,
+        minRequiredCount: String(Math.min(2, problems.length)),
+        resources: [
+          {
+            title: "CP-Algorithms Reference",
+            url: "https://cp-algorithms.com/",
+            kind: "reference",
+          },
+          {
+            title: "USACO Guide Practice Index",
+            url: "https://usaco.guide/",
+            kind: "article",
+          },
+        ],
+        problems,
       }
     },
   },

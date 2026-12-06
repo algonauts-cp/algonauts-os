@@ -4254,6 +4254,7 @@ export type AiFormKey =
   | "workflow_asset"
   | "academy_contest"
   | "academy_announce"
+  | "skill_node"
   | "inventory_item"
   | "inventory_checkout"
   | "vendor"
@@ -4607,6 +4608,114 @@ export async function verifySkillNodeProblems(
     `/api/academy/skill-tree/nodes/${nodeId}/verify`,
     {
       method: "POST",
+    },
+  )
+}
+
+export interface SkillProblemDraftInput {
+  id?: string
+  title: string
+  platform: SkillProblemPlatform
+  externalId: string
+  url?: string | null
+  difficulty?: string | null
+  required?: boolean
+}
+
+export interface CreateSkillNodeInput {
+  title: string
+  slug?: string
+  category?: string
+  summary?: string | null
+  guideMarkdown?: string | null
+  tier?: number
+  posX?: number
+  posY?: number
+  minRequiredCount?: number | null
+  isPublished?: boolean
+  resources?: SkillTreeResource[]
+  prerequisiteIds?: string[]
+  problems?: SkillProblemDraftInput[]
+}
+
+export type UpdateSkillNodeInput = Partial<Omit<CreateSkillNodeInput, "prerequisiteIds">>
+
+export async function createSkillNode(
+  input: CreateSkillNodeInput,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>("/api/academy/skill-tree/nodes", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateSkillNode(
+  nodeId: string,
+  input: UpdateSkillNodeInput,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteSkillNode(
+  nodeId: string,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}`,
+    {
+      method: "DELETE",
+    },
+  )
+}
+
+export async function createSkillEdge(input: {
+  fromNodeId: string
+  toNodeId: string
+}): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>("/api/academy/skill-tree/edges", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteSkillEdge(
+  edgeId: string,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    `/api/academy/skill-tree/edges/${edgeId}`,
+    {
+      method: "DELETE",
+    },
+  )
+}
+
+export async function saveSkillTreeLayout(
+  positions: Array<{
+    nodeId: string
+    posX: number
+    posY: number
+    tier?: number
+  }>,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>("/api/academy/skill-tree/layout", {
+    method: "PATCH",
+    body: JSON.stringify({ positions }),
+  })
+}
+
+export async function resetSkillTreeToDefaults(
+  mode: "MERGE_MISSING" | "REPLACE_ALL" = "MERGE_MISSING",
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    "/api/academy/skill-tree/reset-defaults",
+    {
+      method: "POST",
+      body: JSON.stringify({ mode }),
     },
   )
 }

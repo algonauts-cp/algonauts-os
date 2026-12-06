@@ -1083,14 +1083,15 @@ vi.mock("../lib/prisma.js", () => ({
           },
         ),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-          const id = `snode-${testState.skillNodes.length + 1}`
+          const id = `snode-${testState.skillNodes.length + 1}-${Math.random().toString(36).slice(2, 6)}`
           const created = {
             id,
             slug: String(data["slug"]),
             title: String(data["title"]),
             category: String(data["category"] ?? "FOUNDATIONS"),
-            summary: String(data["summary"] ?? ""),
-            guideMarkdown: String(data["guideMarkdown"] ?? ""),
+            summary: (data["summary"] as string | null | undefined) ?? null,
+            guideMarkdown:
+              (data["guideMarkdown"] as string | null | undefined) ?? null,
             tier: Number(data["tier"] ?? 0),
             posX: Number(data["posX"] ?? 0),
             posY: Number(data["posY"] ?? 0),
@@ -1108,7 +1109,7 @@ vi.mock("../lib/prisma.js", () => ({
           if (nested?.create) {
             for (const prob of nested.create) {
               testState.skillNodeProblems.push({
-                id: `sprob-${testState.skillNodeProblems.length + 1}`,
+                id: `sprob-${testState.skillNodeProblems.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
                 nodeId: id,
                 title: String(prob["title"]),
                 platform: String(prob["platform"]),
@@ -1123,9 +1124,89 @@ vi.mock("../lib/prisma.js", () => ({
           }
           return created
         }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.skillNodes.findIndex(
+              (n) => n["id"] === where.id,
+            )
+            if (idx < 0) return null
+            testState.skillNodes[idx] = {
+              ...testState.skillNodes[idx],
+              ...data,
+              updatedAt: new Date(),
+            }
+            return testState.skillNodes[idx]
+          },
+        ),
+        delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const removedProbIds = new Set(
+            testState.skillNodeProblems
+              .filter((p) => p["nodeId"] === where.id)
+              .map((p) => String(p["id"])),
+          )
+          testState.skillNodes = testState.skillNodes.filter(
+            (n) => n["id"] !== where.id,
+          )
+          testState.skillEdges = testState.skillEdges.filter(
+            (e) =>
+              e["fromNodeId"] !== where.id && e["toNodeId"] !== where.id,
+          )
+          testState.skillNodeProblems = testState.skillNodeProblems.filter(
+            (p) => p["nodeId"] !== where.id,
+          )
+          testState.skillNodeProgresses = testState.skillNodeProgresses.filter(
+            (p) => p["nodeId"] !== where.id,
+          )
+          testState.skillProblemCompletions =
+            testState.skillProblemCompletions.filter(
+              (c) => !removedProbIds.has(String(c["problemId"])),
+            )
+          return { id: where.id }
+        }),
+        deleteMany: vi.fn(async () => {
+          const count = testState.skillNodes.length
+          testState.skillNodes = []
+          testState.skillEdges = []
+          testState.skillNodeProblems = []
+          testState.skillNodeProgresses = []
+          testState.skillProblemCompletions = []
+          return { count }
+        }),
       },
       skillEdge: {
         findMany: vi.fn(async () => testState.skillEdges),
+        findUnique: vi.fn(
+          async ({ where }: { where: { id: string } }) =>
+            testState.skillEdges.find((e) => e["id"] === where.id) ?? null,
+        ),
+        create: vi.fn(
+          async ({
+            data,
+          }: {
+            data: { fromNodeId: string; toNodeId: string }
+          }) => {
+            const created = {
+              id: `sedge-${testState.skillEdges.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+              fromNodeId: data.fromNodeId,
+              toNodeId: data.toNodeId,
+              createdAt: new Date(),
+            }
+            testState.skillEdges.push(created)
+            return created
+          },
+        ),
+        delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+          testState.skillEdges = testState.skillEdges.filter(
+            (e) => e["id"] !== where.id,
+          )
+          return { id: where.id }
+        }),
         createMany: vi.fn(
           async ({
             data,
@@ -1140,7 +1221,7 @@ vi.mock("../lib/prisma.js", () => ({
               )
               if (!dup) {
                 testState.skillEdges.push({
-                  id: `sedge-${testState.skillEdges.length + 1}`,
+                  id: `sedge-${testState.skillEdges.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
                   fromNodeId: row.fromNodeId,
                   toNodeId: row.toNodeId,
                   createdAt: new Date(),
@@ -1171,6 +1252,64 @@ vi.mock("../lib/prisma.js", () => ({
                   }
                 : null,
             }
+          },
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `sprob-${testState.skillNodeProblems.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+            nodeId: String(data["nodeId"]),
+            title: String(data["title"]),
+            platform: String(data["platform"]),
+            externalId: String(data["externalId"]),
+            url: String(data["url"]),
+            difficulty: (data["difficulty"] as string | null) ?? null,
+            required: data["required"] !== false,
+            sortOrder: Number(data["sortOrder"] ?? 0),
+            createdAt: new Date(),
+          }
+          testState.skillNodeProblems.push(created)
+          return created
+        }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.skillNodeProblems.findIndex(
+              (p) => p["id"] === where.id,
+            )
+            if (idx < 0) return null
+            testState.skillNodeProblems[idx] = {
+              ...testState.skillNodeProblems[idx],
+              ...data,
+            }
+            return testState.skillNodeProblems[idx]
+          },
+        ),
+        deleteMany: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { nodeId: string; id?: { notIn?: string[] } }
+          }) => {
+            const keep = where.id?.notIn ? new Set(where.id.notIn) : null
+            const removedIds = new Set<string>()
+            testState.skillNodeProblems = testState.skillNodeProblems.filter(
+              (p) => {
+                if (p["nodeId"] !== where.nodeId) return true
+                if (keep && keep.has(String(p["id"]))) return true
+                removedIds.add(String(p["id"]))
+                return false
+              },
+            )
+            testState.skillProblemCompletions =
+              testState.skillProblemCompletions.filter(
+                (c) => !removedIds.has(String(c["problemId"])),
+              )
+            return { count: removedIds.size }
           },
         ),
       },
@@ -3425,5 +3564,270 @@ describe("Workspace RBAC & Hardening", () => {
     const segTree = nodes.find((n) => n["slug"] === "segment-trees")
     expect(segTree).toBeTruthy()
     expect(segTree?.["status"]).toBe(SkillNodeProgressStatus.LOCKED)
+  })
+
+  it("supports curriculum editor RBAC, cycle rejection, problem completion preservation, layout, reset, and AI autofill", async () => {
+    const member = makeUser({
+      id: "member-editor-check",
+      email: "member-check@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: "member_cf",
+    })
+    const curriculumLead = makeUser({
+      id: "lead-curriculum-1",
+      email: "curriculum@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["academy:manage_curriculum"],
+    })
+    testState.sessions.set("tok-plain-member", member)
+    testState.sessions.set("tok-curriculum-lead", curriculumLead)
+
+    testState.skillNodes.push(
+      {
+        id: "node-a",
+        slug: "node-a",
+        title: "Root A",
+        category: "Foundations",
+        summary: "Root",
+        guideMarkdown: "Root",
+        tier: 1,
+        posX: 40,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "node-b",
+        slug: "node-b",
+        title: "Middle B",
+        category: "Core Techniques",
+        summary: "Middle",
+        guideMarkdown: "Middle",
+        tier: 2,
+        posX: 340,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    )
+    testState.skillNodeProblems.push({
+      id: "prob-b-cses",
+      nodeId: "node-b",
+      title: "Sum of Two Values",
+      platform: SkillProblemPlatform.CSES,
+      externalId: "1640",
+      url: "https://cses.fi/problemset/task/1640",
+      difficulty: "Standard",
+      required: true,
+      sortOrder: 0,
+      createdAt: new Date(),
+    })
+
+    // 1. Plain MEMBER blocked from curriculum mutation endpoints
+    const memberCreate = await apiRequest("/api/academy/skill-tree/nodes", {
+      method: "POST",
+      token: "tok-plain-member",
+      body: { title: "Unauthorized Topic" },
+    })
+    expect(memberCreate.status).toBe(403)
+
+    const memberEdge = await apiRequest("/api/academy/skill-tree/edges", {
+      method: "POST",
+      token: "tok-plain-member",
+      body: { fromNodeId: "node-a", toNodeId: "node-b" },
+    })
+    expect(memberEdge.status).toBe(403)
+
+    // 2. Member solves prob-b-cses before adding an edge/problem edit
+    const solveB = await apiRequest(
+      "/api/academy/skill-tree/problems/prob-b-cses/toggle",
+      {
+        method: "POST",
+        token: "tok-plain-member",
+        body: { completed: true },
+      },
+    )
+    expect(solveB.status).toBe(200)
+
+    // 3. Lead creates Node C depending on Node B (with auto-derived CF URL) & connects A -> B
+    const connectAB = await apiRequest("/api/academy/skill-tree/edges", {
+      method: "POST",
+      token: "tok-curriculum-lead",
+      body: { fromNodeId: "node-a", toNodeId: "node-b" },
+    })
+    expect(connectAB.status).toBe(201)
+
+    const dupAB = await apiRequest("/api/academy/skill-tree/edges", {
+      method: "POST",
+      token: "tok-curriculum-lead",
+      body: { fromNodeId: "node-a", toNodeId: "node-b" },
+    })
+    expect(dupAB.status).toBe(409)
+
+    const createC = await apiRequest("/api/academy/skill-tree/nodes", {
+      method: "POST",
+      token: "tok-curriculum-lead",
+      body: {
+        title: "Monotonic Stack",
+        category: "Linear Structures",
+        tier: 3,
+        posX: 640,
+        posY: 100,
+        isPublished: false,
+        prerequisiteIds: ["node-b"],
+        problems: [
+          {
+            title: "Odd One Out",
+            platform: SkillProblemPlatform.CODEFORCES,
+            externalId: "1915a",
+            required: true,
+          },
+        ],
+      },
+    })
+    expect(createC.status).toBe(201)
+    const leadNodes = createC.data?.["nodes"] as Array<Record<string, unknown>>
+    const nodeC = leadNodes.find((n) => n["slug"] === "monotonic-stack")
+    expect(nodeC).toBeTruthy()
+    const nodeCId = String(nodeC?.["id"])
+    const cProblems = nodeC?.["problems"] as Array<Record<string, unknown>>
+    expect(cProblems[0]?.["externalId"]).toBe("1915A")
+    expect(cProblems[0]?.["url"]).toBe(
+      "https://codeforces.com/problemset/problem/1915/A",
+    )
+
+    // Unpublished node hidden from plain member, visible to curriculum lead
+    const memberView = await apiRequest("/api/academy/skill-tree", {
+      token: "tok-plain-member",
+    })
+    const memberNodes = memberView.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(memberNodes.some((n) => n["id"] === nodeCId)).toBe(false)
+
+    // 4. Rejects 3-node cycle C -> A (since A -> B -> C exists) and self-loop
+    const cycleRes = await apiRequest("/api/academy/skill-tree/edges", {
+      method: "POST",
+      token: "tok-curriculum-lead",
+      body: { fromNodeId: nodeCId, toNodeId: "node-a" },
+    })
+    expect(cycleRes.status).toBe(400)
+
+    const selfCycleRes = await apiRequest("/api/academy/skill-tree/edges", {
+      method: "POST",
+      token: "tok-curriculum-lead",
+      body: { fromNodeId: "node-a", toNodeId: "node-a" },
+    })
+    expect(selfCycleRes.status).toBe(400)
+
+    // 5. Updating Node B preserves existing completion for retained prob-b-cses
+    const updateB = await apiRequest(
+      "/api/academy/skill-tree/nodes/node-b",
+      {
+        method: "PATCH",
+        token: "tok-curriculum-lead",
+        body: {
+          title: "Middle B Revised",
+          isPublished: true,
+          problems: [
+            {
+              id: "prob-b-cses",
+              title: "Sum of Two Values",
+              platform: SkillProblemPlatform.CSES,
+              externalId: "1640",
+              required: true,
+            },
+            {
+              title: "Two Sum",
+              platform: SkillProblemPlatform.LEETCODE,
+              externalId: "two-sum",
+              required: false,
+            },
+          ],
+        },
+      },
+    )
+    expect(updateB.status).toBe(200)
+    expect(testState.skillProblemCompletions).toHaveLength(1)
+    expect(testState.skillProblemCompletions[0]?.["problemId"]).toBe(
+      "prob-b-cses",
+    )
+
+    // 6. Save batch layout & delete edge & delete Node A
+    const layoutRes = await apiRequest("/api/academy/skill-tree/layout", {
+      method: "PATCH",
+      token: "tok-curriculum-lead",
+      body: {
+        positions: [
+          { nodeId: "node-b", posX: 120, posY: 220, tier: 1 },
+          { nodeId: nodeCId, posX: 420, posY: 220, tier: 2 },
+        ],
+      },
+    })
+    expect(layoutRes.status).toBe(200)
+    const abEdge = testState.skillEdges.find(
+      (e) => e["fromNodeId"] === "node-a" && e["toNodeId"] === "node-b",
+    )
+    expect(abEdge).toBeTruthy()
+
+    const delEdgeRes = await apiRequest(
+      `/api/academy/skill-tree/edges/${String(abEdge?.["id"])}`,
+      {
+        method: "DELETE",
+        token: "tok-curriculum-lead",
+      },
+    )
+    expect(delEdgeRes.status).toBe(200)
+
+    const delNodeRes = await apiRequest(
+      "/api/academy/skill-tree/nodes/node-a",
+      {
+        method: "DELETE",
+        token: "tok-curriculum-lead",
+      },
+    )
+    expect(delNodeRes.status).toBe(200)
+    expect(
+      testState.skillNodes.some((n) => n["id"] === "node-a"),
+    ).toBe(false)
+
+    // 7. Reset-defaults MERGE_MISSING restores seed topics without wiping custom nodes
+    const mergeReset = await apiRequest(
+      "/api/academy/skill-tree/reset-defaults",
+      {
+        method: "POST",
+        token: "tok-curriculum-lead",
+        body: { mode: "MERGE_MISSING" },
+      },
+    )
+    expect(mergeReset.status).toBe(200)
+    const mergedNodes = mergeReset.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(mergedNodes.some((n) => n["id"] === nodeCId)).toBe(true)
+    expect(mergedNodes.some((n) => n["slug"] === "segment-trees")).toBe(true)
+
+    // 8. AI Autofill for skill_node extracts problem codes and returns valid structure
+    const aiRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-curriculum-lead",
+      body: {
+        formKey: "skill_node",
+        prompt: "Digit DP with CF 1352A and prefix invariants",
+        preferLocalOnly: true,
+      },
+    })
+    expect(aiRes.status).toBe(200)
+    const aiFields = aiRes.data?.["fields"] as Record<string, unknown>
+    expect(aiFields["category"]).toBe("Dynamic Programming")
+    expect(Array.isArray(aiFields["problems"])).toBe(true)
+    const aiProbs = aiFields["problems"] as Array<Record<string, unknown>>
+    expect(aiProbs.some((p) => p["externalId"] === "1352A")).toBe(true)
   })
 })
