@@ -417,7 +417,10 @@ export async function getAcademySkillTree(actor: AuthUser) {
       effective = SkillNodeProgressStatus.LOCKED
     } else if (problemsSatisfied) {
       effective = SkillNodeProgressStatus.COMPLETED
-    } else if (solvedProblemsCount > 0) {
+    } else if (
+      solvedProblemsCount > 0 ||
+      stored?.status === SkillNodeProgressStatus.IN_PROGRESS
+    ) {
       effective = SkillNodeProgressStatus.IN_PROGRESS
     } else {
       effective = SkillNodeProgressStatus.UNLOCKED
@@ -623,7 +626,7 @@ async function recomputeStoredNodeProgress(params: {
 
   const nextStatus = satisfied
     ? SkillNodeProgressStatus.COMPLETED
-    : solvedCount > 0
+    : solvedCount > 0 || existing?.status === SkillNodeProgressStatus.IN_PROGRESS
       ? SkillNodeProgressStatus.IN_PROGRESS
       : SkillNodeProgressStatus.UNLOCKED
 
@@ -645,6 +648,65 @@ async function recomputeStoredNodeProgress(params: {
       completedAt: satisfied ? (existing?.completedAt ?? new Date()) : null,
     },
   })
+}
+
+/** Pin an unlocked frontier topic into the member's Active Learning queue (IN_PROGRESS). */
+export async function unlockSkillNode(params: {
+  actor: AuthUser
+  nodeId: string
+}) {
+  const tree = await getAcademySkillTree(params.actor)
+  const nodeState = tree.nodes.find((n) => n.id === params.nodeId)
+  if (!nodeState) {
+    throw new HttpError(404, "Skill tree topic node not found.")
+  }
+  if (nodeState.status === SkillNodeProgressStatus.LOCKED) {
+    throw new HttpError(
+      409,
+      `Unlock "${nodeState.title}" by mastering prerequisite topics first.`,
+    )
+  }
+  if (
+    nodeState.status === SkillNodeProgressStatus.IN_PROGRESS ||
+    nodeState.status === SkillNodeProgressStatus.COMPLETED ||
+    nodeState.status === SkillNodeProgressStatus.SKIPPED_BY_TEST
+  ) {
+    return tree
+  }
+
+  const prisma = requirePrismaClient()
+  await prisma.$transaction(async (tx) => {
+    await tx.memberSkillNodeProgress.upsert({
+      where: {
+        userId_nodeId: {
+          userId: params.actor.id,
+          nodeId: nodeState.id,
+        },
+      },
+      create: {
+        userId: params.actor.id,
+        nodeId: nodeState.id,
+        status: SkillNodeProgressStatus.IN_PROGRESS,
+      },
+      update: {
+        status: SkillNodeProgressStatus.IN_PROGRESS,
+      },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "SKILL_NODE_UNLOCKED",
+        metadata: {
+          nodeId: nodeState.id,
+          slug: nodeState.slug,
+          title: nodeState.title,
+        },
+      },
+    })
+  })
+
+  return getAcademySkillTree(params.actor)
 }
 
 export async function toggleSkillProblemCompletion(params: {

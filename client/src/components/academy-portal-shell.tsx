@@ -1,0 +1,486 @@
+import { useEffect, useMemo, useState } from "react"
+import {
+  ArrowLeft,
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Trophy,
+  X,
+  Zap,
+} from "lucide-react"
+import { AcademySkillTreeView } from "@/components/academy-skill-tree"
+import { AcademyView } from "@/components/academy-view"
+import { AlgonautsLogo } from "@/components/algonauts-logo"
+import { ThemeToggle } from "@/components/theme-toggle"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  type AcademySkillTreeResponse,
+  ApiError,
+  type AuthUser,
+  getAcademySkillTree,
+} from "@/lib/api"
+import { getInitials } from "@/lib/roles"
+
+type AcademyPortalTab = "skill-tree" | "contests" | "leaderboard" | "insights"
+
+export function AcademyPortalShell({
+  user,
+  onExitPortal,
+  onLogout,
+}: {
+  user: AuthUser
+  onExitPortal: () => void
+  onLogout: () => Promise<void>
+}) {
+  const [activeTab, setActiveTab] = useState<AcademyPortalTab>("skill-tree")
+  const [studyNodeId, setStudyNodeId] = useState<string | null>(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [masteredOpen, setMasteredOpen] = useState(false)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
+
+  const [skillTree, setSkillTree] = useState<AcademySkillTreeResponse | null>(
+    null,
+  )
+  const [treeLoading, setTreeLoading] = useState(true)
+  const [treeError, setTreeError] = useState<string | null>(null)
+  const [reloadSeq, setReloadSeq] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getAcademySkillTree(controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setSkillTree(res)
+        setTreeLoading(false)
+        setTreeError(null)
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setTreeError(
+            err instanceof ApiError
+              ? err.message
+              : "Could not load Academy Skill Tree.",
+          )
+          setTreeLoading(false)
+        }
+      })
+    return () => controller.abort()
+  }, [reloadSeq])
+
+  const activeLearningNodes = useMemo(
+    () =>
+      (skillTree?.nodes ?? []).filter((n) => n.status === "IN_PROGRESS"),
+    [skillTree?.nodes],
+  )
+
+  const masteredNodes = useMemo(
+    () =>
+      (skillTree?.nodes ?? []).filter(
+        (n) => n.status === "COMPLETED" || n.status === "SKIPPED_BY_TEST",
+      ),
+    [skillTree?.nodes],
+  )
+
+  const activeStudyTitle = useMemo(() => {
+    if (!studyNodeId || !skillTree) return null
+    return skillTree.nodes.find((n) => n.id === studyNodeId)?.title ?? null
+  }, [studyNodeId, skillTree])
+
+  const handleSignOut = async () => {
+    setIsLoggingOut(true)
+    try {
+      await onLogout()
+    } finally {
+      setIsLoggingOut(false)
+    }
+  }
+
+  const navItems: Array<{
+    id: AcademyPortalTab
+    label: string
+    icon: typeof Network
+  }> = [
+    { id: "skill-tree", label: "Skill Tree Map", icon: Network },
+    { id: "contests", label: "Contests & Arena", icon: Trophy },
+    { id: "leaderboard", label: "Leaderboard", icon: BarChart3 },
+    { id: "insights", label: "Growth Insights", icon: Zap },
+  ]
+
+  const renderSidebarContent = ({
+    collapsed,
+    showMobileClose = false,
+  }: {
+    collapsed: boolean
+    showMobileClose?: boolean
+  }) => (
+    <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          className={`flex h-14 shrink-0 items-center border-b border-sidebar-border px-3 ${
+            collapsed ? "justify-center" : "justify-between"
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <AlgonautsLogo size="sm" />
+            {!collapsed && (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold tracking-tight">
+                  Academy
+                </p>
+                <p className="truncate font-mono text-[10px] text-muted-foreground">
+                  PROGRESSION PORTAL
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              aria-label={
+                sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+              }
+              className="hidden md:inline-flex"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="size-4" />
+              ) : (
+                <PanelLeftClose className="size-4" />
+              )}
+            </Button>
+
+            {showMobileClose && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setMobileMenuOpen(false)}
+                className="md:hidden"
+              >
+                <X className="size-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="border-b border-sidebar-border/70 p-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onExitPortal}
+            title="Back to Algonauts Club OS"
+            className={`w-full gap-1.5 text-xs ${collapsed ? "px-0" : "justify-start"}`}
+          >
+            <ArrowLeft className="size-3.5 shrink-0" />
+            {!collapsed && <span>Back to Club OS</span>}
+          </Button>
+        </div>
+
+        <nav className="flex-1 space-y-5 overflow-y-auto p-3">
+          {/* Portal Navigation */}
+          <div className="space-y-1">
+            {!collapsed && (
+              <p className="px-2 pb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                Explore
+              </p>
+            )}
+            {navItems.map((item) => {
+              const Icon = item.icon
+              const isActive =
+                activeTab === item.id &&
+                (item.id !== "skill-tree" || studyNodeId === null)
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={collapsed ? item.label : undefined}
+                  onClick={() => {
+                    setActiveTab(item.id)
+                    if (item.id === "skill-tree") setStudyNodeId(null)
+                    setMobileMenuOpen(false)
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                    isActive
+                      ? "bg-foreground text-background"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  } ${collapsed ? "justify-center px-0" : ""}`}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Active Learning Sidebar Deck (Unlocked Nodes) */}
+          {!collapsed && (
+            <div className="space-y-2 border-t border-sidebar-border/70 pt-3">
+              <div className="flex items-center justify-between px-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Active Learning
+                </span>
+                <Badge
+                  variant={activeLearningNodes.length > 0 ? "indigo" : "outline"}
+                  className="font-mono text-[9px]"
+                >
+                  {activeLearningNodes.length}
+                </Badge>
+              </div>
+
+              {activeLearningNodes.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border/80 bg-muted/15 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                  Click any glowing node on the Skill Map and hit{" "}
+                  <strong className="text-foreground">Unlock Topic</strong> to
+                  pin it here.
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {activeLearningNodes.map((node) => {
+                    const isStudying =
+                      activeTab === "skill-tree" && studyNodeId === node.id
+                    const target = Math.max(
+                      1,
+                      node.requiredTarget || node.problems.length,
+                    )
+                    return (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("skill-tree")
+                          setStudyNodeId(node.id)
+                          setMobileMenuOpen(false)
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                          isStudying
+                            ? "border-indigo-500/60 bg-indigo-500/15 text-foreground"
+                            : "border-transparent bg-muted/20 text-foreground/90 hover:border-border hover:bg-muted/40"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <BookOpen className="size-3.5 shrink-0 text-indigo-400" />
+                          <span className="truncate font-medium">
+                            {node.title}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          {node.solvedCount}/{target}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Collapsible Mastered Vault */}
+          {!collapsed && masteredNodes.length > 0 && (
+            <div className="space-y-1.5 border-t border-sidebar-border/70 pt-3">
+              <button
+                type="button"
+                onClick={() => setMasteredOpen((v) => !v)}
+                className="flex w-full items-center justify-between px-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground hover:text-foreground"
+              >
+                <span>Mastered ({masteredNodes.length})</span>
+                {masteredOpen ? (
+                  <ChevronDown className="size-3.5" />
+                ) : (
+                  <ChevronRight className="size-3.5" />
+                )}
+              </button>
+
+              {masteredOpen && (
+                <div className="space-y-1">
+                  {masteredNodes.map((node) => {
+                    const isStudying =
+                      activeTab === "skill-tree" && studyNodeId === node.id
+                    return (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("skill-tree")
+                          setStudyNodeId(node.id)
+                          setMobileMenuOpen(false)
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                          isStudying
+                            ? "bg-emerald-500/15 text-foreground"
+                            : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                        }`}
+                      >
+                        {node.status === "SKIPPED_BY_TEST" ? (
+                          <Zap className="size-3 shrink-0 text-amber-400" />
+                        ) : (
+                          <CheckCircle2 className="size-3 shrink-0 text-emerald-500" />
+                        )}
+                        <span className="truncate">{node.title}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </nav>
+      </div>
+
+      {/* Player Card Footer */}
+      <div className="shrink-0 space-y-2 border-t border-sidebar-border p-3">
+        <div
+          className={`flex items-center gap-2.5 rounded-lg border border-sidebar-border/80 bg-card/60 p-2 ${
+            collapsed ? "justify-center" : ""
+          }`}
+        >
+          {user.avatarUrl ? (
+            <img
+              src={user.avatarUrl}
+              alt={user.name}
+              referrerPolicy="no-referrer"
+              className="size-8 shrink-0 rounded-full border border-border object-cover"
+            />
+          ) : (
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium">
+              {getInitials(user.name)}
+            </div>
+          )}
+
+          {!collapsed && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium">{user.name}</p>
+              <p className="truncate font-mono text-[10px] text-muted-foreground">
+                {user.cfHandle ? `CF: ${user.cfHandle}` : "Link CF in OS Profile"}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isLoggingOut}
+          onClick={() => void handleSignOut()}
+          className={`w-full gap-1.5 font-mono text-xs ${collapsed ? "px-0" : ""}`}
+        >
+          <LogOut className="size-3.5 shrink-0" />
+          {!collapsed && (
+            <span>{isLoggingOut ? "Signing out..." : "Sign out"}</span>
+          )}
+        </Button>
+      </div>
+    </div>
+  )
+
+  const headerSubtitle =
+    activeTab === "skill-tree"
+      ? activeStudyTitle ?? "Skill Tree Map"
+      : navItems.find((i) => i.id === activeTab)?.label ?? "Academy"
+
+  return (
+    <div className="flex min-h-screen bg-background text-foreground">
+      <aside
+        className={`hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 md:block ${
+          sidebarCollapsed ? "w-16" : "w-64"
+        }`}
+      >
+        <div className="sticky top-0 h-screen">
+          {renderSidebarContent({ collapsed: sidebarCollapsed })}
+        </div>
+      </aside>
+
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-50 w-64 border-r border-sidebar-border bg-sidebar">
+            {renderSidebarContent({
+              collapsed: false,
+              showMobileClose: true,
+            })}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
+          <div className="flex h-14 items-center justify-between gap-3 px-4 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open Academy navigation menu"
+                className="md:hidden"
+              >
+                <Menu className="size-4" />
+              </Button>
+              <span className="truncate font-mono text-xs text-muted-foreground">
+                Algonauts Academy
+              </span>
+              <span className="text-border">/</span>
+              <span className="truncate text-sm font-medium">
+                {headerSubtitle}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onExitPortal}
+                className="hidden h-8 gap-1.5 px-2.5 text-xs sm:inline-flex"
+              >
+                <ArrowLeft className="size-3.5" />
+                <span>Club OS</span>
+              </Button>
+              <ThemeToggle />
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 px-4 py-4 sm:px-5 sm:py-5">
+          {activeTab === "skill-tree" ? (
+            <AcademySkillTreeView
+              externalTree={skillTree}
+              externalLoading={treeLoading}
+              externalError={treeError}
+              onExternalTreeChange={setSkillTree}
+              onExternalReload={() => {
+                setTreeLoading(skillTree === null)
+                setTreeError(null)
+                setReloadSeq((s) => s + 1)
+              }}
+              activeStudyNodeId={studyNodeId}
+              onActiveStudyNodeChange={setStudyNodeId}
+            />
+          ) : (
+            <AcademyView
+              actor={user}
+              controlledSubTab={activeTab}
+              portalMode
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}

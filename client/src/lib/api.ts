@@ -4634,6 +4634,17 @@ export async function verifySkillNodeProblems(
   )
 }
 
+export async function unlockSkillNode(
+  nodeId: string,
+): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}/unlock`,
+    {
+      method: "POST",
+    },
+  )
+}
+
 export interface SkillProblemDraftInput {
   id?: string
   title: string
