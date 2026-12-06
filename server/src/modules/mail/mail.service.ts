@@ -771,8 +771,11 @@ export async function updateMailSettings(params: {
   return getMailWorkspace(params.actor)
 }
 
-export function startGmailOAuth(actor: AuthUser) {
-  if (!actor.isAdmin) {
+export function startGmailOAuth(params: {
+  actor: AuthUser
+  sessionId: string
+}) {
+  if (!params.actor.isAdmin) {
     throw new HttpError(
       403,
       "Only club administrators can connect the club Gmail account.",
@@ -780,7 +783,8 @@ export function startGmailOAuth(actor: AuthUser) {
   }
   return {
     authUrl: createSignedGoogleOAuthUrl({
-      actorUserId: actor.id,
+      actorUserId: params.actor.id,
+      sessionId: params.sessionId,
       purpose: "google_gmail_oauth",
       redirectUri: getGmailOAuthRedirectUri(),
       scopes: GMAIL_OAUTH_SCOPES,
@@ -793,13 +797,18 @@ export function startGmailOAuth(actor: AuthUser) {
 export async function completeGmailOAuth(params: {
   code: string
   state: string
+  sessionId: string | null | undefined
 }): Promise<{ accountEmail: string }> {
-  const verified = verifySignedGoogleOAuthState(
-    params.state,
-    "google_gmail_oauth",
-  )
+  const verified = await verifySignedGoogleOAuthState({
+    token: params.state,
+    expectedPurpose: "google_gmail_oauth",
+    currentSessionId: params.sessionId,
+  })
   if (!verified) {
-    throw new HttpError(400, "Invalid or expired Gmail OAuth state token.")
+    throw new HttpError(
+      400,
+      "Invalid, expired, or session-mismatched Gmail OAuth state token.",
+    )
   }
 
   const prisma = requirePrismaClient()

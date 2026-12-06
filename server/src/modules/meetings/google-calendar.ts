@@ -54,9 +54,13 @@ export function getGoogleOAuthRedirectUri(): string {
   return `${env.CLIENT_ORIGIN.replace(/\/+$/, "")}/api/meetings/google/callback`
 }
 
-export function createGoogleCalendarAuthUrl(actorUserId: string): string {
+export function createGoogleCalendarAuthUrl(params: {
+  actorUserId: string
+  sessionId: string
+}): string {
   return createSignedGoogleOAuthUrl({
-    actorUserId,
+    actorUserId: params.actorUserId,
+    sessionId: params.sessionId,
     purpose: "google_calendar_oauth",
     redirectUri: getGoogleOAuthRedirectUri(),
     scopes: CALENDAR_OAUTH_SCOPES,
@@ -64,10 +68,15 @@ export function createGoogleCalendarAuthUrl(actorUserId: string): string {
   })
 }
 
-export function verifyGoogleCalendarOAuthState(
-  token: string,
-): { actorUserId: string } | null {
-  return verifySignedGoogleOAuthState(token, "google_calendar_oauth")
+export async function verifyGoogleCalendarOAuthState(params: {
+  token: string
+  currentSessionId: string | null | undefined
+}): Promise<{ actorUserId: string } | null> {
+  return verifySignedGoogleOAuthState({
+    token: params.token,
+    expectedPurpose: "google_calendar_oauth",
+    currentSessionId: params.currentSessionId,
+  })
 }
 
 export async function exchangeGoogleCalendarAuthCode(code: string) {

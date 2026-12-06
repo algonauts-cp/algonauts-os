@@ -189,8 +189,10 @@ function PublicFormRenderer({
               <strong>
                 #{submitted.waitlistPosition ?? 1} on the waitlist
               </strong>
-              . Your Event Check-In QR Pass will be generated and emailed to you
-              automatically if an organizer promotes your registration.
+              .{" "}
+              {data.viewer
+                ? "Your Event Check-In QR Pass will be generated and emailed to your account automatically if an organizer promotes your registration."
+                : "If an organizer promotes your registration, sign in with your Algonauts account or contact an organizer at the check-in desk for your QR Pass."}
             </div>
           )}
 
@@ -240,6 +242,12 @@ function PublicFormRenderer({
                     size={156}
                   />
                 </div>
+              )}
+
+              {!data.viewer && (
+                <p className="text-[11px] text-muted-foreground text-center">
+                  Save or screenshot this QR pass now for check-in at the desk.
+                </p>
               )}
             </div>
           )}

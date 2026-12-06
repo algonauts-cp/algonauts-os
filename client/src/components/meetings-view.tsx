@@ -1495,7 +1495,7 @@ export function MeetingsView({
               <div className="space-y-2 rounded-lg border border-border p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">
-                    Cron Webhook Secret
+                    Scheduled Reminder Worker
                   </span>
                   <Badge
                     variant={
@@ -1504,23 +1504,20 @@ export function MeetingsView({
                     className="font-mono text-[10px]"
                   >
                     {googleStatus?.cronConfigured
-                      ? "CRON_SECRET active"
-                      : "Optional CRON_SECRET unset"}
+                      ? "Scheduler configured"
+                      : "Manual dispatch only"}
                   </Badge>
                 </div>
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  POST /api/meetings/reminders/dispatch with header
-                  Authorization: Bearer &lt;CRON_SECRET&gt;
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  {googleStatus?.cronConfigured
+                    ? "Background reminder dispatches run automatically on schedule for upcoming meetings."
+                    : "Automated scheduling is not enabled yet. Trigger due Slack reminders manually below."}
                 </p>
               </div>
 
               <p className="text-muted-foreground leading-relaxed">
-                On the $0 Render Free setup, point a scheduled ping (for example
-                cron-job.org every 15 minutes during daytime hours) to{" "}
-                <span className="font-mono text-foreground">
-                  /api/meetings/reminders/dispatch
-                </span>{" "}
-                or trigger a manual check below.
+                Reminders cover meetings starting within 24 hours or 1 hour and
+                post only once per window to each linked Slack channel.
               </p>
 
               <Button
