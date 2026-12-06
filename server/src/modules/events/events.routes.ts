@@ -27,6 +27,7 @@ import {
   createEventSchema,
   deleteEvent,
   deleteEventRoom,
+  getMemberEventsPortal,
   listEventCandidates,
   listEvents,
   removeEventRosterMember,
@@ -43,6 +44,16 @@ import {
 export const eventsRouter = Router()
 
 eventsRouter.use(requireAuth)
+
+eventsRouter.get("/portal", async (req: Request, res: Response, next) => {
+  try {
+    const data = await getMemberEventsPortal(req.authUser!)
+    res.json(data)
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
 eventsRouter.use(
   requireAnyPermission(
     WORKSPACE_PERMISSIONS.events,

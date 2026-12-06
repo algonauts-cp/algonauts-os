@@ -1,7 +1,11 @@
 import type http from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { BaseRole, EventLogisticsStatus } from "../generated/prisma/client.js"
+import {
+  BaseRole,
+  EventLogisticsStatus,
+  FormSubmissionStatus,
+} from "../generated/prisma/client.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
   actorCanAccessWorkspace,
@@ -98,6 +102,10 @@ const testState = vi.hoisted(() => ({
     googleCalendarEventId: string | null
     googleCalendarId: string | null
   }>,
+  portalEvents: [] as Array<Record<string, unknown>>,
+  portalCheckins: [] as Array<Record<string, unknown>>,
+  forms: [] as Array<Record<string, unknown>>,
+  formSubmissions: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -292,6 +300,7 @@ vi.mock("../lib/prisma.js", () => ({
       },
       mailDispatchLog: {
         findMany: vi.fn(async () => []),
+        create: vi.fn(async () => ({ id: "mlog-1" })),
       },
       department: {
         findMany: vi.fn(async () => []),
@@ -363,7 +372,211 @@ vi.mock("../lib/prisma.js", () => ({
         findMany: vi.fn(async () => []),
       },
       clubForm: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(async () => testState.forms),
+        findUnique: vi.fn(
+          async ({
+            where,
+            include,
+          }: {
+            where: { id?: string; slug?: string }
+            include?: { submissions?: unknown }
+          }) => {
+            const found = testState.forms.find(
+              (f) =>
+                (where.id && f["id"] === where.id) ||
+                (where.slug && f["slug"] === where.slug),
+            )
+            if (!found) return null
+            if (!include?.submissions) return found
+            const subs = testState.formSubmissions
+              .filter((s) => s["formId"] === found["id"])
+              .sort(
+                (a, b) =>
+                  (b["createdAt"] as Date).getTime() -
+                  (a["createdAt"] as Date).getTime(),
+              )
+            return { ...found, submissions: subs }
+          },
+        ),
+      },
+      clubFormSubmission: {
+        findMany: vi.fn(
+          async (args?: {
+            where?: {
+              formId?: string | { in?: string[] }
+              status?: string
+              OR?: Array<{ submittedByUserId?: string; submitterEmail?: string }>
+            }
+          }) => {
+            return testState.formSubmissions.filter((sub) => {
+              const w = args?.where
+              if (!w) return true
+              if (w.status && sub["status"] !== w.status) return false
+              if (typeof w.formId === "string" && sub["formId"] !== w.formId) {
+                return false
+              }
+              if (
+                w.formId &&
+                typeof w.formId === "object" &&
+                w.formId.in &&
+                !w.formId.in.includes(String(sub["formId"]))
+              ) {
+                return false
+              }
+              if (w.OR) {
+                const matchOr = w.OR.some(
+                  (clause) =>
+                    (clause.submittedByUserId &&
+                      sub["submittedByUserId"] === clause.submittedByUserId) ||
+                    (clause.submitterEmail &&
+                      sub["submitterEmail"] === clause.submitterEmail),
+                )
+                if (!matchOr) return false
+              }
+              return true
+            })
+          },
+        ),
+        findFirst: vi.fn(
+          async (args?: {
+            where?: { id?: string; formId?: string; submitterEmail?: string }
+          }) => {
+            const w = args?.where
+            return (
+              testState.formSubmissions.find(
+                (sub) =>
+                  (!w?.id || sub["id"] === w.id) &&
+                  (!w?.formId || sub["formId"] === w.formId) &&
+                  (!w?.submitterEmail ||
+                    sub["submitterEmail"] === w.submitterEmail),
+              ) ?? null
+            )
+          },
+        ),
+        count: vi.fn(
+          async (args?: { where?: { formId?: string; status?: string } }) => {
+            const w = args?.where
+            return testState.formSubmissions.filter(
+              (sub) =>
+                (!w?.formId || sub["formId"] === w.formId) &&
+                (!w?.status || sub["status"] === w.status),
+            ).length
+          },
+        ),
+        groupBy: vi.fn(
+          async (args?: { where?: { formId?: { in?: string[] } } }) => {
+            const allowedIds = args?.where?.formId?.in
+            const counts = new Map<string, number>()
+            for (const sub of testState.formSubmissions) {
+              const fId = String(sub["formId"])
+              if (allowedIds && !allowedIds.includes(fId)) continue
+              const key = `${fId}::${String(sub["status"])}`
+              counts.set(key, (counts.get(key) ?? 0) + 1)
+            }
+            return Array.from(counts.entries()).map(([key, total]) => {
+              const [formId, status] = key.split("::")
+              return { formId, status, _count: { _all: total } }
+            })
+          },
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `fsub-${testState.formSubmissions.length + 1}`,
+            formId: String(data["formId"]),
+            submittedByUserId:
+              (data["submittedByUserId"] as string | null) ?? null,
+            submittedBy: null,
+            submitterName: (data["submitterName"] as string | null) ?? null,
+            submitterEmail: (data["submitterEmail"] as string | null) ?? null,
+            answers: (data["answers"] as Record<string, unknown>) ?? {},
+            status:
+              (data["status"] as string) ?? FormSubmissionStatus.CONFIRMED,
+            syncedCheckinId: null,
+            passCode: null,
+            createdAt: new Date(
+              Date.now() + testState.formSubmissions.length * 1000,
+            ),
+          }
+          testState.formSubmissions.push(created)
+          return created
+        }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.formSubmissions.findIndex(
+              (s) => s["id"] === where.id,
+            )
+            if (idx >= 0) {
+              testState.formSubmissions[idx] = {
+                ...testState.formSubmissions[idx],
+                ...data,
+              }
+              return testState.formSubmissions[idx]
+            }
+            return null
+          },
+        ),
+      },
+      eventCheckin: {
+        findMany: vi.fn(
+          async (args?: {
+            where?: { participantEmail?: string; eventId?: string }
+          }) => {
+            const w = args?.where
+            return testState.portalCheckins.filter(
+              (c) =>
+                (!w?.participantEmail ||
+                  c["participantEmail"] === w.participantEmail) &&
+                (!w?.eventId || c["eventId"] === w.eventId),
+            )
+          },
+        ),
+        findUnique: vi.fn(
+          async (args?: {
+            where?: {
+              eventId_participantEmail?: {
+                eventId: string
+                participantEmail: string
+              }
+            }
+          }) => {
+            const pair = args?.where?.eventId_participantEmail
+            if (!pair) return null
+            return (
+              testState.portalCheckins.find(
+                (c) =>
+                  c["eventId"] === pair.eventId &&
+                  c["participantEmail"] === pair.participantEmail,
+              ) ?? null
+            )
+          },
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `chk-${testState.portalCheckins.length + 1}`,
+            ...data,
+            assignedRoom: null,
+            event: testState.portalEvents[0] ?? {
+              id: String(data["eventId"]),
+              slug: "evt",
+              title: "Portal Event",
+              category: "CONTEST",
+              status: "READY",
+              startsAt: new Date(),
+              endsAt: new Date(Date.now() + 3600_000),
+              timezone: "Asia/Kolkata",
+              venueSummary: "Hall A",
+            },
+            createdAt: new Date(),
+          }
+          testState.portalCheckins.push(created)
+          return created
+        }),
       },
       user: {
         findMany: vi.fn(
@@ -441,7 +654,17 @@ vi.mock("../lib/prisma.js", () => ({
         ),
       },
       event: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(
+          async (args?: {
+            where?: { status?: { in?: string[] } }
+          }) => {
+            const statuses = args?.where?.status?.in
+            if (!statuses) return testState.portalEvents
+            return testState.portalEvents.filter((ev) =>
+              statuses.includes(String(ev["status"])),
+            )
+          },
+        ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
           where.id === "evt-1"
             ? {
@@ -575,6 +798,7 @@ vi.mock("../lib/prisma.js", () => ({
       auditLog: {
         create: vi.fn(async () => ({ id: "audit-1" })),
       },
+      $executeRaw: vi.fn(async () => 0),
       $transaction: vi.fn(async (input: unknown) => {
         if (typeof input === "function") {
           return (input as (tx: typeof db) => Promise<unknown>)(db)
@@ -663,6 +887,10 @@ describe("Workspace RBAC & Hardening", () => {
     testState.insightMembers = []
     testState.aiInsightReports = []
     testState.meetings = []
+    testState.portalEvents = []
+    testState.portalCheckins = []
+    testState.forms = []
+    testState.formSubmissions = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -1799,5 +2027,273 @@ describe("Workspace RBAC & Hardening", () => {
       { email: "e25b070819@adypu.edu.in", name: "Ujjwal Jain", passCode: null },
       { email: "mentor@example.com", name: "External Mentor", passCode: null },
     ])
+  })
+
+  it("exposes GET /api/events/portal to ordinary MEMBERs with QR passes and waitlists while keeping organizer GET /api/events gated", async () => {
+    const startsAt = new Date(Date.now() + 86_400_000)
+    const endsAt = new Date(Date.now() + 90_000_000)
+    testState.portalEvents = [
+      {
+        id: "evt-draft",
+        slug: "secret-draft",
+        title: "Hidden Internal Draft",
+        category: "CONTEST",
+        status: "DRAFT",
+        description: null,
+        venueSummary: null,
+        startsAt,
+        endsAt,
+        timezone: "Asia/Kolkata",
+        expectedParticipants: 40,
+        lead: null,
+        forms: [],
+        _count: { checkins: 0 },
+      },
+      {
+        id: "evt-portal-1",
+        slug: "winter-icpc-round",
+        title: "Winter ICPC Prep Contest",
+        category: "CONTEST",
+        status: "READY",
+        description: "Open to all members",
+        venueSummary: "LHC-101",
+        startsAt,
+        endsAt,
+        timezone: "Asia/Kolkata",
+        expectedParticipants: 120,
+        lead: { id: "u-lead", name: "Club Lead" },
+        forms: [
+          {
+            id: "frm-ev1",
+            slug: "winter-icpc",
+            title: "Winter ICPC Registration",
+            visibility: "PUBLIC",
+            autoSyncCheckin: true,
+            maxSubmissions: 60,
+            waitlistEnabled: true,
+            closesAt: null,
+          },
+        ],
+        _count: { checkins: 1 },
+      },
+    ]
+    testState.portalCheckins = [
+      {
+        id: "chk-me-1",
+        eventId: "evt-portal-1",
+        passCode: "ALG-007",
+        participantName: "Plain Student",
+        participantEmail: "student@adypu.edu.in",
+        status: "REGISTERED",
+        checkedInAt: null,
+        assignedRoom: {
+          id: "room-301",
+          roomCode: "301",
+          name: "Lab 301",
+          building: "Main",
+          floorLabel: "Third Floor",
+        },
+        event: {
+          id: "evt-portal-1",
+          slug: "winter-icpc-round",
+          title: "Winter ICPC Prep Contest",
+          category: "CONTEST",
+          status: "READY",
+          startsAt,
+          endsAt,
+          timezone: "Asia/Kolkata",
+          venueSummary: "LHC-101",
+        },
+      },
+    ]
+
+    testState.sessions.set(
+      "tok-plain-student",
+      makeUser({
+        id: "u-student",
+        email: "student@adypu.edu.in",
+        name: "Plain Student",
+        baseRole: BaseRole.MEMBER,
+        permissions: [],
+      }),
+    )
+
+    const opsBlocked = await apiRequest("/api/events", {
+      token: "tok-plain-student",
+    })
+    expect(opsBlocked.status).toBe(403)
+
+    const portalRes = await apiRequest("/api/events/portal", {
+      token: "tok-plain-student",
+    })
+    expect(portalRes.status).toBe(200)
+    const events = portalRes.data?.["events"] as Array<Record<string, unknown>>
+    expect(events).toHaveLength(1)
+    expect(events[0]?.["id"]).toBe("evt-portal-1")
+    expect(events[0]?.["myPass"]).toEqual(
+      expect.objectContaining({ passCode: "ALG-007", status: "REGISTERED" }),
+    )
+    const passes = portalRes.data?.["passes"] as Array<Record<string, unknown>>
+    expect(passes).toHaveLength(1)
+    expect(passes[0]?.["passCode"]).toBe("ALG-007")
+  })
+
+  it("enforces form seat caps, atomic waitlist admission, closed-cap rejection, and manager waitlist promotion", async () => {
+    const now = new Date()
+    const baseFields = [
+      {
+        id: "fld-1",
+        key: "full_name",
+        label: "Full Name",
+        helpText: null,
+        fieldType: "SHORT_TEXT",
+        required: true,
+        placeholder: null,
+        options: [],
+        checkinMapping: "PARTICIPANT_NAME",
+        sortOrder: 0,
+      },
+      {
+        id: "fld-2",
+        key: "email",
+        label: "Email",
+        helpText: null,
+        fieldType: "EMAIL",
+        required: true,
+        placeholder: null,
+        options: [],
+        checkinMapping: "PARTICIPANT_EMAIL",
+        sortOrder: 1,
+      },
+    ]
+
+    testState.forms = [
+      {
+        id: "frm-wait",
+        slug: "cap-waitlist",
+        title: "Capped Workshop With Waitlist",
+        description: null,
+        status: "PUBLISHED",
+        visibility: "PUBLIC",
+        eventId: null,
+        event: null,
+        autoSyncCheckin: false,
+        allowMultiple: false,
+        maxSubmissions: 1,
+        waitlistEnabled: true,
+        closesAt: null,
+        confirmationMessage: null,
+        createdByUserId: "u-fadmin",
+        createdBy: null,
+        fields: baseFields,
+        _count: { fields: 2, submissions: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "frm-hard",
+        slug: "cap-hard",
+        title: "Capped Workshop No Waitlist",
+        description: null,
+        status: "PUBLISHED",
+        visibility: "PUBLIC",
+        eventId: null,
+        event: null,
+        autoSyncCheckin: false,
+        allowMultiple: false,
+        maxSubmissions: 1,
+        waitlistEnabled: false,
+        closesAt: null,
+        confirmationMessage: null,
+        createdByUserId: "u-fadmin",
+        createdBy: null,
+        fields: baseFields,
+        _count: { fields: 2, submissions: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]
+
+    // 1. First seat confirmed
+    const first = await apiRequest("/api/forms/public/cap-waitlist/submit", {
+      method: "POST",
+      body: {
+        answers: { full_name: "Ada", email: "ada@adypu.edu.in" },
+      },
+    })
+    expect(first.status).toBe(201)
+    expect(
+      (first.data?.["submission"] as Record<string, unknown>)?.["status"],
+    ).toBe("CONFIRMED")
+
+    // 2. Duplicate email blocked when allowMultiple=false
+    const dup = await apiRequest("/api/forms/public/cap-waitlist/submit", {
+      method: "POST",
+      body: {
+        answers: { full_name: "Ada", email: "ada@adypu.edu.in" },
+      },
+    })
+    expect(dup.status).toBe(409)
+
+    // 3. Second unique registrant goes onto waitlist #1
+    const second = await apiRequest("/api/forms/public/cap-waitlist/submit", {
+      method: "POST",
+      body: {
+        answers: { full_name: "Bob", email: "bob@adypu.edu.in" },
+      },
+    })
+    expect(second.status).toBe(201)
+    const secondSub = second.data?.["submission"] as Record<string, unknown>
+    expect(secondSub["status"]).toBe("WAITLISTED")
+    expect(secondSub["waitlistPosition"]).toBe(1)
+
+    // 4. Hard cap without waitlist fills 1 seat then returns 410 on GET & 409 on POST
+    const hardFirst = await apiRequest("/api/forms/public/cap-hard/submit", {
+      method: "POST",
+      body: {
+        answers: { full_name: "Ada", email: "ada@adypu.edu.in" },
+      },
+    })
+    expect(hardFirst.status).toBe(201)
+
+    const hardGetFull = await apiRequest("/api/forms/public/cap-hard")
+    expect(hardGetFull.status).toBe(410)
+
+    const hardSecond = await apiRequest("/api/forms/public/cap-hard/submit", {
+      method: "POST",
+      body: {
+        answers: { full_name: "Bob", email: "bob@adypu.edu.in" },
+      },
+    })
+    expect(hardSecond.status).toBe(409)
+
+    // 5. Promote waitlist requires forms management permission
+    testState.sessions.set(
+      "tok-plain",
+      makeUser({ id: "u-p", baseRole: BaseRole.MEMBER, permissions: [] }),
+    )
+    testState.sessions.set(
+      "tok-forms-mgr",
+      makeUser({
+        id: "u-fm",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:forms", "forms:manage"],
+      }),
+    )
+
+    const promoteBlocked = await apiRequest(
+      `/api/forms/frm-wait/submissions/${String(secondSub["id"])}/promote`,
+      { method: "POST", token: "tok-plain" },
+    )
+    expect(promoteBlocked.status).toBe(403)
+
+    const promoteOk = await apiRequest(
+      `/api/forms/frm-wait/submissions/${String(secondSub["id"])}/promote`,
+      { method: "POST", token: "tok-forms-mgr" },
+    )
+    expect(promoteOk.status).toBe(200)
+    const promotedForm = promoteOk.data?.["form"] as Record<string, unknown>
+    expect(promotedForm["confirmedCount"]).toBe(2)
+    expect(promotedForm["waitlistCount"]).toBe(0)
   })
 })

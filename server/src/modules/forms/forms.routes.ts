@@ -18,6 +18,7 @@ import {
   getPublicFormBySlug,
   listFormsWorkspace,
   patchFormSchema,
+  promoteWaitlistedSubmission,
   submitPublicForm,
   submitPublicFormSchema,
   syncFormSubmissionsToCheckins,
@@ -170,6 +171,22 @@ formsRouter.post(
       const data = await syncFormSubmissionsToCheckins({
         actor: req.authUser!,
         formId: getParam(req, "id"),
+      })
+      res.json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+formsRouter.post(
+  "/:id/submissions/:submissionId/promote",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const data = await promoteWaitlistedSubmission({
+        actor: req.authUser!,
+        formId: getParam(req, "id"),
+        submissionId: getParam(req, "submissionId"),
       })
       res.json(data)
     } catch (error) {

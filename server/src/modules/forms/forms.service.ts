@@ -3,6 +3,7 @@ import {
   CheckinStatus,
   FormFieldType,
   FormStatus,
+  FormSubmissionStatus,
   FormVisibility,
   type Prisma,
 } from "../../generated/prisma/client.js"
@@ -85,6 +86,8 @@ const formCoreShape = {
   eventId: z.string().trim().optional().nullable(),
   autoSyncCheckin: z.boolean(),
   allowMultiple: z.boolean(),
+  maxSubmissions: z.number().int().min(1).max(20000).optional().nullable(),
+  waitlistEnabled: z.boolean(),
   closesAt: z.string().trim().optional().nullable(),
   confirmationMessage: z.string().trim().max(600).optional().nullable(),
   fields: z
@@ -99,6 +102,7 @@ export const upsertFormSchema = z.object({
   visibility: formCoreShape.visibility.default(FormVisibility.PUBLIC),
   autoSyncCheckin: formCoreShape.autoSyncCheckin.default(false),
   allowMultiple: formCoreShape.allowMultiple.default(false),
+  waitlistEnabled: formCoreShape.waitlistEnabled.default(false),
 })
 
 export const patchFormSchema = z.object(formCoreShape).partial()
@@ -569,9 +573,50 @@ const formSummaryInclude = {
   },
 } satisfies Prisma.ClubFormInclude
 
+interface FormSubmissionCounts {
+  confirmedCount: number
+  waitlistCount: number
+}
+
+async function loadFormSubmissionCountsMap(
+  formIds: string[],
+): Promise<Map<string, FormSubmissionCounts>> {
+  const countsMap = new Map<string, FormSubmissionCounts>()
+  if (formIds.length === 0) {
+    return countsMap
+  }
+  const prisma = requirePrismaClient()
+  const rows = await prisma.clubFormSubmission.groupBy({
+    by: ["formId", "status"],
+    where: { formId: { in: formIds } },
+    _count: { _all: true },
+  })
+  for (const row of rows) {
+    const entry = countsMap.get(row.formId) ?? {
+      confirmedCount: 0,
+      waitlistCount: 0,
+    }
+    if (row.status === FormSubmissionStatus.WAITLISTED) {
+      entry.waitlistCount += row._count._all
+    } else {
+      entry.confirmedCount += row._count._all
+    }
+    countsMap.set(row.formId, entry)
+  }
+  return countsMap
+}
+
 function serializeFormSummary(
   form: Prisma.ClubFormGetPayload<{ include: typeof formSummaryInclude }>,
+  counts?: FormSubmissionCounts,
 ) {
+  const confirmedCount = counts?.confirmedCount ?? form._count.submissions
+  const waitlistCount = counts?.waitlistCount ?? 0
+  const maxSubmissions = form.maxSubmissions ?? null
+  const remainingSeats =
+    maxSubmissions !== null ? Math.max(0, maxSubmissions - confirmedCount) : null
+  const isFull = maxSubmissions !== null && confirmedCount >= maxSubmissions
+
   return {
     id: form.id,
     slug: form.slug,
@@ -591,6 +636,12 @@ function serializeFormSummary(
       : null,
     autoSyncCheckin: form.autoSyncCheckin,
     allowMultiple: form.allowMultiple,
+    maxSubmissions,
+    waitlistEnabled: form.waitlistEnabled,
+    confirmedCount,
+    waitlistCount,
+    remainingSeats,
+    isFull,
     closesAt: form.closesAt ? form.closesAt.toISOString() : null,
     confirmationMessage: form.confirmationMessage,
     createdBy: form.createdBy,
@@ -630,9 +681,11 @@ export async function listFormsWorkspace(actor: AuthUser) {
       : Promise.resolve([]),
   ])
 
+  const countsMap = await loadFormSubmissionCountsMap(forms.map((f) => f.id))
+
   return {
     canManage: isManager,
-    forms: forms.map(serializeFormSummary),
+    forms: forms.map((form) => serializeFormSummary(form, countsMap.get(form.id))),
     events: events.map((ev) => ({
       id: ev.id,
       title: ev.title,
@@ -675,9 +728,26 @@ export async function getFormDetail(params: {
     throw new HttpError(404, "Form not found.")
   }
 
+  const [countsMap, waitlistedOrder] = await Promise.all([
+    loadFormSubmissionCountsMap([form.id]),
+    prisma.clubFormSubmission.findMany({
+      where: {
+        formId: form.id,
+        status: FormSubmissionStatus.WAITLISTED,
+      },
+      select: { id: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }),
+  ])
+
+  const waitlistPosMap = new Map<string, number>()
+  waitlistedOrder.forEach((row, index) => {
+    waitlistPosMap.set(row.id, index + 1)
+  })
+
   return {
     form: {
-      ...serializeFormSummary(form),
+      ...serializeFormSummary(form, countsMap.get(form.id)),
       fields: form.fields.map((field) => ({
         id: field.id,
         key: field.key,
@@ -696,6 +766,11 @@ export async function getFormDetail(params: {
         submitterEmail: sub.submitterEmail,
         submittedBy: sub.submittedBy,
         answers: sub.answers as Record<string, unknown>,
+        status: sub.status,
+        waitlistPosition:
+          sub.status === FormSubmissionStatus.WAITLISTED
+            ? (waitlistPosMap.get(sub.id) ?? null)
+            : null,
         syncedCheckinId: sub.syncedCheckinId,
         passCode: sub.passCode,
         createdAt: sub.createdAt.toISOString(),
@@ -734,6 +809,10 @@ export async function createForm(params: {
         eventId,
         autoSyncCheckin: eventId ? params.input.autoSyncCheckin : false,
         allowMultiple: params.input.allowMultiple,
+        maxSubmissions: params.input.maxSubmissions ?? null,
+        waitlistEnabled: Boolean(
+          params.input.maxSubmissions && params.input.waitlistEnabled,
+        ),
         closesAt,
         confirmationMessage: normalizeOptionalString(
           params.input.confirmationMessage,
@@ -793,6 +872,8 @@ export async function updateForm(params: {
       slug: true,
       eventId: true,
       autoSyncCheckin: true,
+      maxSubmissions: true,
+      waitlistEnabled: true,
     },
   })
   if (!existing) {
@@ -816,6 +897,14 @@ export async function updateForm(params: {
 
   const nextAutoSync =
     params.input.autoSyncCheckin ?? existing.autoSyncCheckin
+  const nextMaxSubmissions =
+    params.input.maxSubmissions !== undefined
+      ? (params.input.maxSubmissions ?? null)
+      : existing.maxSubmissions
+  const nextWaitlistEnabled =
+    nextMaxSubmissions !== null
+      ? (params.input.waitlistEnabled ?? existing.waitlistEnabled)
+      : false
   const preparedFields = params.input.fields
     ? prepareFieldsForPersistence(params.input.fields)
     : null
@@ -842,6 +931,8 @@ export async function updateForm(params: {
         ...(params.input.allowMultiple !== undefined
           ? { allowMultiple: params.input.allowMultiple }
           : {}),
+        maxSubmissions: nextMaxSubmissions,
+        waitlistEnabled: nextWaitlistEnabled,
         ...(closesAt !== undefined ? { closesAt } : {}),
         ...(params.input.confirmationMessage !== undefined
           ? {
@@ -938,7 +1029,10 @@ export async function syncFormSubmissionsToCheckins(params: {
         orderBy: [{ sortOrder: "asc" }],
       },
       submissions: {
-        where: { syncedCheckinId: null },
+        where: {
+          syncedCheckinId: null,
+          status: FormSubmissionStatus.CONFIRMED,
+        },
         include: {
           submittedBy: { select: { name: true, email: true, batch: true } },
         },
@@ -1015,6 +1109,7 @@ export async function buildFormSubmissionsCsv(params: {
     "Submitted At",
     "Submitter Name",
     "Submitter Email",
+    "Registration Status",
     "Event Pass Code",
     ...form.fields.map((f) => f.label),
   ]
@@ -1026,6 +1121,7 @@ export async function buildFormSubmissionsCsv(params: {
       sub.createdAt.toISOString(),
       sub.submitterName ?? "",
       sub.submitterEmail ?? "",
+      sub.status,
       sub.passCode ?? "",
       ...form.fields.map((f) => answers[f.key] ?? ""),
     ]
@@ -1035,6 +1131,103 @@ export async function buildFormSubmissionsCsv(params: {
     filename: `${form.slug}-submissions.csv`,
     csv: buildCsvDocument(headers, rows),
   }
+}
+
+export async function promoteWaitlistedSubmission(params: {
+  actor: AuthUser
+  formId: string
+  submissionId: string
+}) {
+  if (!canManageForms(params.actor)) {
+    throw new HttpError(403, "Form management permission required.")
+  }
+
+  const prisma = requirePrismaClient()
+  const result = await prisma.$transaction(async (tx) => {
+    const form = await tx.clubForm.findUnique({
+      where: { id: params.formId },
+      include: {
+        fields: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
+      },
+    })
+    if (!form) {
+      throw new HttpError(404, "Form not found.")
+    }
+
+    const submission = await tx.clubFormSubmission.findFirst({
+      where: { id: params.submissionId, formId: form.id },
+      include: {
+        submittedBy: { select: { name: true, email: true, batch: true } },
+      },
+    })
+    if (!submission) {
+      throw new HttpError(404, "Form submission not found.")
+    }
+    if (submission.status !== FormSubmissionStatus.WAITLISTED) {
+      throw new HttpError(409, "Submission is already confirmed.")
+    }
+
+    await tx.clubFormSubmission.update({
+      where: { id: submission.id },
+      data: { status: FormSubmissionStatus.CONFIRMED },
+    })
+
+    const identity = extractCheckinIdentity({
+      fields: form.fields,
+      answers: (submission.answers ?? {}) as Record<string, unknown>,
+      fallbackUser: submission.submittedBy,
+    })
+
+    let passCode: string | null = submission.passCode
+    if (form.autoSyncCheckin && form.eventId && !submission.syncedCheckinId) {
+      const syncResult = await syncOneSubmissionInTransaction(tx, {
+        eventId: form.eventId,
+        submissionId: submission.id,
+        identity,
+        formTitle: form.title,
+        actorUserId: params.actor.id,
+      })
+      passCode = syncResult.passCode
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "FORM_WAITLIST_PROMOTED",
+        metadata: {
+          formId: form.id,
+          submissionId: submission.id,
+          passCode,
+          participantEmail:
+            identity.participantEmail ?? submission.submitterEmail,
+        },
+      },
+    })
+
+    return {
+      form,
+      submission,
+      identity,
+      passCode,
+    }
+  })
+
+  const recipientEmail =
+    result.identity.participantEmail ?? result.submission.submitterEmail
+  if (recipientEmail) {
+    await sendAutomatedPassConfirmation({
+      recipientName:
+        result.identity.participantName ?? result.submission.submitterName,
+      recipientEmail,
+      eventId: result.form.eventId,
+      formId: result.form.id,
+      formTitle: result.form.title,
+      passCode: result.passCode,
+      triggerSource: "WAITLIST_PROMOTED",
+    })
+  }
+
+  return getFormDetail({ actor: params.actor, formId: params.formId })
 }
 
 export async function getPublicFormBySlug(params: {
@@ -1087,6 +1280,26 @@ export async function getPublicFormBySlug(params: {
     )
   }
 
+  const countsMap = await loadFormSubmissionCountsMap([form.id])
+  const counts = countsMap.get(form.id) ?? {
+    confirmedCount: 0,
+    waitlistCount: 0,
+  }
+  const maxSubmissions = form.maxSubmissions ?? null
+  const isFull =
+    maxSubmissions !== null && counts.confirmedCount >= maxSubmissions
+  const remainingSeats =
+    maxSubmissions !== null
+      ? Math.max(0, maxSubmissions - counts.confirmedCount)
+      : null
+
+  if (isFull && !form.waitlistEnabled) {
+    throw new HttpError(
+      410,
+      `Registration is full — all ${maxSubmissions} seats have been filled.`,
+    )
+  }
+
   return {
     form: {
       id: form.id,
@@ -1096,6 +1309,12 @@ export async function getPublicFormBySlug(params: {
       visibility: form.visibility,
       autoSyncCheckin: Boolean(form.eventId && form.autoSyncCheckin),
       allowMultiple: form.allowMultiple,
+      maxSubmissions,
+      waitlistEnabled: form.waitlistEnabled,
+      confirmedCount: counts.confirmedCount,
+      waitlistCount: counts.waitlistCount,
+      remainingSeats,
+      isFull,
       closesAt: form.closesAt ? form.closesAt.toISOString() : null,
       event: form.event
         ? {
@@ -1179,25 +1398,62 @@ export async function submitPublicForm(params: {
       : null,
   })
 
-  if (!form.allowMultiple && identity.participantEmail) {
-    const duplicate = await prisma.clubFormSubmission.findFirst({
-      where: {
-        formId: form.id,
-        submitterEmail: identity.participantEmail,
-      },
-      select: { id: true, passCode: true },
-    })
-    if (duplicate) {
-      throw new HttpError(
-        409,
-        duplicate.passCode
-          ? `A response for ${identity.participantEmail} is already recorded (Pass ${duplicate.passCode}).`
-          : `A response for ${identity.participantEmail} has already been submitted.`,
-      )
-    }
-  }
-
   const outcome = await prisma.$transaction(async (tx) => {
+    // Serialize concurrent writes to the same form so capacity & unique guards stay atomic.
+    if (
+      typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function"
+    ) {
+      await tx.$executeRaw`SELECT id FROM "ClubForm" WHERE id = ${form.id} FOR UPDATE`
+    }
+
+    if (!form.allowMultiple && identity.participantEmail) {
+      const duplicate = await tx.clubFormSubmission.findFirst({
+        where: {
+          formId: form.id,
+          submitterEmail: identity.participantEmail,
+        },
+        select: { id: true, passCode: true, status: true },
+      })
+      if (duplicate) {
+        throw new HttpError(
+          409,
+          duplicate.status === FormSubmissionStatus.WAITLISTED
+            ? `A registration for ${identity.participantEmail} is already on the waitlist.`
+            : duplicate.passCode
+              ? `A response for ${identity.participantEmail} is already recorded (Pass ${duplicate.passCode}).`
+              : `A response for ${identity.participantEmail} has already been submitted.`,
+        )
+      }
+    }
+
+    let submissionStatus: FormSubmissionStatus = FormSubmissionStatus.CONFIRMED
+    let waitlistPosition: number | null = null
+
+    if (form.maxSubmissions !== null) {
+      const confirmedCount = await tx.clubFormSubmission.count({
+        where: {
+          formId: form.id,
+          status: FormSubmissionStatus.CONFIRMED,
+        },
+      })
+      if (confirmedCount >= form.maxSubmissions) {
+        if (!form.waitlistEnabled) {
+          throw new HttpError(
+            409,
+            `Registration is full (${form.maxSubmissions}/${form.maxSubmissions} seats filled).`,
+          )
+        }
+        submissionStatus = FormSubmissionStatus.WAITLISTED
+        const currentWaitlist = await tx.clubFormSubmission.count({
+          where: {
+            formId: form.id,
+            status: FormSubmissionStatus.WAITLISTED,
+          },
+        })
+        waitlistPosition = currentWaitlist + 1
+      }
+    }
+
     const submission = await tx.clubFormSubmission.create({
       data: {
         formId: form.id,
@@ -1205,12 +1461,17 @@ export async function submitPublicForm(params: {
         submitterName: identity.participantName,
         submitterEmail: identity.participantEmail,
         answers: normalizedAnswers,
+        status: submissionStatus,
       },
     })
 
     let passCode: string | null = null
     let syncedCheckinId: string | null = null
-    if (form.autoSyncCheckin && form.eventId) {
+    if (
+      submissionStatus === FormSubmissionStatus.CONFIRMED &&
+      form.autoSyncCheckin &&
+      form.eventId
+    ) {
       const syncResult = await syncOneSubmissionInTransaction(tx, {
         eventId: form.eventId,
         submissionId: submission.id,
@@ -1222,7 +1483,13 @@ export async function submitPublicForm(params: {
       syncedCheckinId = syncResult.checkinId
     }
 
-    return { submission, passCode, syncedCheckinId }
+    return {
+      submission,
+      passCode,
+      syncedCheckinId,
+      status: submissionStatus,
+      waitlistPosition,
+    }
   })
 
   if (identity.participantEmail) {
@@ -1234,19 +1501,25 @@ export async function submitPublicForm(params: {
       formTitle: form.title,
       passCode: outcome.passCode,
       triggerSource: "FORM_SUBMIT",
+      isWaitlisted: outcome.status === FormSubmissionStatus.WAITLISTED,
+      waitlistPosition: outcome.waitlistPosition,
     })
   }
 
   return {
     submission: {
       id: outcome.submission.id,
+      status: outcome.status,
+      waitlistPosition: outcome.waitlistPosition,
       passCode: outcome.passCode,
       syncedCheckinId: outcome.syncedCheckinId,
       confirmationMessage:
-        form.confirmationMessage ??
-        (outcome.passCode
-          ? `Your registration is confirmed. Present Event Pass ${outcome.passCode} at the desk.`
-          : "Your response has been recorded."),
+        outcome.status === FormSubmissionStatus.WAITLISTED
+          ? `Seats are currently filled. You have been placed on the waitlist at position #${outcome.waitlistPosition ?? 1}.`
+          : (form.confirmationMessage ??
+            (outcome.passCode
+              ? `Your registration is confirmed. Present Event Pass ${outcome.passCode} at the desk.`
+              : "Your response has been recorded.")),
       createdAt: outcome.submission.createdAt.toISOString(),
     },
   }

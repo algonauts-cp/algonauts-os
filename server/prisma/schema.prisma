@@ -295,6 +295,11 @@ enum FormVisibility {
   CLUB_ONLY
 }
 
+enum FormSubmissionStatus {
+  CONFIRMED
+  WAITLISTED
+}
+
 enum MailProviderType {
   DRY_RUN
   GMAIL_OAUTH
@@ -1075,6 +1080,7 @@ model EventCheckin {
   @@unique([eventId, passCode])
   @@index([eventId, status])
   @@index([assignedRoomId, status])
+  @@index([participantEmail])
 }
 
 model EventRunsheetItem {
@@ -1201,6 +1207,8 @@ model ClubForm {
   event               Event?         @relation(fields: [eventId], references: [id], onDelete: SetNull)
   autoSyncCheckin     Boolean        @default(false)
   allowMultiple       Boolean        @default(false)
+  maxSubmissions      Int?
+  waitlistEnabled     Boolean        @default(false)
   closesAt            DateTime?
   confirmationMessage String?
   createdByUserId     String?
@@ -1237,21 +1245,24 @@ model ClubFormField {
 }
 
 model ClubFormSubmission {
-  id                String        @id @default(cuid())
+  id                String               @id @default(cuid())
   formId            String
-  form              ClubForm      @relation(fields: [formId], references: [id], onDelete: Cascade)
+  form              ClubForm             @relation(fields: [formId], references: [id], onDelete: Cascade)
   submittedByUserId String?
-  submittedBy       User?         @relation("ClubFormSubmittedBy", fields: [submittedByUserId], references: [id], onDelete: SetNull)
+  submittedBy       User?                @relation("ClubFormSubmittedBy", fields: [submittedByUserId], references: [id], onDelete: SetNull)
   submitterName     String?
   submitterEmail    String?
   answers           Json
+  status            FormSubmissionStatus @default(CONFIRMED)
   syncedCheckinId   String?
-  syncedCheckin     EventCheckin? @relation(fields: [syncedCheckinId], references: [id], onDelete: SetNull)
+  syncedCheckin     EventCheckin?        @relation(fields: [syncedCheckinId], references: [id], onDelete: SetNull)
   passCode          String?
-  createdAt         DateTime      @default(now())
+  createdAt         DateTime             @default(now())
 
   @@index([formId, createdAt])
   @@index([formId, submitterEmail])
+  @@index([formId, status, createdAt])
+  @@index([submitterEmail])
 }
 
 model MailProviderSetting {

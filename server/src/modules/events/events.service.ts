@@ -3,6 +3,8 @@ import {
   EventCategory,
   EventStatus,
   EventTempRole,
+  FormStatus,
+  FormSubmissionStatus,
   type Prisma,
   RoomAllocationStatus,
   RoomZoneKind,
@@ -1288,5 +1290,314 @@ export async function seedCampusEventRooms(params: {
   return {
     event: formatEventRecord(updated, params.actor),
     addedCount: candidates.length,
+  }
+}
+
+export async function getMemberEventsPortal(actor: AuthUser) {
+  const prisma = requirePrismaClient()
+  const normalizedEmail = actor.email.trim().toLowerCase()
+
+  const [myCheckins, myWaitlistRows, eventRows] = await Promise.all([
+    prisma.eventCheckin.findMany({
+      where: {
+        participantEmail: normalizedEmail,
+        event: {
+          status: {
+            in: [
+              EventStatus.PLANNING,
+              EventStatus.READY,
+              EventStatus.LIVE,
+              EventStatus.COMPLETED,
+            ],
+          },
+        },
+      },
+      include: {
+        assignedRoom: {
+          select: {
+            id: true,
+            roomCode: true,
+            name: true,
+            building: true,
+            floorLabel: true,
+          },
+        },
+        event: {
+          select: {
+            id: true,
+            slug: true,
+            title: true,
+            category: true,
+            status: true,
+            startsAt: true,
+            endsAt: true,
+            timezone: true,
+            venueSummary: true,
+          },
+        },
+      },
+      orderBy: [{ event: { startsAt: "asc" } }, { createdAt: "desc" }],
+    }),
+    prisma.clubFormSubmission.findMany({
+      where: {
+        status: FormSubmissionStatus.WAITLISTED,
+        OR: [
+          { submittedByUserId: actor.id },
+          { submitterEmail: normalizedEmail },
+        ],
+      },
+      include: {
+        form: {
+          select: {
+            id: true,
+            slug: true,
+            title: true,
+            eventId: true,
+            maxSubmissions: true,
+            waitlistEnabled: true,
+            event: {
+              select: {
+                id: true,
+                slug: true,
+                title: true,
+                category: true,
+                status: true,
+                startsAt: true,
+                endsAt: true,
+                timezone: true,
+                venueSummary: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: [{ createdAt: "asc" }],
+    }),
+    prisma.event.findMany({
+      where: {
+        status: {
+          in: [
+            EventStatus.PLANNING,
+            EventStatus.READY,
+            EventStatus.LIVE,
+            EventStatus.COMPLETED,
+          ],
+        },
+      },
+      include: {
+        lead: { select: { id: true, name: true } },
+        forms: {
+          where: { status: FormStatus.PUBLISHED },
+          orderBy: [{ updatedAt: "desc" }],
+          select: {
+            id: true,
+            slug: true,
+            title: true,
+            visibility: true,
+            autoSyncCheckin: true,
+            maxSubmissions: true,
+            waitlistEnabled: true,
+            closesAt: true,
+          },
+        },
+        _count: {
+          select: {
+            checkins: true,
+          },
+        },
+      },
+      orderBy: [{ startsAt: "asc" }],
+      take: 80,
+    }),
+  ])
+
+  const allPortalFormIds = Array.from(
+    new Set(eventRows.flatMap((ev) => ev.forms.map((f) => f.id))),
+  )
+  const waitlistedFormIds = Array.from(
+    new Set(myWaitlistRows.map((row) => row.formId)),
+  )
+
+  const [formCountRows, waitlistOrderRows] = await Promise.all([
+    allPortalFormIds.length > 0
+      ? prisma.clubFormSubmission.groupBy({
+          by: ["formId", "status"],
+          where: { formId: { in: allPortalFormIds } },
+          _count: { _all: true },
+        })
+      : Promise.resolve([]),
+    waitlistedFormIds.length > 0
+      ? prisma.clubFormSubmission.findMany({
+          where: {
+            formId: { in: waitlistedFormIds },
+            status: FormSubmissionStatus.WAITLISTED,
+          },
+          select: { id: true, formId: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        })
+      : Promise.resolve([]),
+  ])
+
+  const countsByForm = new Map<
+    string,
+    { confirmedCount: number; waitlistCount: number }
+  >()
+  for (const row of formCountRows) {
+    const entry = countsByForm.get(row.formId) ?? {
+      confirmedCount: 0,
+      waitlistCount: 0,
+    }
+    if (row.status === FormSubmissionStatus.WAITLISTED) {
+      entry.waitlistCount += row._count._all
+    } else {
+      entry.confirmedCount += row._count._all
+    }
+    countsByForm.set(row.formId, entry)
+  }
+
+  const waitlistPosBySubmissionId = new Map<string, number>()
+  const posCounter = new Map<string, number>()
+  for (const row of waitlistOrderRows) {
+    const nextPos = (posCounter.get(row.formId) ?? 0) + 1
+    posCounter.set(row.formId, nextPos)
+    waitlistPosBySubmissionId.set(row.id, nextPos)
+  }
+
+  const passes = myCheckins.map((c) => ({
+    id: c.id,
+    eventId: c.eventId,
+    passCode: c.passCode,
+    participantName: c.participantName,
+    participantEmail: c.participantEmail,
+    status: c.status,
+    checkedInAt: c.checkedInAt ? c.checkedInAt.toISOString() : null,
+    assignedRoom: c.assignedRoom,
+    event: {
+      id: c.event.id,
+      slug: c.event.slug,
+      title: c.event.title,
+      category: c.event.category,
+      status: c.event.status,
+      startsAt: c.event.startsAt.toISOString(),
+      endsAt: c.event.endsAt.toISOString(),
+      timezone: c.event.timezone,
+      venueSummary: c.event.venueSummary,
+    },
+  }))
+
+  const waitlistEntries = myWaitlistRows
+    .filter(
+      (row) =>
+        !row.form.event ||
+        (row.form.event.status !== EventStatus.CANCELLED &&
+          row.form.event.status !== EventStatus.DRAFT),
+    )
+    .map((row) => ({
+      submissionId: row.id,
+      formId: row.formId,
+      formSlug: row.form.slug,
+      formTitle: row.form.title,
+      eventId: row.form.eventId,
+      waitlistPosition: waitlistPosBySubmissionId.get(row.id) ?? 1,
+      createdAt: row.createdAt.toISOString(),
+      event: row.form.event
+        ? {
+            id: row.form.event.id,
+            slug: row.form.event.slug,
+            title: row.form.event.title,
+            category: row.form.event.category,
+            status: row.form.event.status,
+            startsAt: row.form.event.startsAt.toISOString(),
+            endsAt: row.form.event.endsAt.toISOString(),
+            timezone: row.form.event.timezone,
+            venueSummary: row.form.event.venueSummary,
+          }
+        : null,
+    }))
+
+  const passByEventId = new Map<string, (typeof passes)[number]>()
+  for (const p of passes) {
+    if (!passByEventId.has(p.eventId)) {
+      passByEventId.set(p.eventId, p)
+    }
+  }
+
+  const waitlistByEventId = new Map<
+    string,
+    (typeof waitlistEntries)[number]
+  >()
+  for (const w of waitlistEntries) {
+    if (w.eventId && !waitlistByEventId.has(w.eventId)) {
+      waitlistByEventId.set(w.eventId, w)
+    }
+  }
+
+  const events = eventRows.map((ev) => {
+    const primaryForm = ev.forms[0] ?? null
+    const counts = primaryForm ? countsByForm.get(primaryForm.id) : null
+    const confirmedCount = counts?.confirmedCount ?? 0
+    const waitlistCount = counts?.waitlistCount ?? 0
+    const maxSubmissions = primaryForm?.maxSubmissions ?? null
+    const isFull = maxSubmissions !== null && confirmedCount >= maxSubmissions
+    const remainingSeats =
+      maxSubmissions !== null ? Math.max(0, maxSubmissions - confirmedCount) : null
+    const pass = passByEventId.get(ev.id) ?? null
+    const waitlist = waitlistByEventId.get(ev.id) ?? null
+
+    return {
+      id: ev.id,
+      slug: ev.slug,
+      title: ev.title,
+      category: ev.category,
+      status: ev.status,
+      description: ev.description,
+      venueSummary: ev.venueSummary,
+      startsAt: ev.startsAt.toISOString(),
+      endsAt: ev.endsAt.toISOString(),
+      timezone: ev.timezone,
+      expectedParticipants: ev.expectedParticipants,
+      registeredCount: ev._count.checkins,
+      leadName: ev.lead?.name ?? null,
+      registrationForm: primaryForm
+        ? {
+            id: primaryForm.id,
+            slug: primaryForm.slug,
+            title: primaryForm.title,
+            visibility: primaryForm.visibility,
+            autoSyncCheckin: primaryForm.autoSyncCheckin,
+            maxSubmissions,
+            waitlistEnabled: primaryForm.waitlistEnabled,
+            confirmedCount,
+            waitlistCount,
+            remainingSeats,
+            isFull,
+            closesAt: primaryForm.closesAt
+              ? primaryForm.closesAt.toISOString()
+              : null,
+          }
+        : null,
+      myPass: pass
+        ? {
+            id: pass.id,
+            passCode: pass.passCode,
+            status: pass.status,
+            assignedRoom: pass.assignedRoom,
+            checkedInAt: pass.checkedInAt,
+          }
+        : null,
+      myWaitlist: waitlist
+        ? {
+            submissionId: waitlist.submissionId,
+            waitlistPosition: waitlist.waitlistPosition,
+            formSlug: waitlist.formSlug,
+          }
+        : null,
+    }
+  })
+
+  return {
+    events,
+    passes,
+    waitlistEntries,
   }
 }

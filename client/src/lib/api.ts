@@ -2030,6 +2030,117 @@ export interface EventCandidateMember {
   batch: string | null
 }
 
+export interface MemberEventPassRecord {
+  id: string
+  eventId: string
+  passCode: string
+  participantName: string
+  participantEmail: string
+  status: CheckinStatus
+  checkedInAt: string | null
+  assignedRoom: {
+    id: string
+    roomCode: string
+    name: string
+    building: string | null
+    floorLabel: string
+  } | null
+  event: {
+    id: string
+    slug: string
+    title: string
+    category: EventCategory
+    status: EventStatus
+    startsAt: string
+    endsAt: string
+    timezone: string
+    venueSummary: string | null
+  }
+}
+
+export interface MemberWaitlistEntry {
+  submissionId: string
+  formId: string
+  formSlug: string
+  formTitle: string
+  eventId: string | null
+  waitlistPosition: number
+  createdAt: string
+  event: {
+    id: string
+    slug: string
+    title: string
+    category: EventCategory
+    status: EventStatus
+    startsAt: string
+    endsAt: string
+    timezone: string
+    venueSummary: string | null
+  } | null
+}
+
+export interface MemberPortalEventCard {
+  id: string
+  slug: string
+  title: string
+  category: EventCategory
+  status: EventStatus
+  description: string | null
+  venueSummary: string | null
+  startsAt: string
+  endsAt: string
+  timezone: string
+  expectedParticipants: number | null
+  registeredCount: number
+  leadName: string | null
+  registrationForm: {
+    id: string
+    slug: string
+    title: string
+    visibility: FormVisibility
+    autoSyncCheckin: boolean
+    maxSubmissions: number | null
+    waitlistEnabled: boolean
+    confirmedCount: number
+    waitlistCount: number
+    remainingSeats: number | null
+    isFull: boolean
+    closesAt: string | null
+  } | null
+  myPass: {
+    id: string
+    passCode: string
+    status: CheckinStatus
+    assignedRoom: {
+      id: string
+      roomCode: string
+      name: string
+      building: string | null
+      floorLabel: string
+    } | null
+    checkedInAt: string | null
+  } | null
+  myWaitlist: {
+    submissionId: string
+    waitlistPosition: number
+    formSlug: string
+  } | null
+}
+
+export interface MemberEventsPortalResponse {
+  events: MemberPortalEventCard[]
+  passes: MemberEventPassRecord[]
+  waitlistEntries: MemberWaitlistEntry[]
+}
+
+export async function getMemberEventsPortal(
+  signal?: AbortSignal,
+): Promise<MemberEventsPortalResponse> {
+  return apiFetch<MemberEventsPortalResponse>("/api/events/portal", {
+    signal,
+  })
+}
+
 export async function listEvents(
   filter: "active" | "completed" | "all" = "active",
   signal?: AbortSignal,
@@ -3123,6 +3234,8 @@ export interface FormFieldRecord {
   sortOrder: number
 }
 
+export type FormSubmissionStatus = "CONFIRMED" | "WAITLISTED"
+
 export interface FormSummaryRecord {
   id: string
   slug: string
@@ -3140,6 +3253,12 @@ export interface FormSummaryRecord {
   } | null
   autoSyncCheckin: boolean
   allowMultiple: boolean
+  maxSubmissions: number | null
+  waitlistEnabled: boolean
+  confirmedCount: number
+  waitlistCount: number
+  remainingSeats: number | null
+  isFull: boolean
   closesAt: string | null
   confirmationMessage: string | null
   createdBy: { id: string; name: string; email: string } | null
@@ -3155,6 +3274,8 @@ export interface FormSubmissionRecord {
   submitterEmail: string | null
   submittedBy: { id: string; name: string; email: string } | null
   answers: Record<string, unknown>
+  status: FormSubmissionStatus
+  waitlistPosition: number | null
   syncedCheckinId: string | null
   passCode: string | null
   createdAt: string
@@ -3185,6 +3306,12 @@ export interface PublicFormResponse {
     visibility: FormVisibility
     autoSyncCheckin: boolean
     allowMultiple: boolean
+    maxSubmissions: number | null
+    waitlistEnabled: boolean
+    confirmedCount: number
+    waitlistCount: number
+    remainingSeats: number | null
+    isFull: boolean
     closesAt: string | null
     event: {
       id: string
@@ -3204,6 +3331,8 @@ export interface PublicFormResponse {
 export interface PublicFormSubmitResponse {
   submission: {
     id: string
+    status: FormSubmissionStatus
+    waitlistPosition: number | null
     passCode: string | null
     syncedCheckinId: string | null
     confirmationMessage: string
@@ -3235,6 +3364,8 @@ export async function createForm(input: {
   eventId?: string | null
   autoSyncCheckin: boolean
   allowMultiple: boolean
+  maxSubmissions?: number | null
+  waitlistEnabled?: boolean
   closesAt?: string | null
   confirmationMessage?: string | null
   fields: FormFieldInput[]
@@ -3256,6 +3387,8 @@ export async function updateForm(
     eventId?: string | null
     autoSyncCheckin?: boolean
     allowMultiple?: boolean
+    maxSubmissions?: number | null
+    waitlistEnabled?: boolean
     closesAt?: string | null
     confirmationMessage?: string | null
     fields?: FormFieldInput[]
@@ -3283,6 +3416,16 @@ export async function syncFormCheckins(formId: string): Promise<{
   return apiFetch(`/api/forms/${formId}/sync-checkins`, {
     method: "POST",
   })
+}
+
+export async function promoteWaitlistedSubmission(
+  formId: string,
+  submissionId: string,
+): Promise<{ form: FormDetailRecord }> {
+  return apiFetch<{ form: FormDetailRecord }>(
+    `/api/forms/${formId}/submissions/${submissionId}/promote`,
+    { method: "POST" },
+  )
 }
 
 export async function downloadCsvEndpoint(

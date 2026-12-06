@@ -140,12 +140,17 @@ function PublicFormRenderer({
   }
 
   if (submitted) {
+    const isWaitlisted = submitted.status === "WAITLISTED"
     return (
       <Card>
         <CardHeader className="border-b border-border/70">
           <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-muted-foreground">
             <CheckCircle2 className="size-4 text-foreground" />
-            <span>Submission Recorded</span>
+            <span>
+              {isWaitlisted
+                ? `Waitlisted${submitted.waitlistPosition ? ` (#${submitted.waitlistPosition})` : ""}`
+                : "Submission Recorded"}
+            </span>
           </div>
           <CardTitle className="mt-1 text-xl">{data.form.title}</CardTitle>
         </CardHeader>
@@ -154,7 +159,18 @@ function PublicFormRenderer({
             {submitted.confirmationMessage}
           </p>
 
-          {submitted.passCode && (
+          {isWaitlisted && (
+            <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs leading-relaxed">
+              You are currently{" "}
+              <strong>
+                #{submitted.waitlistPosition ?? 1} on the waitlist
+              </strong>
+              . Your Event Check-In QR Pass will be generated and emailed to you
+              automatically if an organizer promotes your registration.
+            </div>
+          )}
+
+          {!isWaitlisted && submitted.passCode && (
             <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -257,9 +273,21 @@ function PublicFormRenderer({
     <Card>
       <CardHeader className="border-b border-border/70 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Badge variant="outline" className="font-mono text-[10px] uppercase">
-            {data.form.visibility === "CLUB_ONLY" ? "Club Members" : "Public Form"}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="font-mono text-[10px] uppercase">
+              {data.form.visibility === "CLUB_ONLY" ? "Club Members" : "Public Form"}
+            </Badge>
+            {data.form.maxSubmissions !== null && (
+              <Badge
+                variant={data.form.isFull ? "amber" : "indigo"}
+                className="font-mono text-[10px]"
+              >
+                {data.form.isFull
+                  ? `Full · Waitlist (${data.form.waitlistCount} queued)`
+                  : `${data.form.remainingSeats} of ${data.form.maxSubmissions} seats left`}
+              </Badge>
+            )}
+          </div>
           {data.form.closesAt && (
             <span className="font-mono text-[11px] text-muted-foreground">
               Closes{" "}
@@ -270,6 +298,18 @@ function PublicFormRenderer({
             </span>
           )}
         </div>
+
+        {data.form.isFull && data.form.waitlistEnabled && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              All <strong>{data.form.maxSubmissions}</strong> confirmed seats
+              are currently filled. Submitting this form will place you on the{" "}
+              <strong>Waitlist</strong>, and your pass will be issued if a spot
+              opens up.
+            </span>
+          </div>
+        )}
 
         <div>
           <CardTitle className="text-xl tracking-tight">
@@ -461,7 +501,13 @@ function PublicFormRenderer({
           </span>
           <Button type="submit" disabled={submitting} className="gap-1.5">
             <ClipboardCheck className="size-3.5" />
-            <span>{submitting ? "Submitting..." : "Submit Form"}</span>
+            <span>
+              {submitting
+                ? "Submitting..."
+                : data.form.isFull && data.form.waitlistEnabled
+                  ? "Join Waitlist"
+                  : "Submit Form"}
+            </span>
           </Button>
         </CardFooter>
       </form>
