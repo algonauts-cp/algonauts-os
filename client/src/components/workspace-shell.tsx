@@ -24,6 +24,7 @@ import {
   UserCheck,
   UserCog,
   Users,
+  Award,
   X,
 } from "lucide-react"
 import { ActionInboxMenu } from "@/components/action-inbox-menu"
@@ -46,6 +47,7 @@ import {
   MemberEventsView,
   MemberPassesOverviewCard,
 } from "@/components/member-events-view"
+import { MyCertificatesView } from "@/components/my-certificates-view"
 import { MyReimbursementsView } from "@/components/my-reimbursements-view"
 import { MembersView } from "@/components/members-view"
 import { MyWorkflowTasksCard } from "@/components/my-workflow-tasks-card"
@@ -79,6 +81,7 @@ import { canAccessWorkspace, formatRoleLabel, getInitials } from "@/lib/roles"
 type WorkspaceTab =
   | "overview"
   | "member-events"
+  | "my-certificates"
   | "my-claims"
   | "members"
   | "departments"
@@ -106,6 +109,7 @@ type EventSubTab =
 const VALID_TABS: readonly WorkspaceTab[] = [
   "overview",
   "member-events",
+  "my-certificates",
   "my-claims",
   "members",
   "departments",
@@ -372,6 +376,13 @@ export function WorkspaceShell({
       label: "Events & Passes",
       group: "Core",
       icon: Ticket,
+      visible: true,
+    },
+    {
+      id: "my-certificates",
+      label: "Certificates",
+      group: "Core",
+      icon: Award,
       visible: true,
     },
     {
@@ -831,6 +842,14 @@ export function WorkspaceShell({
                         type="button"
                         variant="outline"
                         size="sm"
+                        onClick={() => navigateToTab("my-certificates")}
+                      >
+                        Certificates
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => navigateToTab("my-claims")}
                       >
                         Reimbursements
@@ -1060,6 +1079,8 @@ export function WorkspaceShell({
             )}
 
             {effectiveTab === "member-events" && <MemberEventsView />}
+
+            {effectiveTab === "my-certificates" && <MyCertificatesView />}
 
             {effectiveTab === "my-claims" && <MyReimbursementsView />}
 

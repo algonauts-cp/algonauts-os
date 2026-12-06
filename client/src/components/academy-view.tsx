@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import {
   AlertCircle,
+  Award,
   BarChart3,
   Check,
   CheckCircle2,
@@ -22,6 +23,7 @@ import {
   ContestEditorDialog,
   ContestParticipationDialog,
 } from "@/components/academy-dialogs"
+import { IssueCertificatesDialog } from "@/components/issue-certificates-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -144,6 +146,8 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
   const [participationTarget, setParticipationTarget] =
     useState<AcademyContestRecord | null>(null)
   const [announceTarget, setAnnounceTarget] =
+    useState<AcademyContestRecord | null>(null)
+  const [certContestTarget, setCertContestTarget] =
     useState<AcademyContestRecord | null>(null)
   const [expandedContestId, setExpandedContestId] = useState<string | null>(
     null,
@@ -956,6 +960,17 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
                                 size="sm"
                                 variant="outline"
                                 className="h-7 gap-1 px-2 text-xs"
+                                onClick={() => setCertContestTarget(contest)}
+                              >
+                                <Award className="size-3" />
+                                Certificates
+                              </Button>
+
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1 px-2 text-xs"
                                 onClick={() => setAnnounceTarget(contest)}
                               >
                                 <Hash className="size-3" />
@@ -1302,6 +1317,20 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
           setBanner({ type: "success", message })
         }}
       />
+
+      {certContestTarget && (
+        <IssueCertificatesDialog
+          mode="contest"
+          targetId={certContestTarget.id}
+          targetTitle={certContestTarget.title}
+          open={Boolean(certContestTarget)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setCertContestTarget(null)
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

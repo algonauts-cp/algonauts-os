@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
+import { PublicCertificateVerifyView } from "@/components/public-certificate-verify-view"
 import { PublicFormView } from "@/components/public-form-view"
 import { SignInView } from "@/components/sign-in-view"
 import { WorkspaceShell } from "@/components/workspace-shell"
@@ -33,12 +34,28 @@ function readPublicFormSlug(): string | null {
   }
 }
 
+function readPublicVerifyCode(): string | null {
+  if (typeof window === "undefined") {
+    return null
+  }
+  const match = /^\/verify\/([^/]+)\/?$/.exec(window.location.pathname)
+  if (!match) {
+    return null
+  }
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
 function App() {
   const [publicFormSlug] = useState<string | null>(readPublicFormSlug)
+  const [publicVerifyCode] = useState<string | null>(readPublicVerifyCode)
   const [session, setSession] = useState<SessionState>({ kind: "loading" })
 
   useEffect(() => {
-    if (publicFormSlug) {
+    if (publicFormSlug || publicVerifyCode) {
       return
     }
     const controller = new AbortController()
@@ -71,7 +88,7 @@ function App() {
     return () => {
       controller.abort()
     }
-  }, [publicFormSlug])
+  }, [publicFormSlug, publicVerifyCode])
 
   const handleSignedIn = useCallback((user: AuthUser) => {
     setSession({ kind: "authenticated", user })
@@ -124,6 +141,10 @@ function App() {
 
   if (publicFormSlug) {
     return <PublicFormView slug={publicFormSlug} />
+  }
+
+  if (publicVerifyCode) {
+    return <PublicCertificateVerifyView certCode={publicVerifyCode} />
   }
 
   if (session.kind === "loading") {

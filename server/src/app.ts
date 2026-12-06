@@ -17,6 +17,7 @@ import { academyRouter } from "./modules/academy/academy.routes.js"
 import { aiRouter } from "./modules/ai/ai.routes.js"
 import { auditRouter } from "./modules/audit/audit.routes.js"
 import { authRouter } from "./modules/auth/auth.routes.js"
+import { certificatesRouter } from "./modules/certificates/certificates.routes.js"
 import { departmentsRouter } from "./modules/departments/departments.routes.js"
 import { eventsRouter } from "./modules/events/events.routes.js"
 import { executionRouter } from "./modules/execution/execution.routes.js"
@@ -107,6 +108,7 @@ export function createApp() {
   app.use("/api", apiLimiter)
   app.use("/api/auth/google", authSignInLimiter)
   app.use("/api/forms/public", publicFormLimiter)
+  app.use("/api/certificates/verify", publicFormLimiter)
 
   app.get("/api/health", async (_req: Request, res: Response) => {
     const database = await checkDatabaseHealth()
@@ -143,6 +145,7 @@ export function createApp() {
   app.use("/api/academy", academyRouter)
   app.use("/api/logistics", logisticsRouter)
   app.use("/api/events", eventsRouter)
+  app.use("/api/certificates", certificatesRouter)
   app.use("/api/forms", formsRouter)
   app.use("/api/workflows", workflowsRouter)
   app.use("/api/execution", executionRouter)
