@@ -98,6 +98,79 @@ function sanitizeFormFieldsArray(raw: unknown): Array<Record<string, unknown>> {
   return cleaned
 }
 
+function sanitizeSkillProblemsArray(
+  raw: unknown,
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) return []
+  const cleaned: Array<Record<string, unknown>> = []
+  const platforms = new Set(["CODEFORCES", "LEETCODE", "CSES", "OTHER"])
+
+  for (let i = 0; i < Math.min(raw.length, 10); i += 1) {
+    const item = raw[i]
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const title =
+      typeof rec["title"] === "string" ? rec["title"].trim().slice(0, 140) : ""
+    const rawPlatform = String(rec["platform"] ?? "CODEFORCES").toUpperCase()
+    const platform = platforms.has(rawPlatform) ? rawPlatform : "OTHER"
+    const externalId =
+      typeof rec["externalId"] === "string"
+        ? rec["externalId"].trim().slice(0, 100)
+        : ""
+    if (!title || !externalId) continue
+
+    let url = typeof rec["url"] === "string" ? rec["url"].trim().slice(0, 400) : ""
+    if (!/^https?:\/\//i.test(url)) {
+      if (platform === "CODEFORCES") {
+        const m = externalId.toUpperCase().match(/^(\d+)([A-Z]\d*)$/)
+        url = m
+          ? `https://codeforces.com/problemset/problem/${m[1]}/${m[2]}`
+          : "https://codeforces.com/problemset"
+      } else if (platform === "LEETCODE") {
+        url = `https://leetcode.com/problems/${externalId.toLowerCase()}/`
+      } else if (platform === "CSES") {
+        url = `https://cses.fi/problemset/task/${externalId}`
+      } else {
+        continue
+      }
+    }
+
+    cleaned.push({
+      title,
+      platform,
+      externalId: platform === "CODEFORCES" ? externalId.toUpperCase() : externalId,
+      url,
+      difficulty:
+        typeof rec["difficulty"] === "string"
+          ? rec["difficulty"].trim().slice(0, 40)
+          : "",
+      required: rec["required"] !== false,
+    })
+  }
+  return cleaned
+}
+
+function sanitizeSkillResourcesArray(
+  raw: unknown,
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) return []
+  const cleaned: Array<Record<string, unknown>> = []
+  for (let i = 0; i < Math.min(raw.length, 8); i += 1) {
+    const item = raw[i]
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const title =
+      typeof rec["title"] === "string" ? rec["title"].trim().slice(0, 120) : ""
+    const url = typeof rec["url"] === "string" ? rec["url"].trim().slice(0, 400) : ""
+    if (!title || !/^https?:\/\//i.test(url)) continue
+    const rawKind = String(rec["kind"] ?? "article").toLowerCase()
+    const kind =
+      rawKind === "video" || rawKind === "reference" ? rawKind : "article"
+    cleaned.push({ title, url, kind })
+  }
+  return cleaned
+}
+
 function sanitizeFieldValue(
   spec: AiBlueprintFieldSpec,
   raw: unknown,
@@ -137,6 +210,14 @@ function sanitizeFieldValue(
     }
     case "form_fields": {
       const rows = sanitizeFormFieldsArray(raw)
+      return rows.length > 0 ? rows : undefined
+    }
+    case "skill_problems": {
+      const rows = sanitizeSkillProblemsArray(raw)
+      return rows.length > 0 ? rows : undefined
+    }
+    case "skill_resources": {
+      const rows = sanitizeSkillResourcesArray(raw)
       return rows.length > 0 ? rows : undefined
     }
   }

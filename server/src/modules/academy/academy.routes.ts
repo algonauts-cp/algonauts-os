@@ -6,6 +6,7 @@ import {
   sendCsvDownload,
 } from "../../lib/route-helpers.js"
 import {
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
@@ -30,9 +31,21 @@ import {
   upsertParticipationSchema,
 } from "./academy.service.js"
 import {
+  createSkillEdge,
+  createSkillEdgeSchema,
+  createSkillNode,
+  createSkillNodeSchema,
+  deleteSkillEdge,
+  deleteSkillNode,
   getAcademySkillTree,
+  resetSkillTreeSchema,
+  resetSkillTreeToDefaults,
+  saveSkillTreeLayout,
+  saveSkillTreeLayoutSchema,
   toggleProblemSchema,
   toggleSkillProblemCompletion,
+  updateSkillNode,
+  updateSkillNodeSchema,
   verifySkillNodeProblems,
 } from "./skill-tree.service.js"
 
@@ -354,6 +367,169 @@ academyRouter.post(
         await verifySkillNodeProblems({
           actor: req.authUser!,
           nodeId: getParam(req, "nodeId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+const requireCurriculumManage = requireAnyPermission(
+  ["academy:manage_curriculum", "academy:manage_contests"],
+  "Curriculum management permission required.",
+)
+
+academyRouter.post(
+  "/skill-tree/nodes",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    const parsed = createSkillNodeSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid topic node payload.",
+      })
+      return
+    }
+    try {
+      res.status(201).json(
+        await createSkillNode({
+          actor: req.authUser!,
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.patch(
+  "/skill-tree/nodes/:nodeId",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    const parsed = updateSkillNodeSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid topic update payload.",
+      })
+      return
+    }
+    try {
+      res.json(
+        await updateSkillNode({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.delete(
+  "/skill-tree/nodes/:nodeId",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await deleteSkillNode({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/edges",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    const parsed = createSkillEdgeSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ??
+          "Invalid prerequisite link payload.",
+      })
+      return
+    }
+    try {
+      res.status(201).json(
+        await createSkillEdge({
+          actor: req.authUser!,
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.delete(
+  "/skill-tree/edges/:edgeId",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await deleteSkillEdge({
+          actor: req.authUser!,
+          edgeId: getParam(req, "edgeId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.patch(
+  "/skill-tree/layout",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    const parsed = saveSkillTreeLayoutSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid graph layout payload.",
+      })
+      return
+    }
+    try {
+      res.json(
+        await saveSkillTreeLayout({
+          actor: req.authUser!,
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/reset-defaults",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    const parsed = resetSkillTreeSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid reset mode payload.",
+      })
+      return
+    }
+    try {
+      res.json(
+        await resetSkillTreeToDefaults({
+          actor: req.authUser!,
+          input: parsed.data,
         }),
       )
     } catch (error) {
