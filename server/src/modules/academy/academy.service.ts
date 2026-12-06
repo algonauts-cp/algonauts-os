@@ -707,11 +707,7 @@ export async function syncSelfCodeforcesStats(actor: AuthUser) {
   const cleanHandle = user.cfHandle.trim()
   const hasManageAccess =
     actor.isAdmin || actor.permissions.includes("academy:manage_contests")
-  if (
-    !hasManageAccess &&
-    user.codeforcesProfile?.activitySyncedAt &&
-    user.codeforcesProfile.handle.toLowerCase() === cleanHandle.toLowerCase()
-  ) {
+  if (!hasManageAccess && user.codeforcesProfile?.activitySyncedAt) {
     const elapsed =
       Date.now() - user.codeforcesProfile.activitySyncedAt.getTime()
     if (elapsed < SELF_SYNC_COOLDOWN_MS) {

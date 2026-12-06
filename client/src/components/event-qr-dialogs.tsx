@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
-import jsQR from "jsqr"
-import QRCode from "qrcode"
 import {
   AlertCircle,
   Camera,
@@ -53,11 +51,14 @@ export function PassQrCodeGraphic({
 
   useEffect(() => {
     let active = true
-    QRCode.toDataURL(payload, {
-      width: size * 2,
-      margin: 2,
-      color: { dark: "#09090b", light: "#ffffff" },
-    })
+    import("qrcode")
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(payload, {
+          width: size * 2,
+          margin: 2,
+          color: { dark: "#09090b", light: "#ffffff" },
+        }),
+      )
       .then((url) => {
         if (active) {
           setDataUrl(url)
@@ -125,7 +126,7 @@ export function EventPassQrDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
+        <DialogHeader className="print-hidden">
           <DialogTitle className="flex items-center gap-2">
             <QrCode className="size-4 text-muted-foreground" />
             Event Entry Pass
@@ -155,7 +156,7 @@ export function EventPassQrDialog({
           </div>
         </div>
 
-        <DialogFooter className="sm:justify-between">
+        <DialogFooter className="print-hidden sm:justify-between">
           <Button
             type="button"
             variant="outline"
@@ -302,6 +303,7 @@ function QrScannerBody({
 
     let rafId = 0
     let active = true
+    let decodeQr: typeof import("jsqr").default | null = null
     const video = videoRef.current
     const canvas = canvasRef.current
     if (video && streamRef.current) {
@@ -313,14 +315,18 @@ function QrScannerBody({
       if (!active || !video || !canvas) {
         return
       }
-      if (video.readyState === video.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
+      if (
+        decodeQr &&
+        video.readyState === video.HAVE_ENOUGH_DATA &&
+        video.videoWidth > 0
+      ) {
         canvas.width = video.videoWidth
         canvas.height = video.videoHeight
         const ctx = canvas.getContext("2d", { willReadFrequently: true })
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
           const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-          const detected = jsQR(
+          const detected = decodeQr(
             imageData.data,
             imageData.width,
             imageData.height,
@@ -340,7 +346,20 @@ function QrScannerBody({
       rafId = window.requestAnimationFrame(tick)
     }
 
-    rafId = window.requestAnimationFrame(tick)
+    void import("jsqr")
+      .then(({ default: jsQR }) => {
+        if (!active) return
+        decodeQr = jsQR
+        rafId = window.requestAnimationFrame(tick)
+      })
+      .catch(() => {
+        if (active) {
+          setCameraError(
+            "Could not load QR scanner library. Paste pass code (ALG-001), email, or roll number below.",
+          )
+        }
+      })
+
     return () => {
       active = false
       window.cancelAnimationFrame(rafId)
@@ -501,7 +520,7 @@ export function EventQrScannerDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="print-hidden">
           <DialogTitle className="flex items-center gap-2">
             <ScanLine className="size-4 text-muted-foreground" />
             Desk QR &amp; Pass Scanner

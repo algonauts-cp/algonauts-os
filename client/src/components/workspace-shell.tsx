@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import {
   Building2,
   Calendar,
@@ -29,31 +29,11 @@ import {
 } from "lucide-react"
 import { ActionInboxMenu } from "@/components/action-inbox-menu"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
-import { AuditLogsView } from "@/components/audit-logs-view"
 import {
   CommandPalette,
   type CommandRouteItem,
 } from "@/components/command-palette"
-import { DepartmentsView } from "@/components/departments-view"
-import { EventsView } from "@/components/events-view"
-import { FinanceView } from "@/components/finance-view"
-import { FormsView } from "@/components/forms-view"
-import { InsightsView } from "@/components/insights-view"
-import { LogisticsView } from "@/components/logistics-view"
-import { MailerView } from "@/components/mailer-view"
-import { MeetingsView } from "@/components/meetings-view"
-import {
-  MemberEventsView,
-  MemberPassesOverviewCard,
-} from "@/components/member-events-view"
-import { MyCertificatesView } from "@/components/my-certificates-view"
-import { MyReimbursementsView } from "@/components/my-reimbursements-view"
-import { MembersView } from "@/components/members-view"
-import { MyWorkflowTasksCard } from "@/components/my-workflow-tasks-card"
-import { ProfileView } from "@/components/profile-view"
-import { RolesView } from "@/components/roles-view"
-import { SlackView } from "@/components/slack-view"
-import { SystemHealthCard } from "@/components/system-health-card"
+import { ErrorBoundary } from "@/components/error-boundary"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -75,7 +55,110 @@ import {
   type AuthUser,
   type MemberRecord,
 } from "@/lib/api"
-import { canAccessWorkspace, formatRoleLabel, getInitials } from "@/lib/roles"
+import {
+  canAccessWorkspace,
+  canSendSlackPing,
+  formatRoleLabel,
+  getInitials,
+} from "@/lib/roles"
+
+const AuditLogsView = lazy(() =>
+  import("@/components/audit-logs-view").then((m) => ({
+    default: m.AuditLogsView,
+  })),
+)
+const DepartmentsView = lazy(() =>
+  import("@/components/departments-view").then((m) => ({
+    default: m.DepartmentsView,
+  })),
+)
+const EventsView = lazy(() =>
+  import("@/components/events-view").then((m) => ({ default: m.EventsView })),
+)
+const FinanceView = lazy(() =>
+  import("@/components/finance-view").then((m) => ({
+    default: m.FinanceView,
+  })),
+)
+const FormsView = lazy(() =>
+  import("@/components/forms-view").then((m) => ({ default: m.FormsView })),
+)
+const InsightsView = lazy(() =>
+  import("@/components/insights-view").then((m) => ({
+    default: m.InsightsView,
+  })),
+)
+const LogisticsView = lazy(() =>
+  import("@/components/logistics-view").then((m) => ({
+    default: m.LogisticsView,
+  })),
+)
+const MailerView = lazy(() =>
+  import("@/components/mailer-view").then((m) => ({ default: m.MailerView })),
+)
+const MeetingsView = lazy(() =>
+  import("@/components/meetings-view").then((m) => ({
+    default: m.MeetingsView,
+  })),
+)
+const MemberEventsView = lazy(() =>
+  import("@/components/member-events-view").then((m) => ({
+    default: m.MemberEventsView,
+  })),
+)
+const MemberPassesOverviewCard = lazy(() =>
+  import("@/components/member-events-view").then((m) => ({
+    default: m.MemberPassesOverviewCard,
+  })),
+)
+const MyCertificatesView = lazy(() =>
+  import("@/components/my-certificates-view").then((m) => ({
+    default: m.MyCertificatesView,
+  })),
+)
+const MyReimbursementsView = lazy(() =>
+  import("@/components/my-reimbursements-view").then((m) => ({
+    default: m.MyReimbursementsView,
+  })),
+)
+const MembersView = lazy(() =>
+  import("@/components/members-view").then((m) => ({
+    default: m.MembersView,
+  })),
+)
+const MyWorkflowTasksCard = lazy(() =>
+  import("@/components/my-workflow-tasks-card").then((m) => ({
+    default: m.MyWorkflowTasksCard,
+  })),
+)
+const ProfileView = lazy(() =>
+  import("@/components/profile-view").then((m) => ({
+    default: m.ProfileView,
+  })),
+)
+const RolesView = lazy(() =>
+  import("@/components/roles-view").then((m) => ({ default: m.RolesView })),
+)
+const SlackView = lazy(() =>
+  import("@/components/slack-view").then((m) => ({ default: m.SlackView })),
+)
+const SystemHealthCard = lazy(() =>
+  import("@/components/system-health-card").then((m) => ({
+    default: m.SystemHealthCard,
+  })),
+)
+
+function ModuleLoadingFallback({
+  label = "Loading workspace module...",
+}: {
+  label?: string
+}) {
+  return (
+    <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-border/60 bg-card/40 font-mono text-xs text-muted-foreground">
+      {label}
+    </div>
+  )
+}
 
 type WorkspaceTab =
   | "overview"
@@ -308,6 +391,25 @@ export function WorkspaceShell({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [mobileMenuOpen])
 
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readInitialRouteState()
+      setActiveTab(next.tab)
+      setEventsRoute((prev) => {
+        if (prev.eventId === next.eventId && prev.subtab === next.subtab) {
+          return prev
+        }
+        return {
+          eventId: next.eventId,
+          subtab: next.subtab,
+          seq: prev.seq + 1,
+        }
+      })
+    }
+    window.addEventListener("popstate", onPopState)
+    return () => window.removeEventListener("popstate", onPopState)
+  }, [])
+
   const navigateToTab = (tab: WorkspaceTab) => {
     if (tab === "academy") {
       onOpenAcademyPortal()
@@ -315,15 +417,15 @@ export function WorkspaceShell({
     }
     setActiveTab(tab)
     if (typeof window !== "undefined") {
-      window.history.replaceState(
-        {},
-        "",
-        buildSearchUrl({
-          tab,
-          eventId: tab === "events" ? eventsRoute.eventId : null,
-          subtab: tab === "events" ? eventsRoute.subtab : null,
-        }),
-      )
+      const nextUrl = buildSearchUrl({
+        tab,
+        eventId: tab === "events" ? eventsRoute.eventId : null,
+        subtab: tab === "events" ? eventsRoute.subtab : null,
+      })
+      const currentUrl = window.location.search || window.location.pathname
+      if (currentUrl !== nextUrl) {
+        window.history.pushState({}, "", nextUrl)
+      }
     }
   }
 
@@ -338,15 +440,15 @@ export function WorkspaceShell({
       }))
       setActiveTab("events")
       if (typeof window !== "undefined") {
-        window.history.replaceState(
-          {},
-          "",
-          buildSearchUrl({
-            tab: "events",
-            eventId: nextEventId,
-            subtab: nextSubtab,
-          }),
-        )
+        const nextUrl = buildSearchUrl({
+          tab: "events",
+          eventId: nextEventId,
+          subtab: nextSubtab,
+        })
+        const currentUrl = window.location.search || window.location.pathname
+        if (currentUrl !== nextUrl) {
+          window.history.pushState({}, "", nextUrl)
+        }
       }
       return
     }
@@ -361,7 +463,8 @@ export function WorkspaceShell({
   const canViewForms = canAccessWorkspace(user, "forms")
   const canViewLogistics = canAccessWorkspace(user, "logistics")
   const canViewFinance = canAccessWorkspace(user, "finance")
-  const canViewSlack = canAccessWorkspace(user, "slack")
+  const canViewSlack =
+    canAccessWorkspace(user, "slack") || canSendSlackPing(user)
   const canAccessMailer = canAccessWorkspace(user, "mail")
   const canViewInsights = canAccessWorkspace(user, "insights")
   const canManageRoles =
@@ -724,7 +827,7 @@ export function WorkspaceShell({
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       <aside
-        className={`hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 md:block ${
+        className={`print-hidden hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 md:block ${
           sidebarCollapsed ? "w-16" : "w-64"
         }`}
       >
@@ -734,7 +837,7 @@ export function WorkspaceShell({
       </aside>
 
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex md:hidden">
+        <div className="print-hidden fixed inset-0 z-40 flex md:hidden">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
@@ -749,7 +852,7 @@ export function WorkspaceShell({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
+        <header className="print-hidden sticky top-0 z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
           <div className="flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               <Button
@@ -1077,109 +1180,140 @@ export function WorkspaceShell({
                     </CardFooter>
                   </Card>
 
-                  {isSuperAdmin && <SystemHealthCard />}
+                  {isSuperAdmin && (
+                    <ErrorBoundary compact>
+                      <Suspense
+                        fallback={
+                          <ModuleLoadingFallback label="Loading system health..." />
+                        }
+                      >
+                        <SystemHealthCard />
+                      </Suspense>
+                    </ErrorBoundary>
+                  )}
                 </div>
 
-                <MemberPassesOverviewCard
-                  onOpenEventsPortal={() => navigateToTab("member-events")}
-                />
+                <ErrorBoundary compact>
+                  <Suspense fallback={null}>
+                    <MemberPassesOverviewCard
+                      onOpenEventsPortal={() => navigateToTab("member-events")}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
 
                 {canViewEvents && (
-                  <MyWorkflowTasksCard
-                    onOpenEvents={() => navigateToTab("events")}
-                  />
+                  <ErrorBoundary compact>
+                    <Suspense fallback={null}>
+                      <MyWorkflowTasksCard
+                        onOpenEvents={() => navigateToTab("events")}
+                      />
+                    </Suspense>
+                  </ErrorBoundary>
                 )}
               </div>
             )}
 
-            {effectiveTab === "member-events" && <MemberEventsView />}
+            {effectiveTab !== "overview" && (
+              <ErrorBoundary compact>
+                <Suspense fallback={<ModuleLoadingFallback />}>
+                  {effectiveTab === "member-events" && <MemberEventsView />}
 
-            {effectiveTab === "my-certificates" && <MyCertificatesView />}
+                  {effectiveTab === "my-certificates" && <MyCertificatesView />}
 
-            {effectiveTab === "my-claims" && <MyReimbursementsView />}
+                  {effectiveTab === "my-claims" && <MyReimbursementsView />}
 
-            {effectiveTab === "members" && canViewMembers && (
-              <MembersView
-                actor={user}
-                onActorSynced={onUserSynced}
-                onActorRolesUpdated={onRefreshCurrentUser}
-              />
-            )}
+                  {effectiveTab === "members" && canViewMembers && (
+                    <MembersView
+                      actor={user}
+                      onActorSynced={onUserSynced}
+                      onActorRolesUpdated={onRefreshCurrentUser}
+                    />
+                  )}
 
-            {effectiveTab === "departments" && canViewDepartments && (
-              <DepartmentsView
-                actor={user}
-                onDepartmentsChanged={onRefreshCurrentUser}
-              />
-            )}
+                  {effectiveTab === "departments" && canViewDepartments && (
+                    <DepartmentsView
+                      actor={user}
+                      onDepartmentsChanged={onRefreshCurrentUser}
+                    />
+                  )}
 
-            {effectiveTab === "meetings" && canViewMeetings && (
-              <MeetingsView
-                actor={user}
-                initialBanner={initialRoute.banner}
-              />
-            )}
+                  {effectiveTab === "meetings" && canViewMeetings && (
+                    <MeetingsView
+                      actor={user}
+                      initialBanner={initialRoute.banner}
+                    />
+                  )}
 
-            {effectiveTab === "events" && canViewEvents && (
-              <EventsView
-                key={`events-${eventsRoute.seq}`}
-                actor={user}
-                initialEventId={eventsRoute.eventId}
-                initialDetailTab={eventsRoute.subtab}
-                onSelectionSync={(evId, subtab) => {
-                  setEventsRoute((prev) => ({
-                    ...prev,
-                    eventId: evId,
-                    subtab,
-                  }))
-                  if (typeof window !== "undefined") {
-                    window.history.replaceState(
-                      {},
-                      "",
-                      buildSearchUrl({
-                        tab: "events",
-                        eventId: evId,
-                        subtab,
-                      }),
-                    )
-                  }
-                }}
-              />
-            )}
+                  {effectiveTab === "events" && canViewEvents && (
+                    <EventsView
+                      key={`events-${eventsRoute.seq}`}
+                      actor={user}
+                      initialEventId={eventsRoute.eventId}
+                      initialDetailTab={eventsRoute.subtab}
+                      onSelectionSync={(evId, subtab) => {
+                        setEventsRoute((prev) => ({
+                          ...prev,
+                          eventId: evId,
+                          subtab,
+                        }))
+                        if (typeof window !== "undefined") {
+                          window.history.replaceState(
+                            {},
+                            "",
+                            buildSearchUrl({
+                              tab: "events",
+                              eventId: evId,
+                              subtab,
+                            }),
+                          )
+                        }
+                      }}
+                    />
+                  )}
 
-            {effectiveTab === "forms" && canViewForms && (
-              <FormsView actor={user} />
-            )}
+                  {effectiveTab === "forms" && canViewForms && (
+                    <FormsView actor={user} />
+                  )}
 
-            {effectiveTab === "logistics" && canViewLogistics && (
-              <LogisticsView actor={user} />
-            )}
+                  {effectiveTab === "logistics" && canViewLogistics && (
+                    <LogisticsView actor={user} />
+                  )}
 
-            {effectiveTab === "finance" && canViewFinance && (
-              <FinanceView actor={user} />
-            )}
+                  {effectiveTab === "finance" && canViewFinance && (
+                    <FinanceView actor={user} />
+                  )}
 
-            {effectiveTab === "slack" && canViewSlack && (
-              <SlackView actor={user} />
-            )}
+                  {effectiveTab === "slack" && canViewSlack && (
+                    <SlackView actor={user} />
+                  )}
 
-            {effectiveTab === "mail" && canAccessMailer && (
-              <MailerView actor={user} initialBanner={initialRoute.banner} />
-            )}
+                  {effectiveTab === "mail" && canAccessMailer && (
+                    <MailerView
+                      actor={user}
+                      initialBanner={initialRoute.banner}
+                    />
+                  )}
 
-            {effectiveTab === "insights" && canViewInsights && <InsightsView />}
+                  {effectiveTab === "insights" && canViewInsights && (
+                    <InsightsView />
+                  )}
 
-            {effectiveTab === "roles" && canManageRoles && (
-              <RolesView
-                actor={user}
-                onRolesChanged={onRefreshCurrentUser}
-              />
-            )}
+                  {effectiveTab === "roles" && canManageRoles && (
+                    <RolesView
+                      actor={user}
+                      onRolesChanged={onRefreshCurrentUser}
+                    />
+                  )}
 
-            {effectiveTab === "audit" && canViewAudit && <AuditLogsView />}
+                  {effectiveTab === "audit" && canViewAudit && (
+                    <AuditLogsView />
+                  )}
 
-            {effectiveTab === "profile" && (
-              <ProfileView user={user} onProfileUpdated={onUserSynced} />
+                  {effectiveTab === "profile" && (
+                    <ProfileView user={user} onProfileUpdated={onUserSynced} />
+                  )}
+                </Suspense>
+              </ErrorBoundary>
             )}
           </div>
         </main>

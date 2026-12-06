@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   SubmitReimbursementDialog,
   type SubmitReimbursementInput,
@@ -18,6 +19,7 @@ import {
   formatInr,
   getClaimStatusBadgeVariant,
 } from "@/lib/finance-utils"
+import { sanitizeHttpUrl } from "@/lib/safe-format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -60,6 +62,8 @@ export function MyReimbursementsView() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [confirmWithdrawClaim, setConfirmWithdrawClaim] =
+    useState<ReimbursementClaimRecord | null>(null)
   const [filter, setFilter] = useState<ClaimFilter>("all")
   const [banner, setBanner] = useState<{
     type: "success" | "error"
@@ -131,6 +135,7 @@ export function MyReimbursementsView() {
     try {
       const next = await withdrawMyReimbursementClaim(claim.id)
       setPortal(next)
+      setConfirmWithdrawClaim(null)
       setBanner({
         type: "success",
         message: `Withdrew claim ${claim.claimCode}.`,
@@ -206,18 +211,34 @@ export function MyReimbursementsView() {
       {banner && (
         <div
           role={banner.type === "error" ? "alert" : "status"}
-          className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-xs ${
             banner.type === "error"
               ? "border-destructive/40 bg-destructive/10 text-destructive"
               : "border-border bg-muted/40 text-foreground"
           }`}
         >
-          {banner.type === "error" ? (
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          ) : (
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+          <div className="flex items-start gap-2">
+            {banner.type === "error" ? (
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+            )}
+            <span>{banner.message}</span>
+          </div>
+          {banner.type === "error" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={() => {
+                setRefreshing(true)
+                setReloadSeq((s) => s + 1)
+              }}
+            >
+              Retry
+            </Button>
           )}
-          <span>{banner.message}</span>
         </div>
       )}
 
@@ -386,25 +407,29 @@ export function MyReimbursementsView() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="inline-flex items-center gap-1">
-                        {claim.receiptUrl && (
-                          <a
-                            href={claim.receiptUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Open receipt"
-                            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                          >
-                            <ExternalLink className="size-3.5" />
-                          </a>
-                        )}
+                        {(() => {
+                          const safeUrl = sanitizeHttpUrl(claim.receiptUrl)
+                          return safeUrl ? (
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Open receipt"
+                              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                              <ExternalLink className="size-3.5" />
+                            </a>
+                          ) : null
+                        })()}
                         {claim.status === "SUBMITTED" && (
                           <Button
                             type="button"
                             size="icon-sm"
                             variant="ghost"
                             title="Withdraw claim"
+                            aria-label="Withdraw claim"
                             disabled={busyId === claim.id}
-                            onClick={() => void handleWithdrawClaim(claim)}
+                            onClick={() => setConfirmWithdrawClaim(claim)}
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
@@ -425,6 +450,28 @@ export function MyReimbursementsView() {
         events={portal?.events ?? []}
         busy={submitting}
         onSubmit={handleSubmitClaim}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmWithdrawClaim)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmWithdrawClaim(null)
+        }}
+        title="Withdraw Reimbursement Claim"
+        description={
+          confirmWithdrawClaim
+            ? `Withdraw ${confirmWithdrawClaim.claimCode} (${confirmWithdrawClaim.title}) for ${formatInr(confirmWithdrawClaim.amountInr)}?`
+            : ""
+        }
+        confirmLabel="Withdraw Claim"
+        busy={Boolean(
+          confirmWithdrawClaim && busyId === confirmWithdrawClaim.id,
+        )}
+        onConfirm={() => {
+          if (confirmWithdrawClaim) {
+            return handleWithdrawClaim(confirmWithdrawClaim)
+          }
+        }}
       />
     </div>
   )

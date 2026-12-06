@@ -1124,66 +1124,70 @@ export async function addWorkflowDependency(params: {
   }
 
   const prisma = requirePrismaClient()
-  const [tasks, edges] = await Promise.all([
-    prisma.eventTask.findMany({
-      where: { eventId: params.eventId, id: { in: [taskId, dependsOnTaskId] } },
-      select: { id: true, title: true, status: true },
-    }),
-    prisma.eventTaskDependency.findMany({
-      where: { eventId: params.eventId },
-      select: { id: true, taskId: true, dependsOnTaskId: true },
-    }),
-  ])
+  await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "Event" WHERE id = ${params.eventId} FOR UPDATE`
+    }
 
-  const targetTask = tasks.find((t) => t.id === taskId)
-  const prereqTask = tasks.find((t) => t.id === dependsOnTaskId)
-  if (!targetTask || !prereqTask) {
-    throw new HttpError(
-      400,
-      "Both tasks must belong to the same event workflow.",
+    const [tasks, edges] = await Promise.all([
+      tx.eventTask.findMany({
+        where: { eventId: params.eventId, id: { in: [taskId, dependsOnTaskId] } },
+        select: { id: true, title: true, status: true },
+      }),
+      tx.eventTaskDependency.findMany({
+        where: { eventId: params.eventId },
+        select: { id: true, taskId: true, dependsOnTaskId: true },
+      }),
+    ])
+
+    const targetTask = tasks.find((t) => t.id === taskId)
+    const prereqTask = tasks.find((t) => t.id === dependsOnTaskId)
+    if (!targetTask || !prereqTask) {
+      throw new HttpError(
+        400,
+        "Both tasks must belong to the same event workflow.",
+      )
+    }
+
+    const alreadyExists = edges.some(
+      (e) => e.taskId === taskId && e.dependsOnTaskId === dependsOnTaskId,
     )
-  }
+    if (alreadyExists) {
+      throw new HttpError(409, "This dependency edge already exists.")
+    }
 
-  const alreadyExists = edges.some(
-    (e) => e.taskId === taskId && e.dependsOnTaskId === dependsOnTaskId,
-  )
-  if (alreadyExists) {
-    throw new HttpError(409, "This dependency edge already exists.")
-  }
+    if (wouldCreateCycle(edges, taskId, dependsOnTaskId)) {
+      throw new HttpError(
+        400,
+        `Cycle detected: "${prereqTask.title}" already depends on "${targetTask.title}", so linking them would break the acyclic workflow DAG.`,
+      )
+    }
 
-  if (wouldCreateCycle(edges, taskId, dependsOnTaskId)) {
-    throw new HttpError(
-      400,
-      `Cycle detected: "${prereqTask.title}" already depends on "${targetTask.title}", so linking them would break the acyclic workflow DAG.`,
-    )
-  }
+    // If the downstream task was already VERIFIED while adding an unverified upstream prerequisite, block it cleanly
+    const downgradeTarget =
+      targetTask.status === WorkflowTaskStatus.VERIFIED &&
+      prereqTask.status !== WorkflowTaskStatus.VERIFIED
 
-  // If the downstream task was already VERIFIED while adding an unverified upstream prerequisite, reopen it to IN_REVIEW
-  const downgradeTarget =
-    targetTask.status === WorkflowTaskStatus.VERIFIED &&
-    prereqTask.status !== WorkflowTaskStatus.VERIFIED
-
-  await prisma.$transaction([
-    prisma.eventTaskDependency.create({
+    await tx.eventTaskDependency.create({
       data: {
         eventId: params.eventId,
         taskId,
         dependsOnTaskId,
       },
-    }),
-    ...(downgradeTarget
-      ? [
-          prisma.eventTask.update({
-            where: { id: targetTask.id },
-            data: {
-              status: WorkflowTaskStatus.BLOCKED,
-              verifiedByUserId: null,
-              verifiedAt: null,
-            },
-          }),
-        ]
-      : []),
-    prisma.auditLog.create({
+    })
+
+    if (downgradeTarget) {
+      await tx.eventTask.update({
+        where: { id: targetTask.id },
+        data: {
+          status: WorkflowTaskStatus.BLOCKED,
+          verifiedByUserId: null,
+          verifiedAt: null,
+        },
+      })
+    }
+
+    await tx.auditLog.create({
       data: {
         actorUserId: params.actor.id,
         action: "WORKFLOW_DEPENDENCY_ADDED",
@@ -1195,8 +1199,8 @@ export async function addWorkflowDependency(params: {
           dependsOnTitle: prereqTask.title,
         },
       },
-    }),
-  ])
+    })
+  })
 
   return getEventWorkflowWorkspace(params)
 }
@@ -1408,6 +1412,17 @@ export async function updateEventAsset(params: {
         "Missing docs:approve_lock permission to unlock a locked asset.",
       )
     }
+  }
+
+  if (
+    existing.stage === AssetStage.PRINT_READY &&
+    nextStage === AssetStage.PRINT_READY &&
+    !ctx.canApproveAssets
+  ) {
+    throw new HttpError(
+      403,
+      "This deliverable is Print Ready and cannot be edited without docs:approve_lock (move it back to Draft/In Review or request approver permission).",
+    )
   }
 
   const promotingToRestricted =

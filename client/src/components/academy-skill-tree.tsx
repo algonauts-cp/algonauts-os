@@ -27,6 +27,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { SkillNodeCreateDialog } from "@/components/skill-node-create-dialog"
 import { SkillNodeEditorPanel } from "@/components/skill-node-editor-panel"
 import { SkillSkipTestDialog } from "@/components/skill-skip-test-dialog"
@@ -34,6 +35,13 @@ import { SkillTopicStudyView } from "@/components/skill-topic-study-view"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   type AcademySkillTreeResponse,
   ApiError,
@@ -301,6 +309,7 @@ export function AcademySkillTreeView({
     string | null
   >(null)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+  const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const hasAutoFittedRef = useRef(false)
@@ -757,6 +766,7 @@ export function AcademySkillTreeView({
       () => resetSkillTreeToDefaults("MERGE_MISSING"),
       "Restored missing default Algonauts CP topics.",
     )
+    setConfirmRestoreOpen(false)
   }
 
   const handleSelectNode = (nodeId: string) => {
@@ -1026,18 +1036,21 @@ export function AcademySkillTreeView({
             />
           </div>
 
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            aria-label="Filter topics by category"
-            className="h-7 rounded-md border border-border bg-background px-2 font-mono text-[11px] text-foreground outline-none"
-          >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat === "ALL" ? "All Tracks" : cat}
-              </option>
-            ))}
-          </select>
+          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+            <SelectTrigger
+              aria-label="Filter topics by category"
+              className="h-7 w-36 font-mono text-[11px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {categories.map((cat) => (
+                <SelectItem key={cat} value={cat} className="text-xs">
+                  {cat === "ALL" ? "All Tracks" : cat}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1172,7 +1185,7 @@ export function AcademySkillTreeView({
               size="sm"
               variant="outline"
               disabled={editorBusy}
-              onClick={() => void handleRestoreDefaults()}
+              onClick={() => setConfirmRestoreOpen(true)}
               className="h-7 gap-1 px-2.5 text-xs"
             >
               <RotateCcw className="size-3.5" />
@@ -1663,7 +1676,17 @@ export function AcademySkillTreeView({
                     key={node.id}
                     transform={`translate(${cx}, ${cy})`}
                     data-skill-node="true"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${node.title} — ${node.status.toLowerCase().replaceAll("_", " ")} (${node.solvedCount}/${Math.max(1, node.requiredTarget || node.problems.length)} solved)`}
+                    aria-pressed={isSelected}
                     opacity={nodeOpacity}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        handleSelectNode(node.id)
+                      }
+                    }}
                     onMouseEnter={() => setHoveredNodeId(node.id)}
                     onMouseLeave={() => {
                       if (hoveredNodeId === node.id) setHoveredNodeId(null)
@@ -2084,6 +2107,17 @@ export function AcademySkillTreeView({
           }}
         />
       )}
+
+      <ConfirmActionDialog
+        open={confirmRestoreOpen}
+        onOpenChange={setConfirmRestoreOpen}
+        title="Restore Default Skill Tree Seed"
+        destructive={false}
+        description="Reset your personal constellation layout and re-add any missing default Algonauts CP curriculum topics and prerequisite links?"
+        confirmLabel="Restore Seed Topics"
+        busy={editorBusy}
+        onConfirm={handleRestoreDefaults}
+      />
     </div>
   )
 }

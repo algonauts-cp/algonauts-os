@@ -1,7 +1,13 @@
 import { Router, type NextFunction, type Request, type Response } from "express"
-import { HttpError } from "../../lib/http-error.js"
+import { createUserRateLimiter, handleRouteError } from "../../lib/route-helpers.js"
 import { requireAuth } from "../../middleware/require-auth.js"
 import { aiAutofillSchema, autofillFormWithAi } from "./ai.service.js"
+
+const aiAutofillLimiter = createUserRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 35,
+  message: "Too many AI autofill requests. Wait a moment and retry.",
+})
 
 export const aiRouter = Router()
 
@@ -9,6 +15,7 @@ aiRouter.use(requireAuth)
 
 aiRouter.post(
   "/autofill",
+  aiAutofillLimiter,
   async (req: Request, res: Response, next: NextFunction) => {
     const parsed = aiAutofillSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -22,11 +29,7 @@ aiRouter.post(
       const result = await autofillFormWithAi(parsed.data)
       res.json(result)
     } catch (error) {
-      if (error instanceof HttpError) {
-        res.status(error.statusCode).json({ error: error.message })
-        return
-      }
-      next(error)
+      handleRouteError(error, res, next)
     }
   },
 )

@@ -1,5 +1,15 @@
 import { type Request, type Response, Router } from "express"
-import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+import {
+  createUserRateLimiter,
+  getParam,
+  handleRouteError,
+} from "../../lib/route-helpers.js"
+
+const insightsGenerateLimiter = createUserRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  message: "Too many insight generation requests. Wait a moment before generating again.",
+})
 import {
   requireAdmin,
   requireAnyPermission,
@@ -58,7 +68,10 @@ insightsRouter.patch(
   },
 )
 
-insightsRouter.post("/generate", async (req: Request, res: Response, next) => {
+insightsRouter.post(
+  "/generate",
+  insightsGenerateLimiter,
+  async (req: Request, res: Response, next) => {
   const parsed = generateInsightSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({

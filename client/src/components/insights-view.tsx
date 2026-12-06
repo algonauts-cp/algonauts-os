@@ -683,9 +683,11 @@ export function InsightsView() {
                           </SelectItem>
                         )}
                         {workspace.eventsForSelection.length === 0 ? (
-                          <SelectItem value="none">
-                            No events created yet
-                          </SelectItem>
+                          effectiveScope !== "CUSTOM" && (
+                            <SelectItem value="none">
+                              No events created yet
+                            </SelectItem>
+                          )
                         ) : (
                           workspace.eventsForSelection.map((ev) => (
                             <SelectItem key={ev.id} value={ev.id}>
@@ -728,9 +730,11 @@ export function InsightsView() {
                           </SelectItem>
                         )}
                         {workspace.membersForSelection.length === 0 ? (
-                          <SelectItem value="none">
-                            No active members found
-                          </SelectItem>
+                          effectiveScope !== "CUSTOM" && (
+                            <SelectItem value="none">
+                              No active members found
+                            </SelectItem>
+                          )
                         ) : (
                           workspace.membersForSelection.map((member) => (
                             <SelectItem key={member.id} value={member.id}>

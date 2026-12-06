@@ -658,6 +658,12 @@ export async function submitSkipTest(params: {
     })
 
   const mcqTotal = review.length
+  if (orderedIds.length > 0 && mcqTotal === 0) {
+    throw new HttpError(
+      409,
+      "Skip test questions were revised by an instructor during this attempt. Refresh and start a new attempt.",
+    )
+  }
   const requiredMcqs = requiredMcqPassCount(mcqTotal)
 
   let cfVerified = false
@@ -681,7 +687,7 @@ export async function submitSkipTest(params: {
   const passed =
     !expired &&
     cfVerified &&
-    (mcqTotal === 0 || mcqScore >= requiredMcqs)
+    (orderedIds.length === 0 || (mcqTotal > 0 && mcqScore >= requiredMcqs))
 
   let failureReason: string | null = null
   if (!passed) {

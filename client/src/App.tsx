@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useState } from "react"
-import { AcademyPortalShell } from "@/components/academy-portal-shell"
+import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { RefreshCw } from "lucide-react"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
-import { PublicCertificateVerifyView } from "@/components/public-certificate-verify-view"
-import { PublicFormView } from "@/components/public-form-view"
-import { SignInView } from "@/components/sign-in-view"
-import { WorkspaceShell } from "@/components/workspace-shell"
+import { ErrorBoundary } from "@/components/error-boundary"
+import { Button } from "@/components/ui/button"
 import {
   type AuthConfig,
   type AuthUser,
@@ -12,22 +10,45 @@ import {
   getCurrentUser,
   logout,
   type MemberRecord,
+  setUnauthorizedHandler,
 } from "@/lib/api"
+
+const AcademyPortalShell = lazy(() =>
+  import("@/components/academy-portal-shell").then((m) => ({
+    default: m.AcademyPortalShell,
+  })),
+)
+const PublicCertificateVerifyView = lazy(() =>
+  import("@/components/public-certificate-verify-view").then((m) => ({
+    default: m.PublicCertificateVerifyView,
+  })),
+)
+const PublicFormView = lazy(() =>
+  import("@/components/public-form-view").then((m) => ({
+    default: m.PublicFormView,
+  })),
+)
+const SignInView = lazy(() =>
+  import("@/components/sign-in-view").then((m) => ({
+    default: m.SignInView,
+  })),
+)
+const WorkspaceShell = lazy(() =>
+  import("@/components/workspace-shell").then((m) => ({
+    default: m.WorkspaceShell,
+  })),
+)
 
 type SessionState =
   | { kind: "loading" }
-  | { kind: "unauthenticated"; config: AuthConfig }
+  | { kind: "unauthenticated"; config: AuthConfig; notice?: string | null }
   | { kind: "authenticated"; user: AuthUser }
   | { kind: "error"; message: string }
 
 function readPublicFormSlug(): string | null {
-  if (typeof window === "undefined") {
-    return null
-  }
+  if (typeof window === "undefined") return null
   const match = /^\/f\/([^/]+)\/?$/.exec(window.location.pathname)
-  if (!match) {
-    return null
-  }
+  if (!match) return null
   try {
     return decodeURIComponent(match[1])
   } catch {
@@ -36,13 +57,9 @@ function readPublicFormSlug(): string | null {
 }
 
 function readPublicVerifyCode(): string | null {
-  if (typeof window === "undefined") {
-    return null
-  }
+  if (typeof window === "undefined") return null
   const match = /^\/verify\/([^/]+)\/?$/.exec(window.location.pathname)
-  if (!match) {
-    return null
-  }
+  if (!match) return null
   try {
     return decodeURIComponent(match[1])
   } catch {
@@ -51,25 +68,40 @@ function readPublicVerifyCode(): string | null {
 }
 
 function readIsAcademyRoute(): boolean {
-  if (typeof window === "undefined") {
-    return false
-  }
+  if (typeof window === "undefined") return false
   const path = window.location.pathname
   const tab = new URLSearchParams(window.location.search).get("tab")
+  return path === "/academy" || path.startsWith("/academy/") || tab === "academy"
+}
+
+function RouteLoadingFallback({ label = "Loading view..." }: { label?: string }) {
   return (
-    path === "/academy" || path.startsWith("/academy/") || tab === "academy"
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-6">
+      <div className="flex flex-col items-center gap-3 font-mono text-xs text-muted-foreground">
+        <AlgonautsLogo size="md" className="animate-pulse" />
+        <span>{label}</span>
+      </div>
+    </div>
   )
 }
 
 function App() {
-  const [publicFormSlug] = useState<string | null>(readPublicFormSlug)
-  const [publicVerifyCode] = useState<string | null>(readPublicVerifyCode)
+  const [publicFormSlug, setPublicFormSlug] = useState<string | null>(
+    readPublicFormSlug,
+  )
+  const [publicVerifyCode, setPublicVerifyCode] = useState<string | null>(
+    readPublicVerifyCode,
+  )
   const [isAcademyPortal, setIsAcademyPortal] =
     useState<boolean>(readIsAcademyRoute)
   const [session, setSession] = useState<SessionState>({ kind: "loading" })
+  const [authConfigCache, setAuthConfigCache] = useState<AuthConfig | null>(null)
+  const [bootSeq, setBootSeq] = useState(0)
 
   useEffect(() => {
     const handlePopState = () => {
+      setPublicFormSlug(readPublicFormSlug())
+      setPublicVerifyCode(readPublicVerifyCode())
       setIsAcademyPortal(readIsAcademyRoute())
     }
     window.addEventListener("popstate", handlePopState)
@@ -101,9 +133,8 @@ function App() {
       getCurrentUser(controller.signal),
     ])
       .then(([config, user]) => {
-        if (controller.signal.aborted) {
-          return
-        }
+        if (controller.signal.aborted) return
+        setAuthConfigCache(config)
         if (user) {
           setSession({ kind: "authenticated", user })
         } else {
@@ -111,9 +142,7 @@ function App() {
         }
       })
       .catch((error) => {
-        if (controller.signal.aborted) {
-          return
-        }
+        if (controller.signal.aborted) return
         const message =
           error instanceof Error
             ? error.message
@@ -121,36 +150,75 @@ function App() {
         setSession({ kind: "error", message })
       })
 
-    return () => {
-      controller.abort()
-    }
-  }, [publicFormSlug, publicVerifyCode])
+    return () => controller.abort()
+  }, [publicFormSlug, publicVerifyCode, bootSeq])
+
+  // Global 401 session expiry recovery back to Sign-In without trapping users
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setSession((prev) => {
+        if (prev.kind !== "authenticated") return prev
+        const fallbackConfig: AuthConfig = authConfigCache ?? {
+          googleClientId:
+            (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ??
+            null,
+          allowedDomain: "adypu.edu.in",
+        }
+        return {
+          kind: "unauthenticated",
+          config: fallbackConfig,
+          notice: "Your session expired or was revoked. Please sign in again.",
+        }
+      })
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [authConfigCache])
 
   const handleSignedIn = useCallback((user: AuthUser) => {
     setSession({ kind: "authenticated", user })
   }, [])
 
   const handleLogout = useCallback(async () => {
-    await logout()
-    const config = await getAuthConfig()
-    setSession({ kind: "unauthenticated", config })
-  }, [])
+    try {
+      await logout()
+    } catch {
+      // Clear local session regardless of transient network failure
+    }
+    try {
+      const config = await getAuthConfig()
+      setAuthConfigCache(config)
+      setSession({ kind: "unauthenticated", config })
+    } catch {
+      setSession({
+        kind: "unauthenticated",
+        config: authConfigCache ?? {
+          googleClientId:
+            (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ??
+            null,
+          allowedDomain: "adypu.edu.in",
+        },
+      })
+    }
+  }, [authConfigCache])
 
   const handleRefreshCurrentUser = useCallback(async () => {
-    const user = await getCurrentUser()
-    if (user) {
-      setSession({ kind: "authenticated", user })
-    } else {
-      const config = await getAuthConfig()
-      setSession({ kind: "unauthenticated", config })
+    try {
+      const user = await getCurrentUser()
+      if (user) {
+        setSession({ kind: "authenticated", user })
+      } else {
+        const config = await getAuthConfig()
+        setAuthConfigCache(config)
+        setSession({ kind: "unauthenticated", config })
+      }
+    } catch {
+      // Preserve current view on transient refresh errors
     }
   }, [])
 
   const handleUserSynced = useCallback((member: MemberRecord) => {
     setSession((prev) => {
-      if (prev.kind !== "authenticated") {
-        return prev
-      }
+      if (prev.kind !== "authenticated") return prev
       return {
         kind: "authenticated",
         user: {
@@ -175,62 +243,60 @@ function App() {
     })
   }, [])
 
-  if (publicFormSlug) {
-    return <PublicFormView slug={publicFormSlug} />
-  }
-
-  if (publicVerifyCode) {
-    return <PublicCertificateVerifyView certCode={publicVerifyCode} />
-  }
-
-  if (session.kind === "loading") {
-    return (
-      <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-6">
-        <div className="flex flex-col items-center gap-3 font-mono text-xs text-muted-foreground">
-          <AlgonautsLogo size="md" className="animate-pulse" />
-          <span>Verifying session...</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (session.kind === "error") {
-    return (
-      <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-6">
-        <div className="max-w-md rounded-xl border border-border bg-card p-6 text-center space-y-2">
-          <p className="text-sm font-medium">Server Unreachable</p>
-          <p className="font-mono text-xs text-muted-foreground">
-            {session.message}
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  if (session.kind === "unauthenticated") {
-    return (
-      <SignInView config={session.config} onSignedIn={handleSignedIn} />
-    )
-  }
-
-  if (isAcademyPortal) {
-    return (
-      <AcademyPortalShell
-        user={session.user}
-        onExitPortal={exitAcademyPortal}
-        onLogout={handleLogout}
-      />
-    )
-  }
-
   return (
-    <WorkspaceShell
-      user={session.user}
-      onUserSynced={handleUserSynced}
-      onRefreshCurrentUser={handleRefreshCurrentUser}
-      onOpenAcademyPortal={openAcademyPortal}
-      onLogout={handleLogout}
-    />
+    <ErrorBoundary fallbackTitle="Algonauts OS failed to render">
+      <Suspense fallback={<RouteLoadingFallback />}>
+        {publicFormSlug ? (
+          <PublicFormView slug={publicFormSlug} />
+        ) : publicVerifyCode ? (
+          <PublicCertificateVerifyView certCode={publicVerifyCode} />
+        ) : session.kind === "loading" ? (
+          <RouteLoadingFallback label="Verifying session..." />
+        ) : session.kind === "error" ? (
+          <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-6">
+            <div className="max-w-md rounded-xl border border-border bg-card p-6 text-center space-y-3">
+              <p className="text-sm font-semibold">Server Unreachable</p>
+              <p className="font-mono text-xs text-muted-foreground">
+                {session.message}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="gap-1.5 text-xs"
+                onClick={() => {
+                  setSession({ kind: "loading" })
+                  setBootSeq((s) => s + 1)
+                }}
+              >
+                <RefreshCw className="size-3.5" />
+                <span>Retry Connection</span>
+              </Button>
+            </div>
+          </div>
+        ) : session.kind === "unauthenticated" ? (
+          <SignInView
+            config={session.config}
+            notice={session.notice}
+            onSignedIn={handleSignedIn}
+          />
+        ) : isAcademyPortal ? (
+          <AcademyPortalShell
+            user={session.user}
+            onExitPortal={exitAcademyPortal}
+            onLogout={handleLogout}
+          />
+        ) : (
+          <WorkspaceShell
+            user={session.user}
+            onUserSynced={handleUserSynced}
+            onRefreshCurrentUser={handleRefreshCurrentUser}
+            onOpenAcademyPortal={openAcademyPortal}
+            onLogout={handleLogout}
+          />
+        )}
+      </Suspense>
+    </ErrorBoundary>
   )
 }
 

@@ -15,6 +15,7 @@ import {
   UserMinus,
   UserPlus,
 } from "lucide-react"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
@@ -427,6 +428,12 @@ export function DepartmentsView({
   const [pingMember, setPingMember] = useState<DepartmentMemberRecord | null>(
     null,
   )
+  const [confirmToggleDept, setConfirmToggleDept] =
+    useState<DepartmentRecord | null>(null)
+  const [confirmRemoveMember, setConfirmRemoveMember] = useState<{
+    dept: DepartmentRecord
+    member: DepartmentMemberRecord
+  } | null>(null)
   const actorCanPing = canSendSlackPing(actor)
 
   const reload = useCallback(() => {
@@ -464,6 +471,7 @@ export function DepartmentsView({
     setError(null)
     try {
       await updateDepartment(dept.id, { isActive: !dept.isActive })
+      setConfirmToggleDept(null)
       reload()
       await onDepartmentsChanged()
     } catch (err) {
@@ -502,6 +510,7 @@ export function DepartmentsView({
     setError(null)
     try {
       await removeDepartmentMember(dept.id, userId)
+      setConfirmRemoveMember(null)
       reload()
       await onDepartmentsChanged()
     } catch (err) {
@@ -545,10 +554,21 @@ export function DepartmentsView({
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
         >
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            onClick={reload}
+          >
+            Retry
+          </Button>
         </div>
       )}
 
@@ -648,7 +668,12 @@ export function DepartmentsView({
                               ? "Archive department"
                               : "Restore department"
                           }
-                          onClick={() => void handleToggleActive(dept)}
+                          aria-label={
+                            dept.isActive
+                              ? `Archive ${dept.name}`
+                              : `Restore ${dept.name}`
+                          }
+                          onClick={() => setConfirmToggleDept(dept)}
                         >
                           {dept.isActive ? (
                             <Archive className="size-3.5" />
@@ -790,11 +815,12 @@ export function DepartmentsView({
                                           `remove:${dept.id}:${member.userId}`
                                         }
                                         title="Remove from department"
+                                        aria-label={`Remove ${member.name} from ${dept.name}`}
                                         onClick={() =>
-                                          void handleRemoveMember(
+                                          setConfirmRemoveMember({
                                             dept,
-                                            member.userId,
-                                          )
+                                            member,
+                                          })
                                         }
                                       >
                                         <UserMinus className="size-3.5" />
@@ -867,6 +893,64 @@ export function DepartmentsView({
           targetEmail={pingMember.email}
         />
       )}
+
+      <ConfirmActionDialog
+        open={Boolean(confirmToggleDept)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmToggleDept(null)
+        }}
+        title={
+          confirmToggleDept?.isActive
+            ? "Archive Department"
+            : "Restore Department"
+        }
+        destructive={Boolean(confirmToggleDept?.isActive)}
+        description={
+          confirmToggleDept
+            ? confirmToggleDept.isActive
+              ? `Archive "${confirmToggleDept.name}"? Team permissions granted through it will pause until restored.`
+              : `Restore "${confirmToggleDept.name}" to active departments?`
+            : ""
+        }
+        confirmLabel={
+          confirmToggleDept?.isActive ? "Archive Department" : "Restore"
+        }
+        busy={Boolean(
+          confirmToggleDept && busyKey === `archive:${confirmToggleDept.id}`,
+        )}
+        onConfirm={() => {
+          if (confirmToggleDept) {
+            return handleToggleActive(confirmToggleDept)
+          }
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmRemoveMember)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRemoveMember(null)
+        }}
+        title="Remove Department Member"
+        description={
+          confirmRemoveMember
+            ? `Remove ${confirmRemoveMember.member.name} from ${confirmRemoveMember.dept.name}?`
+            : ""
+        }
+        confirmLabel="Remove Member"
+        busy={Boolean(
+          confirmRemoveMember &&
+            busyKey ===
+              `remove:${confirmRemoveMember.dept.id}:${confirmRemoveMember.member.userId}`,
+        )}
+        onConfirm={() => {
+          if (confirmRemoveMember) {
+            return handleRemoveMember(
+              confirmRemoveMember.dept,
+              confirmRemoveMember.member.userId,
+            )
+          }
+        }}
+      />
     </div>
   )
 }

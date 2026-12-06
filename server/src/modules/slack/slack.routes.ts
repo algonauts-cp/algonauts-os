@@ -1,5 +1,12 @@
 import { type Request, type Response, Router } from "express"
 import { HttpError } from "../../lib/http-error.js"
+import { createUserRateLimiter } from "../../lib/route-helpers.js"
+
+const slackDispatchLimiter = createUserRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  message: "Slack dispatch rate limit exceeded. Wait a moment and retry.",
+})
 import {
   requireAdmin,
   requireAnyPermission,
@@ -38,6 +45,7 @@ import {
 const PING_ALLOWED_PERMISSIONS: PermissionKey[] = [
   "team:manage_members",
   "academy:manage_contests",
+  "academy:manage_curriculum",
   "events:create",
   "events:manage_roles",
   "forms:manage",
@@ -248,7 +256,7 @@ slackRouter.get("/ping-targets", async (req: Request, res: Response, next) => {
   }
 })
 
-slackRouter.post("/ping", async (req: Request, res: Response, next) => {
+slackRouter.post("/ping", slackDispatchLimiter, async (req: Request, res: Response, next) => {
   const actor = req.authUser!
   if (!hasPingPermission(actor)) {
     res.status(403).json({
@@ -278,6 +286,7 @@ slackRouter.post("/ping", async (req: Request, res: Response, next) => {
 
 slackRouter.post(
   "/broadcast",
+  slackDispatchLimiter,
   requirePermission("slack:broadcast"),
   async (req: Request, res: Response, next) => {
     const parsed = broadcastSchema.safeParse(req.body)

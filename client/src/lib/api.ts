@@ -382,6 +382,12 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
@@ -400,6 +406,13 @@ async function apiFetch<T>(
   const payload: unknown = await response.json().catch(() => null)
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      !path.startsWith("/api/auth/") &&
+      !path.startsWith("/api/forms/public/")
+    ) {
+      unauthorizedHandler?.()
+    }
     const message =
       payload &&
       typeof payload === "object" &&
@@ -459,14 +472,27 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
     credentials: "include",
     headers: { Accept: "application/json" },
   })
-  const payload = (await response.json()) as HealthResponse
+  const payload = (await response.json().catch(() => null)) as
+    | (Partial<HealthResponse> & { error?: string })
+    | null
+  if (!response.ok && response.status !== 503) {
+    if (response.status === 401) {
+      unauthorizedHandler?.()
+    }
+    throw new ApiError(
+      response.status,
+      typeof payload?.error === "string"
+        ? payload.error
+        : `Health check failed (${response.status})`,
+    )
+  }
   if (!payload || typeof payload.status !== "string" || !payload.database) {
     throw new ApiError(
       response.status,
       `Unexpected health response (${response.status})`,
     )
   }
-  return payload
+  return payload as HealthResponse
 }
 
 export async function listMembers(
@@ -3444,6 +3470,9 @@ export async function downloadCsvEndpoint(
     credentials: "include",
   })
   if (!response.ok) {
+    if (response.status === 401) {
+      unauthorizedHandler?.()
+    }
     const payload: unknown = await response.json().catch(() => null)
     const message =
       payload &&

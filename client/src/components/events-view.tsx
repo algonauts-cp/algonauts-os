@@ -23,6 +23,7 @@ import {
   CampusBlueprintMap,
   type CampusSlotTemplate,
 } from "@/components/campus-blueprint-map"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   EventDeleteDialog,
   EventEditorDialog,
@@ -143,7 +144,9 @@ export function EventsView({
     actor.permissions.includes("events:manage_roles")
   const allowSlackPing = canSendSlackPing(actor)
 
-  const [filter, setFilter] = useState<EventFilter>("active")
+  const [filter, setFilter] = useState<EventFilter>(() =>
+    initialEventId ? "all" : "active",
+  )
   const [events, setEvents] = useState<EventRecord[]>([])
   const [candidates, setCandidates] = useState<EventCandidateMember[]>([])
   const [selectedEventId, setSelectedEventId] = useState<string | null>(
@@ -169,6 +172,14 @@ export function EventsView({
   const [rosterAddOpen, setRosterAddOpen] = useState(false)
   const [editingRosterMember, setEditingRosterMember] =
     useState<EventRosterMemberRecord | null>(null)
+  const [confirmRoomDelete, setConfirmRoomDelete] = useState<{
+    event: EventRecord
+    room: EventRoomRecord
+  } | null>(null)
+  const [confirmRosterRemove, setConfirmRosterRemove] = useState<{
+    event: EventRecord
+    member: EventRosterMemberRecord
+  } | null>(null)
   const [pingTarget, setPingTarget] = useState<{
     id: string
     name: string
@@ -385,6 +396,7 @@ export function EventsView({
     try {
       const res = await deleteEventRoom(event.id, room.id)
       replaceEventInState(res.event, `Removed room ${room.roomCode}.`)
+      setConfirmRoomDelete(null)
     } catch (err) {
       setBanner({
         type: "error",
@@ -435,6 +447,7 @@ export function EventsView({
         res.event,
         `Removed ${member.name} from "${event.title}".`,
       )
+      setConfirmRosterRemove(null)
     } catch (err) {
       setBanner({
         type: "error",
@@ -799,7 +812,7 @@ export function EventsView({
                           setDetailTab("logistics")
                           onSelectionSync?.(selectedEvent.id, "logistics")
                         }}
-                        className="font-mono font-medium text-indigo-300 hover:underline underline-offset-2"
+                        className="font-mono font-medium text-indigo-600 dark:text-indigo-300 hover:underline underline-offset-2"
                       >
                         {selectedEvent.stats.logisticsCount} items
                       </button>
@@ -854,22 +867,6 @@ export function EventsView({
                     },
                   ]}
                 />
-
-                {detailTab !== "logistics" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5 font-mono text-xs"
-                    onClick={() => {
-                      setDetailTab("logistics")
-                      onSelectionSync?.(selectedEvent.id, "logistics")
-                    }}
-                  >
-                    <Boxes className="size-3.5" />
-                    <span>Event Logistics ({selectedEvent.stats.logisticsCount})</span>
-                  </Button>
-                )}
 
                 {detailTab === "floor-map" &&
                   selectedEvent.capabilities.canManageWorkspace && (
@@ -1056,6 +1053,7 @@ export function EventsView({
                                         type="button"
                                         size="icon-sm"
                                         variant="ghost"
+                                        aria-label={`Edit room ${room.roomCode}`}
                                         onClick={() => {
                                           setEditingRoom(room)
                                           setRoomDialogOpen(true)
@@ -1067,14 +1065,15 @@ export function EventsView({
                                         type="button"
                                         size="icon-sm"
                                         variant="ghost"
+                                        aria-label={`Delete room ${room.roomCode}`}
                                         disabled={
                                           busyKey === `rm-del:${room.id}`
                                         }
                                         onClick={() =>
-                                          void handleDeleteRoom(
-                                            selectedEvent,
+                                          setConfirmRoomDelete({
+                                            event: selectedEvent,
                                             room,
-                                          )
+                                          })
                                         }
                                       >
                                         <Trash2 className="size-3.5" />
@@ -1318,14 +1317,15 @@ export function EventsView({
                                         size="icon-sm"
                                         variant="ghost"
                                         title="Remove from event"
+                                        aria-label={`Remove ${member.name} from event`}
                                         disabled={
                                           busyKey === `ros-del:${member.userId}`
                                         }
                                         onClick={() =>
-                                          void handleRemoveRosterMember(
-                                            selectedEvent,
+                                          setConfirmRosterRemove({
+                                            event: selectedEvent,
                                             member,
-                                          )
+                                          })
                                         }
                                       >
                                         <Trash2 className="size-3.5" />
@@ -1433,6 +1433,57 @@ export function EventsView({
           }
         />
       )}
+
+      <ConfirmActionDialog
+        open={Boolean(confirmRoomDelete)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRoomDelete(null)
+        }}
+        title="Remove Room"
+        description={
+          confirmRoomDelete
+            ? `Remove ${confirmRoomDelete.room.roomCode} (${confirmRoomDelete.room.floorLabel}) from "${confirmRoomDelete.event.title}"? Assigned seats and crew placements on this room will be unassigned.`
+            : ""
+        }
+        confirmLabel="Remove Room"
+        busy={Boolean(
+          confirmRoomDelete && busyKey === `rm-del:${confirmRoomDelete.room.id}`,
+        )}
+        onConfirm={() => {
+          if (confirmRoomDelete) {
+            return handleDeleteRoom(
+              confirmRoomDelete.event,
+              confirmRoomDelete.room,
+            )
+          }
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmRosterRemove)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRosterRemove(null)
+        }}
+        title="Remove Crew Member"
+        description={
+          confirmRosterRemove
+            ? `Remove ${confirmRosterRemove.member.name} from the "${confirmRosterRemove.event.title}" operational roster?`
+            : ""
+        }
+        confirmLabel="Remove Member"
+        busy={Boolean(
+          confirmRosterRemove &&
+            busyKey === `ros-del:${confirmRosterRemove.member.userId}`,
+        )}
+        onConfirm={() => {
+          if (confirmRosterRemove) {
+            return handleRemoveRosterMember(
+              confirmRosterRemove.event,
+              confirmRosterRemove.member,
+            )
+          }
+        }}
+      />
     </div>
   )
 }

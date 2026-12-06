@@ -1315,38 +1315,16 @@ export function FormsView({ actor }: { actor: AuthUser }) {
     message: string
   } | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [listSeq, setListSeq] = useState(0)
+  const [detailSeq, setDetailSeq] = useState(0)
 
-  const reloadList = useCallback(async () => {
+  const reloadList = useCallback((refreshDetail = true) => {
     setIsRefreshing(true)
-    try {
-      const res = await listFormsWorkspace()
-      setCanManage(res.canManage)
-      setForms(res.forms)
-      setEvents(res.events)
-      const nextSelectedId =
-        selectedFormId && res.forms.some((f) => f.id === selectedFormId)
-          ? selectedFormId
-          : (res.forms[0]?.id ?? null)
-      setSelectedFormId(nextSelectedId)
-      if (res.canManage && nextSelectedId) {
-        const detailRes = await getFormDetail(nextSelectedId)
-        setDetail(detailRes.form)
-      } else {
-        setDetail(null)
-      }
-      setBanner((prev) => (prev?.type === "error" ? null : prev))
-    } catch (err) {
-      setBanner({
-        type: "error",
-        message:
-          err instanceof ApiError ? err.message : "Failed to refresh forms.",
-      })
-    } finally {
-      setLoading(false)
-      setLoadingDetail(false)
-      setIsRefreshing(false)
+    setListSeq((s) => s + 1)
+    if (refreshDetail) {
+      setDetailSeq((s) => s + 1)
     }
-  }, [selectedFormId])
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1361,7 +1339,12 @@ export function FormsView({ actor }: { actor: AuthUser }) {
             ? prev
             : (res.forms[0]?.id ?? null),
         )
+        if (!res.canManage) {
+          setDetail(null)
+        }
+        setBanner((prev) => (prev?.type === "error" ? null : prev))
         setLoading(false)
+        setIsRefreshing(false)
       })
       .catch((err) => {
         if (controller.signal.aborted) return
@@ -1371,9 +1354,10 @@ export function FormsView({ actor }: { actor: AuthUser }) {
             err instanceof ApiError ? err.message : "Failed to load forms.",
         })
         setLoading(false)
+        setIsRefreshing(false)
       })
     return () => controller.abort()
-  }, [])
+  }, [listSeq])
 
   useEffect(() => {
     if (!canManage || !selectedFormId) {
@@ -1400,7 +1384,7 @@ export function FormsView({ actor }: { actor: AuthUser }) {
         }
       })
     return () => controller.abort()
-  }, [canManage, selectedFormId])
+  }, [canManage, selectedFormId, detailSeq])
 
   const handleSelectForm = (formId: string) => {
     if (formId === selectedFormId) return
@@ -1455,7 +1439,7 @@ export function FormsView({ actor }: { actor: AuthUser }) {
       )
       setDetail(res.form)
       setSelectedFormId(res.form.id)
-      reloadList()
+      reloadList(false)
       setBanner({
         type: "success",
         message: `Created draft form "${res.form.title}". Configure fields and publish when ready.`,
@@ -1768,12 +1752,12 @@ export function FormsView({ actor }: { actor: AuthUser }) {
                 events={events}
                 onFormUpdated={(updated) => {
                   setDetail(updated)
-                  reloadList()
+                  reloadList(false)
                 }}
                 onFormDeleted={(deletedId) => {
                   setDetail(null)
                   setSelectedFormId((prev) => (prev === deletedId ? null : prev))
-                  reloadList()
+                  reloadList(false)
                   setBanner({
                     type: "success",
                     message: "Form deleted cleanly.",

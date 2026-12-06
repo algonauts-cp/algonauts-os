@@ -134,6 +134,12 @@ export async function getInsightsWorkspace(actor: AuthUser) {
     }),
     canSelectEvents || providerConfig.allowedScopes.includes(InsightScope.CUSTOM)
       ? prisma.event.findMany({
+          where:
+            actor.isAdmin ||
+            actor.permissions.includes("events:create") ||
+            actor.permissions.includes("tasks:manage")
+              ? undefined
+              : { status: { not: "DRAFT" } },
           select: { id: true, title: true, status: true, startsAt: true },
           orderBy: { startsAt: "desc" },
           take: 40,
@@ -283,6 +289,30 @@ export async function generateInsightReport(params: {
     )
   }
 
+  if (
+    params.input.eventId &&
+    (params.input.scope === InsightScope.EVENT_RETROSPECTIVE ||
+      params.input.scope === InsightScope.CUSTOM)
+  ) {
+    const canViewDrafts =
+      params.actor.isAdmin ||
+      params.actor.permissions.includes("events:create") ||
+      params.actor.permissions.includes("tasks:manage")
+    if (!canViewDrafts) {
+      const prismaCheck = requirePrismaClient()
+      const ev = await prismaCheck.event.findUnique({
+        where: { id: params.input.eventId },
+        select: { status: true, leadUserId: true },
+      })
+      if (ev && ev.status === "DRAFT" && ev.leadUserId !== params.actor.id) {
+        throw new HttpError(
+          403,
+          "Draft event insights are restricted to event leads and creators.",
+        )
+      }
+    }
+  }
+
   const { draft: localDraft, resolvedTargetUserId } =
     await synthesizeInsightDraft({
       scope: params.input.scope,
@@ -292,6 +322,12 @@ export async function generateInsightReport(params: {
       customContexts: params.input.customContexts,
       focusQuestion: params.input.focusQuestion,
       allowedScopes: providerConfig.allowedScopes,
+      canReadFinance: actorCanAccessWorkspace(params.actor, "finance"),
+      canReadLogistics: actorCanAccessWorkspace(params.actor, "logistics"),
+      canReadDraftEvents:
+        params.actor.isAdmin ||
+        params.actor.permissions.includes("events:create") ||
+        params.actor.permissions.includes("tasks:manage"),
     })
 
   let finalDraft = localDraft

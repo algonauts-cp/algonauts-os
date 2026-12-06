@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import type { SkillTreeNodeRecord, SkillTreeProblemRecord } from "@/lib/api"
+import { sanitizeHttpUrl } from "@/lib/safe-format"
 
 interface SkillTopicStudyViewProps {
   node: SkillTreeNodeRecord
@@ -251,24 +252,44 @@ export function SkillTopicStudyView({
                 <span>Concept Guide &amp; References</span>
               </div>
               {node.guideMarkdown && (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {node.guideMarkdown}
-                </p>
+                <div className="space-y-2">
+                  {node.guideMarkdown
+                    .split(/\n\n+/)
+                    .filter((para) => para.trim().length > 0)
+                    .map((para, idx) => (
+                      <p
+                        key={idx}
+                        className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground"
+                      >
+                        {para.trim()}
+                      </p>
+                    ))}
+                </div>
               )}
               {node.resources.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {node.resources.map((res) => (
-                    <a
-                      key={res.url}
-                      href={res.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/30 px-2.5 py-1 text-[11px] font-medium hover:bg-muted"
-                    >
-                      <span>{res.title}</span>
-                      <ExternalLink className="size-3" />
-                    </a>
-                  ))}
+                  {node.resources.map((res) => {
+                    const safeResUrl = sanitizeHttpUrl(res.url)
+                    return safeResUrl ? (
+                      <a
+                        key={res.url}
+                        href={safeResUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/30 px-2.5 py-1 text-[11px] font-medium hover:bg-muted"
+                      >
+                        <span>{res.title}</span>
+                        <ExternalLink className="size-3" />
+                      </a>
+                    ) : (
+                      <span
+                        key={res.url}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/20 px-2.5 py-1 text-[11px] text-muted-foreground"
+                      >
+                        {res.title}
+                      </span>
+                    )
+                  })}
                 </div>
               )}
             </div>
@@ -356,6 +377,13 @@ export function SkillTopicStudyView({
                         ) : (
                           <button
                             type="button"
+                            role="checkbox"
+                            aria-checked={problem.solved}
+                            aria-label={
+                              problem.solved
+                                ? `Mark "${problem.title}" unsolved`
+                                : `Mark "${problem.title}" solved`
+                            }
                             disabled={!canToggle || busy}
                             onClick={() =>
                               void onToggleProblem(
@@ -388,15 +416,24 @@ export function SkillTopicStudyView({
                               </span>
                             )}
                           </div>
-                          <a
-                            href={problem.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-sm font-medium hover:underline"
-                          >
-                            <span>{problem.title}</span>
-                            <ExternalLink className="size-3 text-muted-foreground" />
-                          </a>
+                          {(() => {
+                            const safeProblemUrl = sanitizeHttpUrl(problem.url)
+                            return safeProblemUrl ? (
+                              <a
+                                href={safeProblemUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-sm font-medium hover:underline"
+                              >
+                                <span>{problem.title}</span>
+                                <ExternalLink className="size-3 text-muted-foreground" />
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-sm font-medium">
+                                {problem.title}
+                              </span>
+                            )
+                          })()}
                         </div>
                       </div>
 

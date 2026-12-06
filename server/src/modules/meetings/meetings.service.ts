@@ -11,7 +11,12 @@ import { env } from "../../config/env.js"
 import { encryptSecret, tryDecryptSecret } from "../../lib/crypto.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
-import { type AuthUser, isAdminRole } from "../auth/auth.service.js"
+import {
+  type AuthUser,
+  isAdminRole,
+  serializeAuthUser,
+  userWithRolesInclude,
+} from "../auth/auth.service.js"
 import { dispatchTextToSlackChannels } from "../slack/slack.service.js"
 import {
   createGoogleCalendarAuthUrl,
@@ -669,10 +674,14 @@ export async function completeGoogleCalendarOAuth(params: {
   const prisma = requirePrismaClient()
   const actor = await prisma.user.findUnique({
     where: { id: verifiedState.actorUserId },
-    select: { id: true, isActive: true, baseRole: true },
+    include: userWithRolesInclude,
   })
 
-  if (!actor || !actor.isActive || !isAdminRole(actor.baseRole)) {
+  if (
+    !actor ||
+    !actor.isActive ||
+    (!isAdminRole(actor.baseRole) && !serializeAuthUser(actor).isAdmin)
+  ) {
     throw new HttpError(
       403,
       "Only active club administrators can connect the Google Calendar integration.",
@@ -1067,10 +1076,8 @@ export async function updateMeeting(params: {
         : `Selected members (${existing.attendees.length})`
 
   let nextDepartmentId = existing.departmentId
-
-  await prisma.$transaction(async (tx) => {
-    if (audienceChanged) {
-      const resolved = await resolveAudienceUsers({
+  const resolvedAudience = audienceChanged
+    ? await resolveAudienceUsers({
         audienceKind: nextAudienceKind,
         departmentId:
           params.input.departmentId !== undefined
@@ -1080,16 +1087,20 @@ export async function updateMeeting(params: {
           params.input.attendeeIds ??
           existing.attendees.map((row) => row.userId),
       })
-      audienceLabel = resolved.audienceLabel
-      nextDepartmentId = resolved.departmentId
+    : null
 
-      const nextUserIds = new Set(resolved.users.map((u) => u.id))
+  await prisma.$transaction(async (tx) => {
+    if (resolvedAudience) {
+      audienceLabel = resolvedAudience.audienceLabel
+      nextDepartmentId = resolvedAudience.departmentId
+
+      const nextUserIds = new Set(resolvedAudience.users.map((u) => u.id))
       const existingUserIds = new Set(existing.attendees.map((row) => row.userId))
 
       const toRemove = existing.attendees
         .filter((row) => !nextUserIds.has(row.userId))
         .map((row) => row.userId)
-      const toAdd = resolved.users.filter((u) => !existingUserIds.has(u.id))
+      const toAdd = resolvedAudience.users.filter((u) => !existingUserIds.has(u.id))
 
       if (toRemove.length > 0) {
         await tx.meetingAttendee.deleteMany({

@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Printer,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react"
@@ -36,6 +37,7 @@ export function PublicCertificateVerifyView({
   const [certificate, setCertificate] = useState<CertificateRecord | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [reloadSeq, setReloadSeq] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -58,7 +60,7 @@ export function PublicCertificateVerifyView({
         }
       })
     return () => controller.abort()
-  }, [certCode])
+  }, [certCode, reloadSeq])
 
   const handleCopyUrl = async () => {
     if (typeof window === "undefined") return
@@ -112,7 +114,7 @@ export function PublicCertificateVerifyView({
                   "No Algonauts certificate matched this verification code."}
               </CardDescription>
             </CardHeader>
-            <CardFooter className="border-t border-border/70 pt-4">
+            <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
               <a
                 href="/"
                 className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -120,6 +122,20 @@ export function PublicCertificateVerifyView({
                 <ArrowLeft className="size-3.5" />
                 <span>Return to Algonauts OS</span>
               </a>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  setLoading(true)
+                  setErrorMessage(null)
+                  setReloadSeq((s) => s + 1)
+                }}
+              >
+                <RefreshCw className="size-3.5" />
+                <span>Retry</span>
+              </Button>
             </CardFooter>
           </Card>
         ) : (

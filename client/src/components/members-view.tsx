@@ -17,6 +17,7 @@ import {
   CsvImportDialog,
   MemberFormDialog,
 } from "@/components/member-dialogs"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   ManualSlackIdentityDialog,
   SlackPingDialog,
@@ -76,7 +77,13 @@ export function MembersView({
   onActorRolesUpdated: () => Promise<void>
 }) {
   const [search, setSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [graduationYear, setGraduationYear] = useState("all")
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search), 300)
+    return () => window.clearTimeout(id)
+  }, [search])
   const [baseRole, setBaseRole] = useState("all")
   const [status, setStatus] = useState("active")
   const [refreshTick, setRefreshTick] = useState(0)
@@ -100,6 +107,8 @@ export function MembersView({
     null,
   )
   const [csvOpen, setCsvOpen] = useState(false)
+  const [confirmStatusMember, setConfirmStatusMember] =
+    useState<MemberRecord | null>(null)
   const actorCanPing = canSendSlackPing(actor)
   const canManageMembers =
     actor.isAdmin || actor.permissions.includes("members:manage")
@@ -117,7 +126,7 @@ export function MembersView({
     Promise.all([
       listMembers(
         {
-          search,
+          search: debouncedSearch,
           graduationYear,
           baseRole,
           status: canManageMembers ? status : "active",
@@ -162,7 +171,7 @@ export function MembersView({
     canViewSlack,
     graduationYear,
     refreshTick,
-    search,
+    debouncedSearch,
     status,
   ])
 
@@ -174,6 +183,7 @@ export function MembersView({
       if (updated.id === actor.id) {
         onActorSynced(updated)
       }
+      setConfirmStatusMember(null)
       reload()
     } catch (err) {
       setError(
@@ -303,10 +313,21 @@ export function MembersView({
           {error && (
             <div
               role="alert"
-              className="m-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+              className="m-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
             >
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>{error}</span>
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={reload}
+              >
+                Retry
+              </Button>
             </div>
           )}
 
@@ -522,7 +543,12 @@ export function MembersView({
                                       ? "Deactivate member"
                                       : "Reactivate member"
                                   }
-                                  onClick={() => void handleToggleStatus(member)}
+                                  aria-label={
+                                    member.isActive
+                                      ? `Deactivate ${member.name}`
+                                      : `Reactivate ${member.name}`
+                                  }
+                                  onClick={() => setConfirmStatusMember(member)}
                                 >
                                   {member.isActive ? (
                                     <UserX className="size-3.5" />
@@ -619,6 +645,37 @@ export function MembersView({
           onSaved={reload}
         />
       )}
+
+      <ConfirmActionDialog
+        open={Boolean(confirmStatusMember)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmStatusMember(null)
+        }}
+        title={
+          confirmStatusMember?.isActive
+            ? "Deactivate Member Account"
+            : "Reactivate Member Account"
+        }
+        destructive={Boolean(confirmStatusMember?.isActive)}
+        description={
+          confirmStatusMember
+            ? confirmStatusMember.isActive
+              ? `Deactivate ${confirmStatusMember.name} (${confirmStatusMember.email})? They will immediately lose access to Algonauts OS sessions and operational roles.`
+              : `Reactivate ${confirmStatusMember.name} (${confirmStatusMember.email}) and restore workspace access?`
+            : ""
+        }
+        confirmLabel={
+          confirmStatusMember?.isActive ? "Deactivate Member" : "Reactivate"
+        }
+        busy={Boolean(
+          confirmStatusMember && busyMemberId === confirmStatusMember.id,
+        )}
+        onConfirm={() => {
+          if (confirmStatusMember) {
+            return handleToggleStatus(confirmStatusMember)
+          }
+        }}
+      />
     </div>
   )
 }

@@ -2,13 +2,16 @@ import type http from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  AssetStage,
   BaseRole,
   EventLogisticsStatus,
   FormSubmissionStatus,
   SkillNodeProgressStatus,
   SkillProblemPlatform,
   SkillSkipAttemptStatus,
+  SlackWorkspaceKind,
 } from "../generated/prisma/client.js"
+import { encryptSecret, signSignedState } from "../lib/crypto.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
   actorCanAccessWorkspace,
@@ -109,6 +112,7 @@ const testState = vi.hoisted(() => ({
   portalCheckins: [] as Array<Record<string, unknown>>,
   forms: [] as Array<Record<string, unknown>>,
   formSubmissions: [] as Array<Record<string, unknown>>,
+  financeTransactions: [] as Array<Record<string, unknown>>,
   reimbursementClaims: [] as Array<Record<string, unknown>>,
   certificates: [] as Array<Record<string, unknown>>,
   skillNodes: [] as Array<Record<string, unknown>>,
@@ -123,6 +127,19 @@ const testState = vi.hoisted(() => ({
   cfLatestAcceptedAtSecByCode: new Map<string, number>(),
   lcSolvedSlugs: new Set<string>(),
   academyContests: [] as Array<Record<string, unknown>>,
+  codeforcesProfiles: [] as Array<Record<string, unknown>>,
+  eventAssets: [] as Array<Record<string, unknown>>,
+  eventRooms: [] as Array<Record<string, unknown>>,
+  eventRunsheets: [] as Array<Record<string, unknown>>,
+  slackWorkspaces: [] as Array<Record<string, unknown>>,
+  slackChannels: [] as Array<Record<string, unknown>>,
+  slackIdentities: [] as Array<Record<string, unknown>>,
+  slackDispatchLogs: [] as Array<Record<string, unknown>>,
+  googleCalendarConnections: [] as Array<Record<string, unknown>>,
+  dbUserRolesById: {} as Record<
+    string,
+    Array<{ role: { permissions: Array<{ permissionKey: string }> } }>
+  >,
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -238,6 +255,57 @@ vi.mock("../modules/academy/codeforces-client.js", async (importOriginal) => {
       solvedCodes: new Set(testState.cfSolvedCodes),
       latestAcceptedAtSecByCode: new Map(testState.cfLatestAcceptedAtSecByCode),
     })),
+    fetchCodeforcesUserInfos: vi.fn(async (handles: string[]) => ({
+      profilesByLowerHandle: new Map(
+        handles.map((handle) => [
+          handle.toLowerCase(),
+          {
+            handle,
+            rating: 1550,
+            maxRating: 1620,
+            rankTitle: "specialist",
+            maxRankTitle: "expert",
+            lastOnlineAt: new Date(),
+          },
+        ]),
+      ),
+      errorsByLowerHandle: new Map<string, string>(),
+    })),
+    fetchCodeforcesHandleActivity: vi.fn(async (handle: string) => ({
+      handle,
+      ratingDelta30d: 45,
+      recentRatedContests: 2,
+      problemsSolvedTotal: 180,
+      problemsSolved7d: 5,
+      problemsSolved30d: 18,
+      lastSubmissionAt: new Date(),
+    })),
+  }
+})
+
+vi.mock("../modules/meetings/google-calendar.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../modules/meetings/google-calendar.js")>()
+  return {
+    ...actual,
+    exchangeGoogleCalendarAuthCode: vi.fn(async () => ({
+      email: "algonauts-calendar@adypu.edu.in",
+      name: "Algonauts Club Calendar",
+      refreshToken: "mock-refresh-token-xyz",
+      accessToken: "mock-access-token-xyz",
+      accessTokenExpiresAt: new Date(Date.now() + 3600_000),
+      scope: actual.CALENDAR_OAUTH_SCOPES.join(" "),
+    })),
+  }
+})
+
+vi.mock("../modules/slack/slack-client.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../modules/slack/slack-client.js")>()
+  return {
+    ...actual,
+    sendDirectMessage: vi.fn(async () => ({ ok: true })),
+    postChannelMessage: vi.fn(async () => ({ ok: true })),
   }
 })
 
@@ -376,11 +444,174 @@ vi.mock("../lib/prisma.js", () => ({
         ),
       },
       googleCalendarConnection: {
-        findFirst: vi.fn(async () => null),
+        findFirst: vi.fn(
+          async () =>
+            testState.googleCalendarConnections.find(
+              (c) => c["isActive"] === true,
+            ) ?? null,
+        ),
+        findUnique: vi.fn(
+          async ({ where }: { where: { accountEmail: string } }) =>
+            testState.googleCalendarConnections.find(
+              (c) => c["accountEmail"] === where.accountEmail,
+            ) ?? null,
+        ),
+        updateMany: vi.fn(
+          async ({ data }: { data: Record<string, unknown> }) => {
+            for (const c of testState.googleCalendarConnections) {
+              Object.assign(c, data)
+            }
+            return { count: testState.googleCalendarConnections.length }
+          },
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+            update,
+          }: {
+            where: { accountEmail: string }
+            create: Record<string, unknown>
+            update: Record<string, unknown>
+          }) => {
+            const idx = testState.googleCalendarConnections.findIndex(
+              (c) => c["accountEmail"] === where.accountEmail,
+            )
+            if (idx >= 0) {
+              testState.googleCalendarConnections[idx] = {
+                ...testState.googleCalendarConnections[idx],
+                ...update,
+              }
+              return testState.googleCalendarConnections[idx]
+            }
+            const created = { id: `gcal-${testState.googleCalendarConnections.length + 1}`, ...create }
+            testState.googleCalendarConnections.push(created)
+            return created
+          },
+        ),
+      },
+      eventAsset: {
+        findMany: vi.fn(
+          async (args?: { where?: { eventId?: string } }) =>
+            testState.eventAssets.filter(
+              (a) => !args?.where?.eventId || a["eventId"] === args.where.eventId,
+            ),
+        ),
+        findFirst: vi.fn(
+          async (args?: { where?: { id?: string; eventId?: string } }) =>
+            testState.eventAssets.find(
+              (a) =>
+                (!args?.where?.id || a["id"] === args.where.id) &&
+                (!args?.where?.eventId || a["eventId"] === args.where.eventId),
+            ) ?? null,
+        ),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.eventAssets.findIndex((a) => a["id"] === where.id)
+            if (idx < 0) return null
+            testState.eventAssets[idx] = { ...testState.eventAssets[idx], ...data }
+            return testState.eventAssets[idx]
+          },
+        ),
+      },
+      eventRoom: {
+        findMany: vi.fn(
+          async (args?: { where?: { eventId?: string } }) =>
+            testState.eventRooms.filter(
+              (r) => !args?.where?.eventId || r["eventId"] === args.where.eventId,
+            ),
+        ),
+      },
+      eventRunsheetItem: {
+        findMany: vi.fn(
+          async (args?: { where?: { eventId?: string } }) =>
+            testState.eventRunsheets.filter(
+              (r) => !args?.where?.eventId || r["eventId"] === args.where.eventId,
+            ),
+        ),
+      },
+      eventRosterMember: {
+        findMany: vi.fn(async (args?: { where?: { eventId?: string } }) => {
+          const ev = testState.portalEvents.find(
+            (e) => e["id"] === args?.where?.eventId,
+          )
+          return Array.isArray(ev?.["roster"]) ? ev["roster"] : []
+        }),
+      },
+      slackWorkspace: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          testState.slackWorkspaces.find((w) => w["id"] === where.id) ?? null,
+        ),
+      },
+      slackChannel: {
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              id?: string
+              workspaceId_name?: { workspaceId: string; name: string }
+            }
+          }) =>
+            testState.slackChannels.find(
+              (c) =>
+                (where.id && c["id"] === where.id) ||
+                (where.workspaceId_name &&
+                  c["workspaceId"] === where.workspaceId_name.workspaceId &&
+                  c["name"] === where.workspaceId_name.name),
+            ) ?? null,
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+            update,
+          }: {
+            where: { workspaceId_name: { workspaceId: string; name: string } }
+            create: Record<string, unknown>
+            update: Record<string, unknown>
+          }) => {
+            const idx = testState.slackChannels.findIndex(
+              (c) =>
+                c["workspaceId"] === where.workspaceId_name.workspaceId &&
+                c["name"] === where.workspaceId_name.name,
+            )
+            if (idx >= 0) {
+              testState.slackChannels[idx] = {
+                ...testState.slackChannels[idx],
+                ...update,
+              }
+              return testState.slackChannels[idx]
+            }
+            const created = {
+              id: `sch-${testState.slackChannels.length + 1}`,
+              ...create,
+              createdAt: new Date(),
+            }
+            testState.slackChannels.push(created)
+            return created
+          },
+        ),
+      },
+      slackDispatchLog: {
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = { id: `sdlog-${testState.slackDispatchLogs.length + 1}`, ...data }
+          testState.slackDispatchLogs.push(created)
+          return created
+        }),
       },
       eventTask: {
         findMany: vi.fn(async () => []),
         count: vi.fn(async () => 0),
+      },
+      eventTaskDependency: {
+        findMany: vi.fn(async () => []),
       },
       eventIncident: {
         findMany: vi.fn(async () => []),
@@ -390,9 +621,45 @@ vi.mock("../lib/prisma.js", () => ({
       },
       procurementRequest: {
         findMany: vi.fn(async () => []),
+        groupBy: vi.fn(async () => []),
       },
       codeforcesProfile: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(async () =>
+          testState.codeforcesProfiles.map((p) => {
+            const user = testState.insightMembers.find((m) => m.id === p["userId"])
+            return {
+              ...p,
+              user: user
+                ? { name: user.name, graduationYear: user.graduationYear }
+                : { name: "Member", graduationYear: 2028 },
+            }
+          }),
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+            update,
+          }: {
+            where: { userId: string }
+            create: Record<string, unknown>
+            update: Record<string, unknown>
+          }) => {
+            const idx = testState.codeforcesProfiles.findIndex(
+              (p) => p["userId"] === where.userId,
+            )
+            if (idx >= 0) {
+              testState.codeforcesProfiles[idx] = {
+                ...testState.codeforcesProfiles[idx],
+                ...update,
+              }
+              return testState.codeforcesProfiles[idx]
+            }
+            const created = { id: `cfp-${testState.codeforcesProfiles.length + 1}`, ...create }
+            testState.codeforcesProfiles.push(created)
+            return created
+          },
+        ),
       },
       academyContest: {
         count: vi.fn(async () => testState.academyContests.length),
@@ -552,7 +819,61 @@ vi.mock("../lib/prisma.js", () => ({
         ),
       },
       financeTransaction: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(async () => testState.financeTransactions),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const ev = data["eventId"]
+            ? testState.portalEvents.find((e) => e["id"] === data["eventId"])
+            : null
+          const created = {
+            id: `ftx-${testState.financeTransactions.length + 1}`,
+            kind: String(data["kind"]),
+            category: String(data["category"]),
+            title: String(data["title"]),
+            amountInr: Number(data["amountInr"]),
+            occurredAt: (data["occurredAt"] as Date) ?? new Date(),
+            sponsorOrCounterparty:
+              (data["sponsorOrCounterparty"] as string | null) ?? null,
+            referenceCode: (data["referenceCode"] as string | null) ?? null,
+            receiptUrl: (data["receiptUrl"] as string | null) ?? null,
+            notes: (data["notes"] as string | null) ?? null,
+            eventId: (data["eventId"] as string | null) ?? null,
+            event: ev ? { id: String(ev["id"]), title: String(ev["title"]) } : null,
+            recordedByUserId:
+              (data["recordedByUserId"] as string | null) ?? null,
+            recordedBy: null,
+            createdAt: new Date(),
+          }
+          testState.financeTransactions.unshift(created)
+          return created
+        }),
+        groupBy: vi.fn(
+          async (args?: {
+            by?: string[]
+            where?: { eventId?: { not?: null } }
+          }) => {
+            const by = args?.by ?? ["kind"]
+            const rows = args?.where?.eventId?.not === null
+              ? testState.financeTransactions.filter((t) => Boolean(t["eventId"]))
+              : testState.financeTransactions
+            const map = new Map<
+              string,
+              { kind: string; eventId: string | null; amountInr: number }
+            >()
+            for (const row of rows) {
+              const kind = String(row["kind"])
+              const eventId = (row["eventId"] as string | null) ?? null
+              const key = by.includes("eventId") ? `${eventId ?? ""}::${kind}` : kind
+              const prev = map.get(key) ?? { kind, eventId, amountInr: 0 }
+              prev.amountInr += Number(row["amountInr"] ?? 0)
+              map.set(key, prev)
+            }
+            return Array.from(map.values()).map((v) => ({
+              kind: v.kind,
+              ...(by.includes("eventId") ? { eventId: v.eventId } : {}),
+              _sum: { amountInr: v.amountInr },
+            }))
+          },
+        ),
       },
       reimbursementClaim: {
         findMany: vi.fn(
@@ -612,12 +933,131 @@ vi.mock("../lib/prisma.js", () => ({
           testState.reimbursementClaims.unshift(created)
           return created
         }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.reimbursementClaims.findIndex(
+              (c) => c["id"] === where.id,
+            )
+            if (idx < 0) return null
+            testState.reimbursementClaims[idx] = {
+              ...testState.reimbursementClaims[idx],
+              ...data,
+            }
+            return testState.reimbursementClaims[idx]
+          },
+        ),
+        updateMany: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id?: string; status?: string | { in?: string[] } }
+            data: Record<string, unknown>
+          }) => {
+            let count = 0
+            testState.reimbursementClaims = testState.reimbursementClaims.map(
+              (c) => {
+                const matchId = !where.id || c["id"] === where.id
+                const matchStatus = !where.status
+                  ? true
+                  : typeof where.status === "string"
+                    ? c["status"] === where.status
+                    : Boolean(where.status.in?.includes(String(c["status"])))
+                if (matchId && matchStatus) {
+                  count += 1
+                  return { ...c, ...data }
+                }
+                return c
+              },
+            )
+            return { count }
+          },
+        ),
         delete: vi.fn(async ({ where }: { where: { id: string } }) => {
           testState.reimbursementClaims = testState.reimbursementClaims.filter(
             (c) => c["id"] !== where.id,
           )
           return { id: where.id }
         }),
+        deleteMany: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { id?: string; status?: string }
+          }) => {
+            const before = testState.reimbursementClaims.length
+            testState.reimbursementClaims = testState.reimbursementClaims.filter(
+              (c) =>
+                !(
+                  (!where.id || c["id"] === where.id) &&
+                  (!where.status || c["status"] === where.status)
+                ),
+            )
+            return { count: before - testState.reimbursementClaims.length }
+          },
+        ),
+        groupBy: vi.fn(
+          async (args?: {
+            by?: string[]
+            where?: {
+              claimantUserId?: string
+              eventId?: { not?: null }
+              status?: { in?: string[] }
+            }
+          }) => {
+            const by = args?.by ?? ["status"]
+            const w = args?.where
+            const rows = testState.reimbursementClaims.filter((c) => {
+              if (w?.claimantUserId && c["claimantUserId"] !== w.claimantUserId) {
+                return false
+              }
+              if (w?.eventId?.not === null && !c["eventId"]) {
+                return false
+              }
+              if (w?.status?.in && !w.status.in.includes(String(c["status"]))) {
+                return false
+              }
+              return true
+            })
+            const map = new Map<
+              string,
+              {
+                status: string
+                eventId: string | null
+                count: number
+                amountInr: number
+              }
+            >()
+            for (const row of rows) {
+              const status = String(row["status"])
+              const eventId = (row["eventId"] as string | null) ?? null
+              const key = by.includes("eventId")
+                ? eventId ?? ""
+                : status
+              const prev = map.get(key) ?? {
+                status,
+                eventId,
+                count: 0,
+                amountInr: 0,
+              }
+              prev.count += 1
+              prev.amountInr += Number(row["amountInr"] ?? 0)
+              map.set(key, prev)
+            }
+            return Array.from(map.values()).map((v) => ({
+              ...(by.includes("status") ? { status: v.status } : {}),
+              ...(by.includes("eventId") ? { eventId: v.eventId } : {}),
+              _count: { _all: v.count },
+              _sum: { amountInr: v.amountInr },
+            }))
+          },
+        ),
       },
       clubForm: {
         findMany: vi.fn(async () => testState.forms),
@@ -844,13 +1284,51 @@ vi.mock("../lib/prisma.js", () => ({
             )
           },
         ),
+        findFirst: vi.fn(
+          async (args?: { where?: { id?: string; isActive?: boolean } }) => {
+            const targetId = args?.where?.id
+            const fromInsight = testState.insightMembers.find(
+              (m) =>
+                (!targetId || m.id === targetId) &&
+                (args?.where?.isActive === undefined ||
+                  m.isActive === args.where.isActive),
+            )
+            if (fromInsight) return fromInsight
+            const fromSession = Array.from(testState.sessions.values()).find(
+              (u) =>
+                (!targetId || u.id === targetId) &&
+                (args?.where?.isActive === undefined ||
+                  u.isActive === args.where.isActive),
+            )
+            return fromSession ?? null
+          },
+        ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
           const found = testState.insightMembers.find((m) => m.id === where.id)
           if (!found) return null
+          const userIdentities = testState.slackIdentities
+            .filter((s) => s["userId"] === found.id)
+            .map((s) => ({
+              ...s,
+              workspace:
+                testState.slackWorkspaces.find(
+                  (w) => w["id"] === s["workspaceId"],
+                ) ?? { id: String(s["workspaceId"]), name: "Club", isActive: false },
+            }))
+          const cfProfile =
+            testState.codeforcesProfiles.find((p) => p["userId"] === found.id) ??
+            null
           return {
+            baseRole: BaseRole.MEMBER,
+            allowPersonalEmail: false,
+            avatarUrl: null,
+            linkedinUrl: null,
+            lastLoginAt: null,
             ...found,
             departmentMemberships: [],
-            userRoles: [],
+            userRoles: testState.dbUserRolesById[found.id] ?? [],
+            slackIdentities: userIdentities,
+            codeforcesProfile: cfProfile,
             contestParticipations: [],
             eventRosterMemberships: [],
           }
@@ -1730,6 +2208,7 @@ describe("Workspace RBAC & Hardening", () => {
     testState.portalCheckins = []
     testState.forms = []
     testState.formSubmissions = []
+    testState.financeTransactions = []
     testState.reimbursementClaims = []
     testState.certificates = []
     testState.skillNodes = []
@@ -1744,13 +2223,28 @@ describe("Workspace RBAC & Hardening", () => {
     testState.cfLatestAcceptedAtSecByCode = new Map()
     testState.lcSolvedSlugs = new Set()
     testState.academyContests = []
+    testState.codeforcesProfiles = []
+    testState.eventAssets = []
+    testState.eventRooms = []
+    testState.eventRunsheets = []
+    testState.slackWorkspaces = []
+    testState.slackChannels = []
+    testState.slackIdentities = []
+    testState.slackDispatchLogs = []
+    testState.googleCalendarConnections = []
+    testState.dbUserRolesById = {}
     testState.aiSetting = null
     testState.mailSetting = null
   })
 
   async function apiRequest(
     path: string,
-    options: { method?: string; token?: string; body?: unknown } = {},
+    options: {
+      method?: string
+      token?: string
+      body?: unknown
+      redirect?: "follow" | "error" | "manual"
+    } = {},
   ) {
     const headers: Record<string, string> = {}
     if (options.token) {
@@ -1763,9 +2257,10 @@ describe("Workspace RBAC & Hardening", () => {
       method: options.method ?? "GET",
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     })
     const data = (await res.json().catch(() => null)) as Record<string, unknown> | null
-    return { status: res.status, data }
+    return { status: res.status, data, location: res.headers.get("location") }
   }
 
   it("exposes Workspace Access permissions including Meetings and AI Insights", () => {
@@ -4504,5 +4999,601 @@ describe("Workspace RBAC & Hardening", () => {
     expect(
       nodesAfterUntoggle.find((n) => n["id"] === "u-root")?.["status"],
     ).toBe(SkillNodeProgressStatus.IN_PROGRESS)
+  })
+
+  it("enforces Finance dual-control separation and atomic reimbursement transitions", async () => {
+    const finA = makeUser({
+      id: "u-fin-a",
+      name: "Finance Lead A",
+      email: "fina@adypu.edu.in",
+      baseRole: BaseRole.SUPER_ADMIN,
+    })
+    const finB = makeUser({
+      id: "u-fin-b",
+      name: "Finance Lead B",
+      email: "finb@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["view:finance", "finance:manage"],
+    })
+    testState.sessions.set("tok-fin-a", finA)
+    testState.sessions.set("tok-fin-b", finB)
+
+    const createRes = await apiRequest("/api/finance/claims", {
+      method: "POST",
+      token: "tok-fin-a",
+      body: {
+        title: "Workshop Refreshments",
+        category: "REFRESHMENTS",
+        amountInr: 1200,
+        upiOrPaymentHint: "fina@okaxis",
+      },
+    })
+    expect(createRes.status).toBe(201)
+    const claimId = String(
+      ((createRes.data?.["claims"] as Array<Record<string, unknown>>)?.[0] ??
+        {})["id"],
+    )
+
+    // Self-approve blocked even for SUPER_ADMIN
+    const selfApprove = await apiRequest(
+      `/api/finance/claims/${claimId}/approve`,
+      { method: "POST", token: "tok-fin-a", body: {} },
+    )
+    expect(selfApprove.status).toBe(403)
+
+    // Skipping SUBMITTED -> REIMBURSED directly blocked with 409
+    const directReimburse = await apiRequest(
+      `/api/finance/claims/${claimId}/reimburse`,
+      { method: "POST", token: "tok-fin-b", body: { paymentReference: "UTR-0" } },
+    )
+    expect(directReimburse.status).toBe(409)
+
+    // Peer approves -> APPROVED
+    const peerApprove = await apiRequest(
+      `/api/finance/claims/${claimId}/approve`,
+      { method: "POST", token: "tok-fin-b", body: { reviewNote: "Verified bill" } },
+    )
+    expect(peerApprove.status).toBe(200)
+
+    // Claimant still blocked from self-disbursing after APPROVED
+    const selfReimburse = await apiRequest(
+      `/api/finance/claims/${claimId}/reimburse`,
+      { method: "POST", token: "tok-fin-a", body: { paymentReference: "UTR-SELF" } },
+    )
+    expect(selfReimburse.status).toBe(403)
+
+    // Peer disburses -> REIMBURSED + 1 ledger expense recorded
+    const peerReimburse = await apiRequest(
+      `/api/finance/claims/${claimId}/reimburse`,
+      { method: "POST", token: "tok-fin-b", body: { paymentReference: "UTR-123" } },
+    )
+    expect(peerReimburse.status).toBe(200)
+    expect(testState.financeTransactions).toHaveLength(1)
+
+    // Repeat/concurrent reimburse returns 409 and creates no duplicate ledger entry
+    const repeatReimburse = await apiRequest(
+      `/api/finance/claims/${claimId}/reimburse`,
+      { method: "POST", token: "tok-fin-b", body: { paymentReference: "UTR-DUP" } },
+    )
+    expect(repeatReimburse.status).toBe(409)
+    expect(testState.financeTransactions).toHaveLength(1)
+  })
+
+  it("does not leak passCode or WAITLISTED status on duplicate public form submission", async () => {
+    const now = new Date()
+    testState.portalEvents = [
+      {
+        id: "evt-leak-1",
+        slug: "leak-check",
+        title: "Algorithms Meetup",
+        status: "READY",
+        startsAt: new Date(Date.now() + 86_400_000),
+        endsAt: new Date(Date.now() + 90_000_000),
+        timezone: "Asia/Kolkata",
+        venueSummary: "Room 301",
+      },
+    ]
+    testState.forms = [
+      {
+        id: "frm-noleak",
+        slug: "no-leak-meetup",
+        title: "Algorithms Meetup Registration",
+        description: null,
+        status: "PUBLISHED",
+        visibility: "PUBLIC",
+        eventId: "evt-leak-1",
+        event: testState.portalEvents[0],
+        autoSyncCheckin: true,
+        allowMultiple: false,
+        maxSubmissions: 1,
+        waitlistEnabled: true,
+        closesAt: null,
+        confirmationMessage: null,
+        createdByUserId: "u-fadmin",
+        createdBy: null,
+        fields: [
+          {
+            id: "fl-name",
+            key: "full_name",
+            label: "Full Name",
+            helpText: null,
+            fieldType: "SHORT_TEXT",
+            required: true,
+            placeholder: null,
+            options: [],
+            checkinMapping: "PARTICIPANT_NAME",
+            sortOrder: 0,
+          },
+          {
+            id: "fl-email",
+            key: "email",
+            label: "Email",
+            helpText: null,
+            fieldType: "EMAIL",
+            required: true,
+            placeholder: null,
+            options: [],
+            checkinMapping: "PARTICIPANT_EMAIL",
+            sortOrder: 1,
+          },
+        ],
+        _count: { fields: 2, submissions: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]
+
+    const first = await apiRequest("/api/forms/public/no-leak-meetup/submit", {
+      method: "POST",
+      body: { answers: { full_name: "Alice", email: "alice@adypu.edu.in" } },
+    })
+    expect(first.status).toBe(201)
+    const issuedPass = String(
+      ((first.data?.["submission"] as Record<string, unknown>) ?? {})["passCode"],
+    )
+    expect(issuedPass).toBe("ALG-001")
+
+    const dupConfirmed = await apiRequest(
+      "/api/forms/public/no-leak-meetup/submit",
+      {
+        method: "POST",
+        body: { answers: { full_name: "Attacker", email: "alice@adypu.edu.in" } },
+      },
+    )
+    expect(dupConfirmed.status).toBe(409)
+    expect(JSON.stringify(dupConfirmed.data)).not.toContain("ALG-001")
+
+    const second = await apiRequest("/api/forms/public/no-leak-meetup/submit", {
+      method: "POST",
+      body: { answers: { full_name: "Bob", email: "bob@adypu.edu.in" } },
+    })
+    expect(second.status).toBe(201)
+    expect(
+      (second.data?.["submission"] as Record<string, unknown>)?.["status"],
+    ).toBe("WAITLISTED")
+
+    const dupWaitlist = await apiRequest(
+      "/api/forms/public/no-leak-meetup/submit",
+      {
+        method: "POST",
+        body: { answers: { full_name: "Attacker", email: "bob@adypu.edu.in" } },
+      },
+    )
+    expect(dupWaitlist.status).toBe(409)
+    expect(JSON.stringify(dupWaitlist.data).toUpperCase()).not.toContain(
+      "WAITLIST",
+    )
+  })
+
+  it("blocks plain MEMBER and unrostered events:manage_roles from LIVE/COMPLETED execution console while allowing rostered actors, and protects PRINT_READY workflow assets without docs:approve_lock", async () => {
+    const plainMember = makeUser({ id: "u-exec-plain", baseRole: BaseRole.MEMBER })
+    const unrosteredRoleMgr = makeUser({
+      id: "u-exec-unrost",
+      name: "Unrostered Role Manager",
+      email: "unrost@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["events:manage_roles"],
+    })
+    const volunteer = makeUser({
+      id: "u-exec-vol",
+      name: "Registration Desk Volunteer",
+      email: "vol@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["events:manage_roles"],
+    })
+    const taskMgr = makeUser({
+      id: "u-task-mgr",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["view:events", "tasks:manage"],
+    })
+    const docApprover = makeUser({
+      id: "u-doc-app",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["view:events", "docs:approve_lock"],
+    })
+    testState.sessions.set("tok-exec-plain", plainMember)
+    testState.sessions.set("tok-exec-unrost", unrosteredRoleMgr)
+    testState.sessions.set("tok-exec-vol", volunteer)
+    testState.sessions.set("tok-task-mgr", taskMgr)
+    testState.sessions.set("tok-doc-app", docApprover)
+
+    testState.portalEvents = [
+      {
+        id: "evt-live-1",
+        slug: "live-round",
+        title: "Live Contest Round",
+        status: "LIVE",
+        startsAt: new Date(),
+        endsAt: new Date(Date.now() + 3600_000),
+        timezone: "Asia/Kolkata",
+        leadUserId: null,
+        roster: [
+          {
+            id: "ros-1",
+            userId: "u-exec-vol",
+            isEventLead: false,
+            temporaryRole: "REGISTRATION_DESK",
+            roleLabel: "Desk",
+            assignedRoomId: null,
+            assignedRoom: null,
+            user: { id: "u-exec-vol", name: volunteer.name, email: volunteer.email },
+          },
+        ],
+        rooms: [],
+      },
+      {
+        id: "evt-done-1",
+        slug: "done-round",
+        title: "Completed Contest Round",
+        status: "COMPLETED",
+        startsAt: new Date(Date.now() - 7200_000),
+        endsAt: new Date(Date.now() - 3600_000),
+        timezone: "Asia/Kolkata",
+        leadUserId: null,
+        roster: [],
+        rooms: [],
+      },
+    ]
+
+    testState.eventAssets = [
+      {
+        id: "asset-print-1",
+        eventId: "evt-live-1",
+        title: "Main Backdrop Banner",
+        assetType: "POSTER",
+        stage: AssetStage.PRINT_READY,
+        versionLabel: "v1.0",
+        stagingUrl: "https://drive.google.com/staging",
+        finalUrl: "https://drive.google.com/final-print",
+        specs: null,
+        notes: null,
+        linkedTaskId: null,
+        linkedTask: null,
+        inventoryItemId: null,
+        inventoryItem: null,
+        ownerUserId: "u-task-mgr",
+        owner: null,
+        approvedByUserId: "u-doc-app",
+        approvedBy: null,
+        approvedAt: new Date(),
+        lockedByUserId: null,
+        lockedBy: null,
+        lockedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]
+
+    expect(
+      (
+        await apiRequest("/api/execution/events/evt-live-1", {
+          token: "tok-exec-plain",
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await apiRequest("/api/execution/events/evt-live-1", {
+          token: "tok-exec-unrost",
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await apiRequest("/api/execution/events/evt-done-1", {
+          token: "tok-exec-unrost",
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await apiRequest("/api/execution/events/evt-live-1", {
+          token: "tok-exec-vol",
+        })
+      ).status,
+    ).toBe(200)
+
+    const nonApproverEdit = await apiRequest(
+      "/api/workflows/events/evt-live-1/assets/asset-print-1",
+      {
+        method: "PATCH",
+        token: "tok-task-mgr",
+        body: { finalUrl: "https://drive.google.com/tampered" },
+      },
+    )
+    expect(nonApproverEdit.status).toBe(403)
+
+    const approverEdit = await apiRequest(
+      "/api/workflows/events/evt-live-1/assets/asset-print-1",
+      {
+        method: "PATCH",
+        token: "tok-doc-app",
+        body: { finalUrl: "https://drive.google.com/verified-v2" },
+      },
+    )
+    expect(approverEdit.status).toBe(200)
+  })
+
+  it("blocks lookalike Slack webhooks and allows academy:manage_curriculum holders to send direct pings", async () => {
+    const admin = makeUser({ id: "u-sadmin", baseRole: BaseRole.SUPER_ADMIN })
+    const curriculumLead = makeUser({
+      id: "u-curr-lead",
+      name: "Curriculum Lead",
+      email: "curr@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["academy:manage_curriculum"],
+    })
+    testState.sessions.set("tok-sadmin", admin)
+    testState.sessions.set("tok-curr-lead", curriculumLead)
+
+    testState.slackWorkspaces = [
+      {
+        id: "ws-club-1",
+        name: "Algonauts Main",
+        kind: SlackWorkspaceKind.CLUB,
+        botTokenEnc: encryptSecret("xoxb-test-bot-token"),
+        isActive: true,
+      },
+    ]
+    testState.insightMembers.push({
+      id: "u-ping-target",
+      name: "Target Student",
+      email: "target@adypu.edu.in",
+      isActive: true,
+      graduationYear: 2028,
+      batch: "A",
+      cfHandle: null,
+      leetcodeHandle: null,
+      codechefHandle: null,
+      githubHandle: null,
+    })
+    testState.slackIdentities = [
+      {
+        id: "sid-1",
+        userId: "u-ping-target",
+        workspaceId: "ws-club-1",
+        slackUserId: "U999TEST",
+        slackHandle: "targetstudent",
+      },
+    ]
+
+    const badWebhook = await apiRequest("/api/slack/workspaces/ws-club-1/channels", {
+      method: "POST",
+      token: "tok-sadmin",
+      body: {
+        name: "lookalike-test",
+        webhookUrl: "https://evilslack.com/services/T000/B000/SECRET",
+      },
+    })
+    expect(badWebhook.status).toBe(400)
+
+    const validWebhook = await apiRequest(
+      "/api/slack/workspaces/ws-club-1/channels",
+      {
+        method: "POST",
+        token: "tok-sadmin",
+        body: {
+          name: "valid-alerts",
+          webhookUrl: "https://hooks.slack.com/services/T000/B000/VALID",
+        },
+      },
+    )
+    expect(validWebhook.status).toBe(201)
+
+    const currPing = await apiRequest("/api/slack/ping", {
+      method: "POST",
+      token: "tok-curr-lead",
+      body: {
+        targetUserId: "u-ping-target",
+        message: "Reminder: verify DP problem AC.",
+      },
+    })
+    expect(currPing.status).toBe(200)
+  })
+
+  it("enforces CF self-sync cooldown across handle edits, blocks 0-MCQ auto-pass, permits delegated admin Calendar OAuth callback, and redacts unauthorized CLUB_PULSE insights", async () => {
+    const syncMember = makeUser({
+      id: "u-cf-sync",
+      name: "CF Sync Member",
+      email: "cfsync@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: "tourist",
+    })
+    const deptInsightsViewer = makeUser({
+      id: "u-dept-ins",
+      name: "Department Lead",
+      email: "deptlead@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["view:insights", "view:departments"],
+    })
+    const delegatedPres = makeUser({
+      id: "u-pres-del",
+      name: "Delegated President",
+      email: "presdel@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: [...ALL_PERMISSION_KEYS],
+    })
+    testState.sessions.set("tok-cf-sync", syncMember)
+    testState.sessions.set("tok-dept-ins", deptInsightsViewer)
+    testState.sessions.set("tok-pres-del", delegatedPres)
+    testState.sessions.set(
+      "tok-pulse-admin",
+      makeUser({ id: "u-pulse-admin", baseRole: BaseRole.SUPER_ADMIN }),
+    )
+
+    testState.insightMembers.push(
+      {
+        id: "u-cf-sync",
+        name: "CF Sync Member",
+        email: "cfsync@adypu.edu.in",
+        isActive: true,
+        graduationYear: 2028,
+        batch: "A",
+        cfHandle: "tourist",
+        leetcodeHandle: null,
+        codechefHandle: null,
+        githubHandle: null,
+      },
+      {
+        id: "u-pres-del",
+        name: "Delegated President",
+        email: "presdel@adypu.edu.in",
+        isActive: true,
+        graduationYear: 2027,
+        batch: "A",
+        cfHandle: null,
+        leetcodeHandle: null,
+        codechefHandle: null,
+        githubHandle: null,
+      },
+    )
+    testState.dbUserRolesById["u-pres-del"] = [
+      {
+        role: {
+          permissions: ALL_PERMISSION_KEYS.map((permissionKey) => ({
+            permissionKey,
+          })),
+        },
+      },
+    ]
+
+    // 1. Self CF sync succeeds once, then switching cfHandle does NOT bypass cooldown (429)
+    const firstSync = await apiRequest("/api/academy/codeforces/sync-self", {
+      method: "POST",
+      token: "tok-cf-sync",
+    })
+    expect(firstSync.status).toBe(200)
+    const cfRow = testState.insightMembers.find((m) => m.id === "u-cf-sync")
+    if (cfRow) cfRow.cfHandle = "benq"
+    const swappedHandleSync = await apiRequest(
+      "/api/academy/codeforces/sync-self",
+      { method: "POST", token: "tok-cf-sync" },
+    )
+    expect(swappedHandleSync.status).toBe(429)
+
+    // 2. Skip-test attempt with non-empty questionOrderIds cannot auto-pass with 409 if questions cleared
+    testState.skillNodes.push({
+      id: "sk-race",
+      slug: "sk-race",
+      title: "Race Condition Topic",
+      category: "Foundations",
+      summary: "Race test",
+      guideMarkdown: "Notes",
+      tier: 1,
+      posX: 40,
+      posY: 40,
+      minRequiredCount: 1,
+      resources: [],
+      isPublished: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    testState.skillSkipAttempts.push({
+      id: "att-race-1",
+      userId: "u-cf-sync",
+      nodeId: "sk-race",
+      status: SkillSkipAttemptStatus.ACTIVE,
+      questionOrderIds: ["deleted-q-1", "deleted-q-2"],
+      challengeExternalId: "433B",
+      startedAt: new Date(),
+      expiresAt: new Date(Date.now() + 3600_000),
+    })
+    const emptyMcqSubmit = await apiRequest(
+      "/api/academy/skill-tree/skip-attempts/att-race-1/submit",
+      { method: "POST", token: "tok-cf-sync", body: { answers: [] } },
+    )
+    expect(emptyMcqSubmit.status).toBe(409)
+
+    // 3. Delegated President succeeds via DB roles check on Calendar OAuth callback & replay state fails
+    const oauthState = signSignedState({
+      purpose: "google_calendar_oauth",
+      actorUserId: "u-pres-del",
+      nonce: "test-nonce-1",
+      exp: Date.now() + 10 * 60_000,
+    })
+    const cbRes = await apiRequest(
+      `/api/meetings/google/callback?code=auth-code-1&state=${encodeURIComponent(oauthState)}`,
+      { redirect: "manual" },
+    )
+    expect(cbRes.status).toBe(302)
+    expect(cbRes.location).toContain("googleSync=connected")
+
+    const replayCb = await apiRequest(
+      `/api/meetings/google/callback?code=auth-code-2&state=${encodeURIComponent(oauthState)}`,
+      { redirect: "manual" },
+    )
+    expect(replayCb.status).toBe(302)
+    expect(replayCb.location).toContain("googleSync=error")
+
+    // 4. CLUB_PULSE redacts finance & logistics telemetry from unauthorized roles
+    testState.financeTransactions.push({
+      id: "ftx-pulse-1",
+      kind: "INCOME",
+      category: "SPONSORSHIP",
+      title: "Secret Sponsor",
+      amountInr: 95000,
+      occurredAt: new Date(),
+      eventId: null,
+      createdAt: new Date(),
+    })
+    testState.portalEvents = [
+      {
+        id: "evt-pulse-pub",
+        title: "Public Club Contest",
+        status: "READY",
+        startsAt: new Date(Date.now() + 86_400_000),
+        endsAt: new Date(Date.now() + 90_000_000),
+        _count: { rooms: 1, roster: 2, logisticsItems: 0 },
+        logisticsItems: [],
+      },
+    ]
+
+    const deptPulse = await apiRequest("/api/insights/generate", {
+      method: "POST",
+      token: "tok-dept-ins",
+      body: { scope: "CLUB_PULSE", preferLocalOnly: true },
+    })
+    expect(deptPulse.status).toBe(201)
+    const deptSnapshot = (
+      (deptPulse.data?.["reports"] as Array<Record<string, unknown>>)?.[0] as
+        | Record<string, unknown>
+        | undefined
+    )?.["metricsSnapshot"] as Record<string, unknown>
+    expect(deptSnapshot["netBalanceInr"]).toBeUndefined()
+    expect(deptSnapshot["lowStockCount"]).toBeUndefined()
+
+    const adminPulse = await apiRequest("/api/insights/generate", {
+      method: "POST",
+      token: "tok-pulse-admin",
+      body: { scope: "CLUB_PULSE", preferLocalOnly: true },
+    })
+    expect(adminPulse.status).toBe(201)
+    const adminSnapshot = (
+      (adminPulse.data?.["reports"] as Array<Record<string, unknown>>)?.[0] as
+        | Record<string, unknown>
+        | undefined
+    )?.["metricsSnapshot"] as Record<string, unknown>
+    expect(adminSnapshot["netBalanceInr"]).toBe(95000)
+    expect(adminSnapshot["lowStockCount"]).toBeDefined()
   })
 })

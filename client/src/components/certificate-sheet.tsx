@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react"
-import QRCode from "qrcode"
 import {
   Award,
   Check,
@@ -52,11 +51,14 @@ export function CertificateSheet({
 
   useEffect(() => {
     let active = true
-    QRCode.toDataURL(verifyUrl, {
-      width: 240,
-      margin: 1,
-      color: { dark: "#09090b", light: "#ffffff" },
-    })
+    import("qrcode")
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(verifyUrl, {
+          width: 240,
+          margin: 1,
+          color: { dark: "#09090b", light: "#ffffff" },
+        }),
+      )
       .then((url) => {
         if (active) setQrUrl(url)
       })

@@ -9,6 +9,7 @@ import {
   Copy,
   Lock,
   MapPin,
+  RefreshCw,
   Ticket,
 } from "lucide-react"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
@@ -113,6 +114,29 @@ function PublicFormRenderer({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
+    for (const field of data.form.fields) {
+      if (!field.required) continue
+      const val = answers[field.key]
+      if (field.fieldType === "SELECT") {
+        if (typeof val !== "string" || !field.options.includes(val)) {
+          setSubmitError(`Please select an option for "${field.label}".`)
+          return
+        }
+      } else if (field.fieldType === "MULTI_SELECT") {
+        if (!Array.isArray(val) || val.length === 0) {
+          setSubmitError(`Please select at least one option for "${field.label}".`)
+          return
+        }
+      } else if (field.fieldType === "CHECKBOX") {
+        if (val !== true) {
+          setSubmitError(`Please confirm "${field.label}".`)
+          return
+        }
+      } else if (typeof val !== "string" || val.trim().length === 0) {
+        setSubmitError(`Please fill in "${field.label}".`)
+        return
+      }
+    }
     setSubmitting(true)
     setSubmitError(null)
     try {
@@ -389,11 +413,15 @@ function PublicFormRenderer({
                   />
                 ) : field.fieldType === "SELECT" ? (
                   <Select
-                    value={typeof val === "string" ? val : ""}
+                    value={
+                      typeof val === "string" && val.length > 0
+                        ? val
+                        : "__empty__"
+                    }
                     onValueChange={(nextVal) =>
                       setAnswers((prev) => ({
                         ...prev,
-                        [field.key]: nextVal,
+                        [field.key]: nextVal === "__empty__" ? "" : nextVal,
                       }))
                     }
                   >
@@ -403,6 +431,11 @@ function PublicFormRenderer({
                       />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="__empty__">
+                        {field.required
+                          ? field.placeholder || "Select an option..."
+                          : "No selection / Clear"}
+                      </SelectItem>
                       {field.options.map((opt) => (
                         <SelectItem key={opt} value={opt}>
                           {opt}
@@ -420,6 +453,7 @@ function PublicFormRenderer({
                         <button
                           key={opt}
                           type="button"
+                          aria-pressed={selected}
                           onClick={() =>
                             handleToggleMultiSelect(field.key, opt)
                           }
@@ -629,7 +663,7 @@ export function PublicFormView({ slug }: { slug: string }) {
                 </CardContent>
               )}
 
-              <CardFooter className="border-t border-border/70 pt-4">
+              <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
                 <a
                   href="/"
                   className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -637,6 +671,22 @@ export function PublicFormView({ slug }: { slug: string }) {
                   <ArrowLeft className="size-3.5" />
                   <span>Back to Algonauts OS</span>
                 </a>
+                {errorStatus !== 401 && errorStatus !== 404 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setLoading(true)
+                      setErrorMessage(null)
+                      setReloadSeq((s) => s + 1)
+                    }}
+                  >
+                    <RefreshCw className="size-3.5" />
+                    <span>Retry</span>
+                  </Button>
+                )}
               </CardFooter>
             </Card>
           ) : data ? (

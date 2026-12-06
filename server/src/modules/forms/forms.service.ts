@@ -1144,6 +1144,9 @@ export async function promoteWaitlistedSubmission(params: {
 
   const prisma = requirePrismaClient()
   const result = await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "ClubForm" WHERE id = ${params.formId} FOR UPDATE`
+    }
     const form = await tx.clubForm.findUnique({
       where: { id: params.formId },
       include: {
@@ -1415,13 +1418,10 @@ export async function submitPublicForm(params: {
         select: { id: true, passCode: true, status: true },
       })
       if (duplicate) {
+        // Never leak registration status or check-in passCode on unauthenticated/duplicate submits
         throw new HttpError(
           409,
-          duplicate.status === FormSubmissionStatus.WAITLISTED
-            ? `A registration for ${identity.participantEmail} is already on the waitlist.`
-            : duplicate.passCode
-              ? `A response for ${identity.participantEmail} is already recorded (Pass ${duplicate.passCode}).`
-              : `A response for ${identity.participantEmail} has already been submitted.`,
+          "A registration with this email has already been submitted for this form.",
         )
       }
     }
@@ -1492,7 +1492,10 @@ export async function submitPublicForm(params: {
     }
   })
 
-  if (identity.participantEmail) {
+  if (
+    identity.participantEmail &&
+    (params.actor || outcome.status === FormSubmissionStatus.CONFIRMED)
+  ) {
     await sendAutomatedPassConfirmation({
       recipientName: identity.participantName,
       recipientEmail: identity.participantEmail,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import {
   ArrowLeft,
   BarChart3,
@@ -15,9 +15,8 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { AcademySkillTreeView } from "@/components/academy-skill-tree"
-import { AcademyView } from "@/components/academy-view"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
+import { ErrorBoundary } from "@/components/error-boundary"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -31,6 +30,51 @@ import { getInitials } from "@/lib/roles"
 
 type AcademyPortalTab = "skill-tree" | "contests" | "leaderboard" | "insights"
 
+const VALID_PORTAL_TABS: readonly AcademyPortalTab[] = [
+  "skill-tree",
+  "contests",
+  "leaderboard",
+  "insights",
+]
+
+const AcademySkillTreeView = lazy(() =>
+  import("@/components/academy-skill-tree").then((m) => ({
+    default: m.AcademySkillTreeView,
+  })),
+)
+const AcademyView = lazy(() =>
+  import("@/components/academy-view").then((m) => ({
+    default: m.AcademyView,
+  })),
+)
+
+function readAcademySubRoute(): {
+  tab: AcademyPortalTab
+  topicId: string | null
+} {
+  if (typeof window === "undefined") {
+    return { tab: "skill-tree", topicId: null }
+  }
+  const params = new URLSearchParams(window.location.search)
+  const rawTab = params.get("subtab")
+  const tab = VALID_PORTAL_TABS.includes(rawTab as AcademyPortalTab)
+    ? (rawTab as AcademyPortalTab)
+    : "skill-tree"
+  const topicId = tab === "skill-tree" ? params.get("topic")?.trim() || null : null
+  return { tab, topicId }
+}
+
+function buildAcademyUrl(tab: AcademyPortalTab, topicId: string | null): string {
+  const qs = new URLSearchParams()
+  if (tab !== "skill-tree") {
+    qs.set("subtab", tab)
+  } else if (topicId) {
+    qs.set("topic", topicId)
+  }
+  const encoded = qs.toString()
+  return encoded ? `/academy?${encoded}` : "/academy"
+}
+
 export function AcademyPortalShell({
   user,
   onExitPortal,
@@ -40,12 +84,55 @@ export function AcademyPortalShell({
   onExitPortal: () => void
   onLogout: () => Promise<void>
 }) {
-  const [activeTab, setActiveTab] = useState<AcademyPortalTab>("skill-tree")
-  const [studyNodeId, setStudyNodeId] = useState<string | null>(null)
+  const [initialSubRoute] = useState(readAcademySubRoute)
+  const [activeTab, setActiveTab] = useState<AcademyPortalTab>(
+    initialSubRoute.tab,
+  )
+  const [studyNodeId, setStudyNodeId] = useState<string | null>(
+    initialSubRoute.topicId,
+  )
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [masteredOpen, setMasteredOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+
+  const navigatePortal = useCallback(
+    (nextTab: AcademyPortalTab, nextTopicId: string | null) => {
+      setActiveTab(nextTab)
+      setStudyNodeId(nextTopicId)
+      if (typeof window !== "undefined") {
+        const nextUrl = buildAcademyUrl(nextTab, nextTopicId)
+        const currentUrl = `${window.location.pathname}${window.location.search}`
+        if (currentUrl !== nextUrl) {
+          window.history.pushState({}, "", nextUrl)
+        }
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readAcademySubRoute()
+      setActiveTab(next.tab)
+      setStudyNodeId(next.topicId)
+    }
+    window.addEventListener("popstate", onPopState)
+    return () => window.removeEventListener("popstate", onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [mobileMenuOpen])
 
   const [skillTree, setSkillTree] = useState<AcademySkillTreeResponse | null>(
     null,
@@ -166,6 +253,7 @@ export function AcademyPortalShell({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                aria-label="Close Academy navigation menu"
                 onClick={() => setMobileMenuOpen(false)}
                 className="md:hidden"
               >
@@ -208,8 +296,10 @@ export function AcademyPortalShell({
                   type="button"
                   title={collapsed ? item.label : undefined}
                   onClick={() => {
-                    setActiveTab(item.id)
-                    if (item.id === "skill-tree") setStudyNodeId(null)
+                    navigatePortal(
+                      item.id,
+                      item.id === "skill-tree" ? null : null,
+                    )
                     setMobileMenuOpen(false)
                   }}
                   className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
@@ -260,8 +350,7 @@ export function AcademyPortalShell({
                         key={node.id}
                         type="button"
                         onClick={() => {
-                          setActiveTab("skill-tree")
-                          setStudyNodeId(node.id)
+                          navigatePortal("skill-tree", node.id)
                           setMobileMenuOpen(false)
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
@@ -313,8 +402,7 @@ export function AcademyPortalShell({
                         key={node.id}
                         type="button"
                         onClick={() => {
-                          setActiveTab("skill-tree")
-                          setStudyNodeId(node.id)
+                          navigatePortal("skill-tree", node.id)
                           setMobileMenuOpen(false)
                         }}
                         className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors ${
@@ -394,7 +482,7 @@ export function AcademyPortalShell({
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       <aside
-        className={`hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 md:block ${
+        className={`print-hidden hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 md:block ${
           sidebarCollapsed ? "w-16" : "w-64"
         }`}
       >
@@ -404,7 +492,7 @@ export function AcademyPortalShell({
       </aside>
 
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex md:hidden">
+        <div className="print-hidden fixed inset-0 z-40 flex md:hidden">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
@@ -419,7 +507,7 @@ export function AcademyPortalShell({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
+        <header className="print-hidden sticky top-0 z-10 border-b border-border/80 bg-background/85 backdrop-blur-md">
           <div className="flex h-14 items-center justify-between gap-3 px-4 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               <Button
@@ -458,27 +546,39 @@ export function AcademyPortalShell({
         </header>
 
         <main className="flex-1 px-4 py-4 sm:px-5 sm:py-5">
-          {activeTab === "skill-tree" ? (
-            <AcademySkillTreeView
-              externalTree={skillTree}
-              externalLoading={treeLoading}
-              externalError={treeError}
-              onExternalTreeChange={setSkillTree}
-              onExternalReload={() => {
-                setTreeLoading(skillTree === null)
-                setTreeError(null)
-                setReloadSeq((s) => s + 1)
-              }}
-              activeStudyNodeId={studyNodeId}
-              onActiveStudyNodeChange={setStudyNodeId}
-            />
-          ) : (
-            <AcademyView
-              actor={user}
-              controlledSubTab={activeTab}
-              portalMode
-            />
-          )}
+          <ErrorBoundary compact>
+            <Suspense
+              fallback={
+                <div className="flex min-h-[280px] items-center justify-center rounded-xl border border-border/60 bg-card/40 font-mono text-xs text-muted-foreground">
+                  Loading Academy module...
+                </div>
+              }
+            >
+              {activeTab === "skill-tree" ? (
+                <AcademySkillTreeView
+                  externalTree={skillTree}
+                  externalLoading={treeLoading}
+                  externalError={treeError}
+                  onExternalTreeChange={setSkillTree}
+                  onExternalReload={() => {
+                    setTreeLoading(skillTree === null)
+                    setTreeError(null)
+                    setReloadSeq((s) => s + 1)
+                  }}
+                  activeStudyNodeId={studyNodeId}
+                  onActiveStudyNodeChange={(nextId) => {
+                    navigatePortal("skill-tree", nextId)
+                  }}
+                />
+              ) : (
+                <AcademyView
+                  actor={user}
+                  controlledSubTab={activeTab}
+                  portalMode
+                />
+              )}
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
     </div>
