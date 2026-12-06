@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   Trophy,
   Users,
   XCircle,
@@ -61,6 +62,7 @@ import {
   type AcademyOptionsResponse,
   ApiError,
   type AuthUser,
+  deleteAcademyContest,
   downloadAcademyLeaderboardCsv,
   getAcademyLeaderboard,
   getAcademyOptions,
@@ -153,6 +155,9 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
   const [expandedContestId, setExpandedContestId] = useState<string | null>(
     null,
   )
+  const [confirmDeleteContestId, setConfirmDeleteContestId] = useState<
+    string | null
+  >(null)
 
   const fetchAcademyData = useCallback(
     async (signal?: AbortSignal) => {
@@ -356,6 +361,31 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
           err instanceof ApiError
             ? err.message
             : "Failed to update contest status.",
+      })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleDeleteContest = async (contest: AcademyContestRecord) => {
+    setBusyKey(`contest-delete:${contest.id}`)
+    try {
+      const res = await deleteAcademyContest(contest.id)
+      setConfirmDeleteContestId(null)
+      setContests((prev) => prev.filter((item) => item.id !== contest.id))
+      if (expandedContestId === contest.id) {
+        setExpandedContestId(null)
+      }
+      setBanner({
+        type: "success",
+        message: `Deleted contest "${res.title}".`,
+      })
+      void reloadAcademyData()
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError ? err.message : "Failed to delete contest.",
       })
     } finally {
       setBusyKey(null)
@@ -1035,6 +1065,55 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
                                 >
                                   <XCircle className="size-3" />
                                   Cancel
+                                </Button>
+                              )}
+
+                              {confirmDeleteContestId === contest.id ? (
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="destructive"
+                                    className="h-7 gap-1 px-2 text-xs"
+                                    disabled={
+                                      busyKey === `contest-delete:${contest.id}`
+                                    }
+                                    onClick={() =>
+                                      void handleDeleteContest(contest)
+                                    }
+                                  >
+                                    <Trash2 className="size-3" />
+                                    {busyKey === `contest-delete:${contest.id}`
+                                      ? "Deleting..."
+                                      : "Confirm Delete"}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={
+                                      busyKey === `contest-delete:${contest.id}`
+                                    }
+                                    onClick={() =>
+                                      setConfirmDeleteContestId(null)
+                                    }
+                                  >
+                                    Keep
+                                  </Button>
+                                </div>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 gap-1 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                  onClick={() =>
+                                    setConfirmDeleteContestId(contest.id)
+                                  }
+                                >
+                                  <Trash2 className="size-3" />
+                                  Delete
                                 </Button>
                               )}
                             </>

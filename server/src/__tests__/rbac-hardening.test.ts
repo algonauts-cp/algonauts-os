@@ -122,6 +122,7 @@ const testState = vi.hoisted(() => ({
   cfSolvedCodes: new Set<string>(),
   cfLatestAcceptedAtSecByCode: new Map<string, number>(),
   lcSolvedSlugs: new Set<string>(),
+  academyContests: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -394,10 +395,14 @@ vi.mock("../lib/prisma.js", () => ({
         findMany: vi.fn(async () => []),
       },
       academyContest: {
-        count: vi.fn(async () => 0),
-        findMany: vi.fn(async () => []),
-        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-          where.id === "contest-cert-1"
+        count: vi.fn(async () => testState.academyContests.length),
+        findMany: vi.fn(async () => testState.academyContests),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const matched = testState.academyContests.find(
+            (c) => c["id"] === where.id,
+          )
+          if (matched) return matched
+          return where.id === "contest-cert-1"
             ? {
                 id: "contest-cert-1",
                 title: "Algonauts Mashup #7",
@@ -418,8 +423,14 @@ vi.mock("../lib/prisma.js", () => ({
                   },
                 ],
               }
-            : null,
-        ),
+            : null
+        }),
+        delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+          testState.academyContests = testState.academyContests.filter(
+            (c) => c["id"] !== where.id,
+          )
+          return { id: where.id }
+        }),
       },
       certificate: {
         findMany: vi.fn(
@@ -1732,6 +1743,7 @@ describe("Workspace RBAC & Hardening", () => {
     testState.cfSolvedCodes = new Set()
     testState.cfLatestAcceptedAtSecByCode = new Map()
     testState.lcSolvedSlugs = new Set()
+    testState.academyContests = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -4317,5 +4329,50 @@ describe("Workspace RBAC & Hardening", () => {
       { method: "POST", token: "tok-skip-b" },
     )
     expect(retakeBlocked.status).toBe(400)
+  })
+
+  it("enforces RBAC on DELETE /api/academy/contests/:id and deletes contests cleanly", async () => {
+    const member = makeUser({
+      id: "c-del-member",
+      email: "cmember@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+    })
+    const contestLead = makeUser({
+      id: "c-del-lead",
+      email: "clead@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["academy:manage_contests"],
+    })
+    testState.sessions.set("tok-cdel-member", member)
+    testState.sessions.set("tok-cdel-lead", contestLead)
+
+    testState.academyContests.push({
+      id: "contest-del-42",
+      title: "Algonauts Weekly Practice #42",
+      platform: "CODEFORCES",
+      status: "CANCELLED",
+    })
+
+    const forbidden = await apiRequest("/api/academy/contests/contest-del-42", {
+      method: "DELETE",
+      token: "tok-cdel-member",
+    })
+    expect(forbidden.status).toBe(403)
+    expect(testState.academyContests).toHaveLength(1)
+
+    const missing = await apiRequest("/api/academy/contests/nonexistent-id", {
+      method: "DELETE",
+      token: "tok-cdel-lead",
+    })
+    expect(missing.status).toBe(404)
+
+    const deleted = await apiRequest("/api/academy/contests/contest-del-42", {
+      method: "DELETE",
+      token: "tok-cdel-lead",
+    })
+    expect(deleted.status).toBe(200)
+    expect(deleted.data?.["deleted"]).toBe(true)
+    expect(deleted.data?.["id"]).toBe("contest-del-42")
+    expect(testState.academyContests).toHaveLength(0)
   })
 })

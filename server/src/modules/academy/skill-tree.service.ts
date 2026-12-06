@@ -146,7 +146,9 @@ export async function ensureDefaultSkillTreeSeeded(): Promise<void> {
             skipDuplicates: true,
           })
         }
-      })
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+      )
     })().finally(() => {
       seedPromise = null
     })
@@ -190,35 +192,46 @@ export async function ensureDefaultSkipContentSeeded(): Promise<void> {
       )
       if (!hasSeedNodes) return
 
-      await prisma.$transaction(async (tx) => {
-        for (const node of nodes) {
-          const cfg = DEFAULT_SKIP_TEST_SEED_BY_SLUG[node.slug]
-          if (!cfg) continue
-          if (cfg.questions.length > 0) {
-            await tx.skillSkipQuestion.createMany({
-              data: cfg.questions.map((q, idx) => ({
-                nodeId: node.id,
-                prompt: q.prompt,
-                options: q.options as unknown as Prisma.InputJsonValue,
-                correctIndex: q.correctIndex,
-                explanation: q.explanation,
-                sortOrder: idx,
-              })),
-            })
-          }
-          if (cfg.challenges.length > 0) {
-            await tx.skillSkipChallengeProblem.createMany({
-              data: cfg.challenges.map((ch) => ({
-                nodeId: node.id,
-                title: ch.title,
-                externalId: normalizeCfProblemCode(ch.externalId),
-                url: ch.url,
-                difficulty: ch.difficulty,
-              })),
-            })
-          }
+      const allQuestions: Array<Prisma.SkillSkipQuestionCreateManyInput> = []
+      const allChallenges: Array<Prisma.SkillSkipChallengeProblemCreateManyInput> = []
+
+      for (const node of nodes) {
+        const cfg = DEFAULT_SKIP_TEST_SEED_BY_SLUG[node.slug]
+        if (!cfg) continue
+        cfg.questions.forEach((q, idx) => {
+          allQuestions.push({
+            nodeId: node.id,
+            prompt: q.prompt,
+            options: q.options as unknown as Prisma.InputJsonValue,
+            correctIndex: q.correctIndex,
+            explanation: q.explanation,
+            sortOrder: idx,
+          })
+        })
+        for (const ch of cfg.challenges) {
+          allChallenges.push({
+            nodeId: node.id,
+            title: ch.title,
+            externalId: normalizeCfProblemCode(ch.externalId),
+            url: ch.url,
+            difficulty: ch.difficulty,
+          })
         }
-      })
+      }
+
+      await prisma.$transaction(
+        async (tx) => {
+          if (allQuestions.length > 0) {
+            await tx.skillSkipQuestion.createMany({ data: allQuestions })
+          }
+          if (allChallenges.length > 0) {
+            await tx.skillSkipChallengeProblem.createMany({
+              data: allChallenges,
+            })
+          }
+        },
+        { maxWait: 10_000, timeout: 30_000 },
+      )
     })().finally(() => {
       skipSeedPromise = null
     })
@@ -1505,7 +1518,9 @@ export async function resetSkillTreeToDefaults(params: {
         metadata: { mode: params.input.mode },
       },
     })
-  })
+  },
+  { maxWait: 10_000, timeout: 30_000 },
+  )
 
   return getAcademySkillTree(params.actor)
 }

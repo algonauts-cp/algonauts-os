@@ -1496,6 +1496,14 @@ export async function updateAcademyContest(
   })
 }
 
+export async function deleteAcademyContest(
+  contestId: string,
+): Promise<{ deleted: boolean; id: string; title: string }> {
+  return apiFetch(`/api/academy/contests/${contestId}`, {
+    method: "DELETE",
+  })
+}
+
 export async function upsertContestParticipations(
   contestId: string,
   updates: Array<{

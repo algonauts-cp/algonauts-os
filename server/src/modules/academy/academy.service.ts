@@ -1135,6 +1135,45 @@ export async function updateAcademyContest(params: {
   }
 }
 
+export async function deleteAcademyContest(params: {
+  actor: AuthUser
+  contestId: string
+}) {
+  const prisma = requirePrismaClient()
+  const existing = await prisma.academyContest.findUnique({
+    where: { id: params.contestId },
+    select: { id: true, title: true, platform: true, status: true },
+  })
+  if (!existing) {
+    throw new HttpError(404, "Contest not found.")
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.academyContest.delete({
+      where: { id: existing.id },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "ACADEMY_CONTEST_DELETED",
+        metadata: {
+          contestId: existing.id,
+          title: existing.title,
+          platform: existing.platform,
+          status: existing.status,
+        },
+      },
+    })
+  })
+
+  return {
+    deleted: true,
+    id: existing.id,
+    title: existing.title,
+  }
+}
+
 export async function upsertContestParticipations(params: {
   actor: AuthUser
   contestId: string

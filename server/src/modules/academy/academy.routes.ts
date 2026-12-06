@@ -15,6 +15,7 @@ import {
   announceContestSchema,
   createAcademyContest,
   createContestSchema,
+  deleteAcademyContest,
   exportAcademyLeaderboardCsv,
   getAcademyLeaderboard,
   listAcademyContests,
@@ -260,6 +261,22 @@ academyRouter.patch(
         actor: req.authUser!,
         contestId: getParam(req, "id"),
         input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.delete(
+  "/contests/:id",
+  requirePermission("academy:manage_contests"),
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await deleteAcademyContest({
+        actor: req.authUser!,
+        contestId: getParam(req, "id"),
       })
       res.json(result)
     } catch (error) {

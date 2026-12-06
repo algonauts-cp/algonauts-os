@@ -446,8 +446,34 @@ export function AcademySkillTreeView() {
 
   if (!tree) {
     return (
-      <div className="rounded-xl border border-dashed border-border p-10 text-center text-xs text-muted-foreground">
-        Could not load Skill Tree curriculum. Try refreshing.
+      <div className="space-y-3 rounded-xl border border-dashed border-border p-10 text-center text-xs text-muted-foreground">
+        <div className="flex flex-col items-center gap-2">
+          <AlertCircle className="size-5 text-destructive" />
+          <p className="font-medium text-foreground">
+            Could not load Skill Tree curriculum.
+          </p>
+          {banner?.message && (
+            <p className="max-w-md font-mono text-[11px] text-destructive">
+              {banner.message}
+            </p>
+          )}
+        </div>
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="gap-1.5 text-xs"
+            onClick={() => {
+              setLoading(true)
+              setBanner(null)
+              setReloadSeq((s) => s + 1)
+            }}
+          >
+            <RefreshCw className="size-3.5" />
+            <span>Retry Loading Skill Tree</span>
+          </Button>
+        </div>
       </div>
     )
   }
