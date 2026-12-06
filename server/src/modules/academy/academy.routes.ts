@@ -55,6 +55,7 @@ import {
   saveSkillTreeLayoutSchema,
   toggleProblemSchema,
   toggleSkillProblemCompletion,
+  unlockSkillNode,
   updateSkillNode,
   updateSkillNodeSchema,
   verifySkillNodeProblems,
@@ -378,6 +379,22 @@ academyRouter.post(
           actor: req.authUser!,
           problemId: getParam(req, "problemId"),
           input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/nodes/:nodeId/unlock",
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await unlockSkillNode({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
         }),
       )
     } catch (error) {

@@ -4375,4 +4375,134 @@ describe("Workspace RBAC & Hardening", () => {
     expect(deleted.data?.["id"]).toBe("contest-del-42")
     expect(testState.academyContests).toHaveLength(0)
   })
+
+  it("pins unlocked frontier topics to Active Learning (IN_PROGRESS) across fetches while guarding locked nodes", async () => {
+    const member = makeUser({
+      id: "unlock-member-1",
+      email: "unlock@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+    })
+    testState.sessions.set("tok-unlock-member", member)
+
+    testState.skillNodes.push(
+      {
+        id: "u-root",
+        slug: "u-root",
+        title: "Arrays Foundation",
+        category: "Foundations",
+        summary: "Arrays",
+        guideMarkdown: "Notes",
+        tier: 1,
+        posX: 40,
+        posY: 140,
+        minRequiredCount: 2,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "u-child",
+        slug: "u-child",
+        title: "DP Basics",
+        category: "Dynamic Programming",
+        summary: "DP",
+        guideMarkdown: "Notes",
+        tier: 2,
+        posX: 350,
+        posY: 140,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    )
+    testState.skillEdges.push({
+      id: "u-edge-1",
+      fromNodeId: "u-root",
+      toNodeId: "u-child",
+      createdAt: new Date(),
+    })
+    testState.skillNodeProblems.push(
+      {
+        id: "u-prob-1",
+        nodeId: "u-root",
+        title: "Static Range Sum Queries",
+        platform: SkillProblemPlatform.CSES,
+        externalId: "1646",
+        url: "https://cses.fi/problemset/task/1646",
+        difficulty: "Intro",
+        required: true,
+        sortOrder: 0,
+        createdAt: new Date(),
+      },
+      {
+        id: "u-prob-2",
+        nodeId: "u-root",
+        title: "Maximum Subarray",
+        platform: SkillProblemPlatform.LEETCODE,
+        externalId: "maximum-subarray",
+        url: "https://leetcode.com/problems/maximum-subarray/",
+        difficulty: "Medium",
+        required: true,
+        sortOrder: 1,
+        createdAt: new Date(),
+      },
+    )
+
+    // Locked downstream node cannot be unlocked prematurely
+    const lockedRes = await apiRequest(
+      "/api/academy/skill-tree/nodes/u-child/unlock",
+      { method: "POST", token: "tok-unlock-member" },
+    )
+    expect(lockedRes.status).toBe(409)
+
+    // Unlocking root pins it to IN_PROGRESS even before solving a problem
+    const unlockRes = await apiRequest(
+      "/api/academy/skill-tree/nodes/u-root/unlock",
+      { method: "POST", token: "tok-unlock-member" },
+    )
+    expect(unlockRes.status).toBe(200)
+    const nodesAfterUnlock = unlockRes.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(
+      nodesAfterUnlock.find((n) => n["id"] === "u-root")?.["status"],
+    ).toBe(SkillNodeProgressStatus.IN_PROGRESS)
+
+    // Subsequent GET keeps IN_PROGRESS pinned cleanly
+    const refetchRes = await apiRequest("/api/academy/skill-tree", {
+      token: "tok-unlock-member",
+    })
+    expect(refetchRes.status).toBe(200)
+    const nodesRefetched = refetchRes.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(nodesRefetched.find((n) => n["id"] === "u-root")?.["status"]).toBe(
+      SkillNodeProgressStatus.IN_PROGRESS,
+    )
+
+    // Solving then un-toggling a problem keeps it in IN_PROGRESS rather than evicting it
+    await apiRequest("/api/academy/skill-tree/problems/u-prob-1/toggle", {
+      method: "POST",
+      token: "tok-unlock-member",
+      body: { completed: true },
+    })
+    const untoggle = await apiRequest(
+      "/api/academy/skill-tree/problems/u-prob-1/toggle",
+      {
+        method: "POST",
+        token: "tok-unlock-member",
+        body: { completed: false },
+      },
+    )
+    expect(untoggle.status).toBe(200)
+    const nodesAfterUntoggle = untoggle.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(
+      nodesAfterUntoggle.find((n) => n["id"] === "u-root")?.["status"],
+    ).toBe(SkillNodeProgressStatus.IN_PROGRESS)
+  })
 })

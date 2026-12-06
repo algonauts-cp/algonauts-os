@@ -122,11 +122,20 @@ function getCfRankBadgeVariant(
   return "outline"
 }
 
-export function AcademyView({ actor }: { actor: AuthUser }) {
+export function AcademyView({
+  actor,
+  controlledSubTab,
+  portalMode = false,
+}: {
+  actor: AuthUser
+  controlledSubTab?: AcademySubTab
+  portalMode?: boolean
+}) {
   const canManageContests =
     actor.isAdmin || actor.permissions.includes("academy:manage_contests")
 
   const [subTab, setSubTab] = useState<AcademySubTab>("leaderboard")
+  const activeSubTab = controlledSubTab ?? subTab
   const [selectedYear, setSelectedYear] = useState<string>("all")
   const [sortBy, setSortBy] = useState<string>("rating")
   const [search, setSearch] = useState("")
@@ -397,20 +406,72 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
   const yearBreakdown = leaderboardData?.yearBreakdown ?? []
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow="Competitive Programming · CF & Contest Telemetry"
-        liveDot
-        title="Algonauts Academy"
-        description="Track member ratings, 7d/30d solve velocity, batch growth insights, and internal or Codeforces club contests."
-        actions={
-          <>
+    <div className="space-y-5">
+      {!portalMode ? (
+        <PageHeader
+          eyebrow="Competitive Programming · CF & Contest Telemetry"
+          liveDot
+          title="Algonauts Academy"
+          description="Track member ratings, 7d/30d solve velocity, batch growth insights, and internal or Codeforces club contests."
+          actions={
+            <>
+              {actor.cfHandle && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  disabled={busyKey === "cf:self"}
+                  onClick={() => void handleSyncSelf()}
+                >
+                  <RefreshCw
+                    className={`size-3.5 ${busyKey === "cf:self" ? "animate-spin" : ""}`}
+                  />
+                  {busyKey === "cf:self"
+                    ? "Syncing CF..."
+                    : `Refresh CF (${actor.cfHandle})`}
+                </Button>
+              )}
+              {canManageContests && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    setEditingContest(null)
+                    setEditorOpen(true)
+                  }}
+                >
+                  <Plus className="size-3.5" />
+                  Schedule Contest
+                </Button>
+              )}
+            </>
+          }
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-2.5">
+          <div>
+            <h2 className="text-sm font-semibold">
+              {activeSubTab === "contests"
+                ? "Club Contests & Standings"
+                : activeSubTab === "insights"
+                  ? "Batch Growth Insights"
+                  : "Codeforces Club Leaderboard"}
+            </h2>
+            <p className="text-[11px] text-muted-foreground">
+              {activeSubTab === "contests"
+                ? `${contests.length} contest(s) tracked`
+                : `Club Avg CF ${summary?.avgRating ?? "—"} · ${summary?.linkedHandlesCount ?? 0}/${summary?.totalActiveMembers ?? 0} linked`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             {actor.cfHandle && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs"
                 disabled={busyKey === "cf:self"}
                 onClick={() => void handleSyncSelf()}
               >
@@ -426,7 +487,7 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
               <Button
                 type="button"
                 size="sm"
-                className="gap-1.5"
+                className="h-8 gap-1.5 text-xs"
                 onClick={() => {
                   setEditingContest(null)
                   setEditorOpen(true)
@@ -436,9 +497,9 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
                 Schedule Contest
               </Button>
             )}
-          </>
-        }
-      />
+          </div>
+        </div>
+      )}
 
       {banner && (
         <div
@@ -467,67 +528,71 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <BentoStatCard
-          label="Club Avg CF"
-          sublabel="Cohort rating median/mean"
-          value={summary?.avgRating ?? "—"}
-          badge={`Peak ${summary?.highestRating ?? "—"}`}
-          badgeVariant="indigo"
-          icon={<Trophy className="size-4" />}
-          footer="Codeforces verified pool"
-        />
-        <BentoStatCard
-          label="Synced Handles"
-          sublabel="Linked competitive accounts"
-          value={`${summary?.linkedHandlesCount ?? 0} / ${summary?.totalActiveMembers ?? 0}`}
-          badge="Active"
-          badgeVariant="emerald"
-          icon={<Users className="size-4" />}
-          footer="Automated rating sync"
-        />
-        <BentoStatCard
-          label="Club Solves (30d)"
-          sublabel="Cumulative problem velocity"
-          value={summary?.totalSolved30d ?? 0}
-          badge={`${summary?.totalSolved7d ?? 0} in 7d`}
-          badgeVariant="emerald"
-          icon={<BarChart3 className="size-4" />}
-          footer="Rolling 30-day window"
-        />
-        <BentoStatCard
-          label="Academy Contests"
-          sublabel="Internal & CF gyms"
-          value={contests.length}
-          badge="Scheduled"
-          badgeVariant="outline"
-          icon={<Hash className="size-4" />}
-          footer="Standings synced"
-        />
-      </div>
+      {!portalMode && (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <BentoStatCard
+              label="Club Avg CF"
+              sublabel="Cohort rating median/mean"
+              value={summary?.avgRating ?? "—"}
+              badge={`Peak ${summary?.highestRating ?? "—"}`}
+              badgeVariant="indigo"
+              icon={<Trophy className="size-4" />}
+              footer="Codeforces verified pool"
+            />
+            <BentoStatCard
+              label="Synced Handles"
+              sublabel="Linked competitive accounts"
+              value={`${summary?.linkedHandlesCount ?? 0} / ${summary?.totalActiveMembers ?? 0}`}
+              badge="Active"
+              badgeVariant="emerald"
+              icon={<Users className="size-4" />}
+              footer="Automated rating sync"
+            />
+            <BentoStatCard
+              label="Club Solves (30d)"
+              sublabel="Cumulative problem velocity"
+              value={summary?.totalSolved30d ?? 0}
+              badge={`${summary?.totalSolved7d ?? 0} in 7d`}
+              badgeVariant="emerald"
+              icon={<BarChart3 className="size-4" />}
+              footer="Rolling 30-day window"
+            />
+            <BentoStatCard
+              label="Academy Contests"
+              sublabel="Internal & CF gyms"
+              value={contests.length}
+              badge="Scheduled"
+              badgeVariant="outline"
+              icon={<Hash className="size-4" />}
+              footer="Standings synced"
+            />
+          </div>
 
-      <SegmentedTabs<AcademySubTab>
-        value={subTab}
-        onChange={setSubTab}
-        items={[
-          {
-            id: "leaderboard",
-            label: "Codeforces Leaderboard",
-            count: leaderboard.length,
-          },
-          { id: "skill-tree", label: "Skill Tree" },
-          {
-            id: "contests",
-            label: "Contests & Results",
-            count: contests.length,
-          },
-          { id: "insights", label: "Batch Growth Insights" },
-        ]}
-      />
+          <SegmentedTabs<AcademySubTab>
+            value={activeSubTab}
+            onChange={setSubTab}
+            items={[
+              {
+                id: "leaderboard",
+                label: "Codeforces Leaderboard",
+                count: leaderboard.length,
+              },
+              { id: "skill-tree", label: "Skill Tree" },
+              {
+                id: "contests",
+                label: "Contests & Results",
+                count: contests.length,
+              },
+              { id: "insights", label: "Batch Growth Insights" },
+            ]}
+          />
+        </>
+      )}
 
-      {subTab === "skill-tree" && <AcademySkillTreeView />}
+      {activeSubTab === "skill-tree" && <AcademySkillTreeView />}
 
-      {subTab === "leaderboard" && (
+      {activeSubTab === "leaderboard" && (
         <div className="space-y-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-2">
@@ -780,7 +845,7 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      {subTab === "contests" && (
+      {activeSubTab === "contests" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -1239,7 +1304,7 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      {subTab === "insights" && (
+      {activeSubTab === "insights" && (
         <div className="space-y-6">
           <Card>
             <CardHeader className="border-b border-border/70 pb-4">

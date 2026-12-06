@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { AcademyPortalShell } from "@/components/academy-portal-shell"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { PublicCertificateVerifyView } from "@/components/public-certificate-verify-view"
 import { PublicFormView } from "@/components/public-form-view"
@@ -49,10 +50,45 @@ function readPublicVerifyCode(): string | null {
   }
 }
 
+function readIsAcademyRoute(): boolean {
+  if (typeof window === "undefined") {
+    return false
+  }
+  const path = window.location.pathname
+  const tab = new URLSearchParams(window.location.search).get("tab")
+  return (
+    path === "/academy" || path.startsWith("/academy/") || tab === "academy"
+  )
+}
+
 function App() {
   const [publicFormSlug] = useState<string | null>(readPublicFormSlug)
   const [publicVerifyCode] = useState<string | null>(readPublicVerifyCode)
+  const [isAcademyPortal, setIsAcademyPortal] =
+    useState<boolean>(readIsAcademyRoute)
   const [session, setSession] = useState<SessionState>({ kind: "loading" })
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setIsAcademyPortal(readIsAcademyRoute())
+    }
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [])
+
+  const openAcademyPortal = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.history.pushState({}, "", "/academy")
+    }
+    setIsAcademyPortal(true)
+  }, [])
+
+  const exitAcademyPortal = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.history.pushState({}, "", "/")
+    }
+    setIsAcademyPortal(false)
+  }, [])
 
   useEffect(() => {
     if (publicFormSlug || publicVerifyCode) {
@@ -177,11 +213,22 @@ function App() {
     )
   }
 
+  if (isAcademyPortal) {
+    return (
+      <AcademyPortalShell
+        user={session.user}
+        onExitPortal={exitAcademyPortal}
+        onLogout={handleLogout}
+      />
+    )
+  }
+
   return (
     <WorkspaceShell
       user={session.user}
       onUserSynced={handleUserSynced}
       onRefreshCurrentUser={handleRefreshCurrentUser}
+      onOpenAcademyPortal={openAcademyPortal}
       onLogout={handleLogout}
     />
   )

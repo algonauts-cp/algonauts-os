@@ -28,7 +28,6 @@ import {
   X,
 } from "lucide-react"
 import { ActionInboxMenu } from "@/components/action-inbox-menu"
-import { AcademyView } from "@/components/academy-view"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { AuditLogsView } from "@/components/audit-logs-view"
 import {
@@ -257,11 +256,13 @@ export function WorkspaceShell({
   user,
   onUserSynced,
   onRefreshCurrentUser,
+  onOpenAcademyPortal,
   onLogout,
 }: {
   user: AuthUser
   onUserSynced: (member: MemberRecord) => void
   onRefreshCurrentUser: () => Promise<void>
+  onOpenAcademyPortal: () => void
   onLogout: () => Promise<void>
 }) {
   const [initialRoute] = useState<InitialRouteState>(readInitialRouteState)
@@ -308,6 +309,10 @@ export function WorkspaceShell({
   }, [mobileMenuOpen])
 
   const navigateToTab = (tab: WorkspaceTab) => {
+    if (tab === "academy") {
+      onOpenAcademyPortal()
+      return
+    }
     setActiveTab(tab)
     if (typeof window !== "undefined") {
       window.history.replaceState(
@@ -579,7 +584,16 @@ export function WorkspaceShell({
                       : "text-muted-foreground group-hover:text-sidebar-foreground"
                   }`}
                 />
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                {!collapsed && (
+                  <span className="flex flex-1 items-center justify-between gap-2 truncate">
+                    <span className="truncate">{item.label}</span>
+                    {item.id === "academy" && (
+                      <span className="rounded border border-border/80 bg-background/70 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        PORTAL
+                      </span>
+                    )}
+                  </span>
+                )}
               </button>
             )
           })}
@@ -1105,8 +1119,6 @@ export function WorkspaceShell({
                 initialBanner={initialRoute.banner}
               />
             )}
-
-            {effectiveTab === "academy" && <AcademyView actor={user} />}
 
             {effectiveTab === "events" && canViewEvents && (
               <EventsView
