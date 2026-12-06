@@ -1164,7 +1164,7 @@ export async function deleteMailTemplate(params: {
   return getMailWorkspace(params.actor)
 }
 
-/** Sends a non-blocking registration/pass confirmation email after form submit or desk registration. */
+/** Sends a non-blocking registration/pass/waitlist confirmation email after form submit, promotion, or desk registration. */
 export async function sendAutomatedPassConfirmation(params: {
   recipientName: string | null
   recipientEmail: string
@@ -1172,7 +1172,9 @@ export async function sendAutomatedPassConfirmation(params: {
   formId?: string | null
   formTitle?: string | null
   passCode: string | null
-  triggerSource: "FORM_SUBMIT" | "DESK_REGISTER"
+  triggerSource: "FORM_SUBMIT" | "DESK_REGISTER" | "WAITLIST_PROMOTED"
+  isWaitlisted?: boolean
+  waitlistPosition?: number | null
 }): Promise<void> {
   try {
     const setting = await getOrCreateMailSettings()
@@ -1193,11 +1195,23 @@ export async function sendAutomatedPassConfirmation(params: {
         })
       : null
 
-    const subject = event
-      ? params.passCode
-        ? `Confirmed: ${event.title} (Pass ${params.passCode})`
-        : `Registration Received: ${event.title}`
-      : `Confirmation: ${params.formTitle ?? "Algonauts Club Form"}`
+    const targetLabel = event?.title ?? params.formTitle ?? "Algonauts Club Event"
+    const waitPosLabel =
+      params.waitlistPosition && params.waitlistPosition > 0
+        ? ` (#${params.waitlistPosition})`
+        : ""
+
+    const subject = params.isWaitlisted
+      ? `Waitlisted${waitPosLabel}: ${targetLabel}`
+      : params.triggerSource === "WAITLIST_PROMOTED"
+        ? params.passCode
+          ? `Spot Confirmed: ${targetLabel} (Pass ${params.passCode})`
+          : `Spot Confirmed: ${targetLabel}`
+        : event
+          ? params.passCode
+            ? `Confirmed: ${event.title} (Pass ${params.passCode})`
+            : `Registration Received: ${event.title}`
+          : `Confirmation: ${params.formTitle ?? "Algonauts Club Form"}`
 
     const eventSummaryLine = event
       ? `${event.title} · ${event.startsAt.toLocaleString("en-IN", {
@@ -1207,9 +1221,15 @@ export async function sendAutomatedPassConfirmation(params: {
         })}${event.venueSummary ? ` · ${event.venueSummary}` : ""}`
       : null
 
-    const bodyMarkdown = params.passCode
-      ? "Hi {{name}},\n\nYour registration for **{{event}}** is confirmed! Please present your Event Check-In Pass at the registration desk."
-      : `Hi {{name}},\n\nThank you for submitting **${params.formTitle ?? "{{event}}"}**. We have recorded your response.`
+    const bodyMarkdown = params.isWaitlisted
+      ? `Hi {{name}},\n\nConfirmed seats for **${targetLabel}** are currently full. You have been placed on the waitlist${waitPosLabel}. We will email you automatically if a spot opens up.`
+      : params.triggerSource === "WAITLIST_PROMOTED"
+        ? params.passCode
+          ? `Hi {{name}},\n\nGood news — a seat opened up for **${targetLabel}** and you have been promoted from the waitlist! Present your Event Check-In Pass at the registration desk.`
+          : `Hi {{name}},\n\nGood news — a seat opened up for **${targetLabel}** and your registration has been confirmed from the waitlist.`
+        : params.passCode
+          ? "Hi {{name}},\n\nYour registration for **{{event}}** is confirmed! Please present your Event Check-In Pass at the registration desk."
+          : `Hi {{name}},\n\nThank you for submitting **${params.formTitle ?? "{{event}}"}**. We have recorded your response.`
 
     await sendBatchWithLogging({
       kind: MailDispatchKind.TRANSACTIONAL,
@@ -1220,12 +1240,16 @@ export async function sendAutomatedPassConfirmation(params: {
       audienceSummary:
         params.triggerSource === "DESK_REGISTER"
           ? `Event Desk pass (${params.recipientEmail})`
-          : `Form confirmation (${params.recipientEmail})`,
+          : params.triggerSource === "WAITLIST_PROMOTED"
+            ? `Waitlist promotion (${params.recipientEmail})`
+            : params.isWaitlisted
+              ? `Form waitlist (${params.recipientEmail})`
+              : `Form confirmation (${params.recipientEmail})`,
       recipients: [
         {
           email: params.recipientEmail.trim().toLowerCase(),
           name: params.recipientName,
-          passCode: params.passCode,
+          passCode: params.isWaitlisted ? null : params.passCode,
         },
       ],
       subjectTemplate: subject,

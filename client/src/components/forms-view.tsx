@@ -69,6 +69,7 @@ import {
   type FormVisibility,
   getFormDetail,
   listFormsWorkspace,
+  promoteWaitlistedSubmission,
   syncFormCheckins,
   updateForm,
 } from "@/lib/api"
@@ -280,6 +281,10 @@ function FormDetailEditor({
   const [eventId, setEventId] = useState(form.eventId ?? "NONE")
   const [autoSyncCheckin, setAutoSyncCheckin] = useState(form.autoSyncCheckin)
   const [allowMultiple, setAllowMultiple] = useState(form.allowMultiple)
+  const [maxSubmissionsInput, setMaxSubmissionsInput] = useState(() =>
+    form.maxSubmissions !== null ? String(form.maxSubmissions) : "",
+  )
+  const [waitlistEnabled, setWaitlistEnabled] = useState(form.waitlistEnabled)
   const [closesAt, setClosesAt] = useState(() =>
     isoToLocalDatetimeInput(form.closesAt),
   )
@@ -292,6 +297,7 @@ function FormDetailEditor({
 
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [promotingId, setPromotingId] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -320,7 +326,10 @@ function FormDetailEditor({
   }, [form.submissions, responseSearch])
 
   const unsyncedCount = useMemo(
-    () => form.submissions.filter((s) => !s.syncedCheckinId).length,
+    () =>
+      form.submissions.filter(
+        (s) => s.status === "CONFIRMED" && !s.syncedCheckinId,
+      ).length,
     [form.submissions],
   )
 
@@ -386,6 +395,20 @@ function FormDetailEditor({
 
   const handleSaveForm = async (e?: FormEvent, statusOverride?: FormStatus) => {
     e?.preventDefault()
+    const rawCap = maxSubmissionsInput.trim()
+    let parsedMaxSubmissions: number | null = null
+    if (rawCap) {
+      const capNum = Number(rawCap)
+      if (!Number.isInteger(capNum) || capNum < 1 || capNum > 20000) {
+        onBanner({
+          type: "error",
+          message: "Seat cap must be a whole number between 1 and 20,000.",
+        })
+        return
+      }
+      parsedMaxSubmissions = capNum
+    }
+
     setSaving(true)
     try {
       const nextStatus = statusOverride ?? status
@@ -399,6 +422,8 @@ function FormDetailEditor({
         eventId: resolvedEventId,
         autoSyncCheckin: Boolean(resolvedEventId && autoSyncCheckin),
         allowMultiple,
+        maxSubmissions: parsedMaxSubmissions,
+        waitlistEnabled: Boolean(parsedMaxSubmissions && waitlistEnabled),
         closesAt: closesAt ? new Date(closesAt).toISOString() : null,
         confirmationMessage: confirmationMessage.trim() || null,
         fields: buildFieldsPayload(),
@@ -417,6 +442,29 @@ function FormDetailEditor({
       })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handlePromoteSubmission = async (submissionId: string) => {
+    setPromotingId(submissionId)
+    try {
+      const res = await promoteWaitlistedSubmission(form.id, submissionId)
+      onFormUpdated(res.form)
+      onBanner({
+        type: "success",
+        message:
+          "Promoted waitlisted registration to Confirmed and dispatched pass notification.",
+      })
+    } catch (err) {
+      onBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Could not promote waitlisted submission.",
+      })
+    } finally {
+      setPromotingId(null)
     }
   }
 
@@ -677,6 +725,21 @@ function FormDetailEditor({
                 />
               </div>
 
+              <div className="space-y-1.5">
+                <Label htmlFor="form-max-submissions" className="text-xs">
+                  Seat Cap / Max Confirmed (Optional)
+                </Label>
+                <Input
+                  id="form-max-submissions"
+                  type="number"
+                  min={1}
+                  max={20000}
+                  value={maxSubmissionsInput}
+                  onChange={(e) => setMaxSubmissionsInput(e.target.value)}
+                  placeholder="Unlimited (e.g. 120)"
+                />
+              </div>
+
               <div className="space-y-1.5 md:col-span-2">
                 <Label htmlFor="form-confirmation" className="text-xs">
                   Post-Submit Confirmation Message (Optional)
@@ -711,6 +774,17 @@ function FormDetailEditor({
                     className="size-4 accent-foreground"
                   />
                   <span>Allow multiple submissions from the same email</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={waitlistEnabled}
+                    disabled={!maxSubmissionsInput.trim()}
+                    onChange={(e) => setWaitlistEnabled(e.target.checked)}
+                    className="size-4 accent-foreground"
+                  />
+                  <span>Enable automatic waitlist when seat cap is full</span>
                 </label>
               </div>
             </div>
@@ -1002,6 +1076,7 @@ function FormDetailEditor({
                     <TableRow>
                       <TableHead className="text-xs">Submitted</TableHead>
                       <TableHead className="text-xs">Submitter</TableHead>
+                      <TableHead className="text-xs">Seat Status</TableHead>
                       <TableHead className="text-xs">Pass</TableHead>
                       {form.fields.map((field) => (
                         <TableHead key={field.id} className="text-xs">
@@ -1027,6 +1102,42 @@ function FormDetailEditor({
                             <p className="font-mono text-[11px] text-muted-foreground">
                               {sub.submitterEmail}
                             </p>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {sub.status === "WAITLISTED" ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge
+                                variant="amber"
+                                className="font-mono text-[10px]"
+                              >
+                                Waitlist
+                                {sub.waitlistPosition
+                                  ? ` #${sub.waitlistPosition}`
+                                  : ""}
+                              </Badge>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={promotingId === sub.id}
+                                onClick={() =>
+                                  void handlePromoteSubmission(sub.id)
+                                }
+                                className="h-6 px-2 text-[11px]"
+                              >
+                                {promotingId === sub.id
+                                  ? "Promoting..."
+                                  : "Promote"}
+                              </Button>
+                            </div>
+                          ) : (
+                            <Badge
+                              variant="emerald"
+                              className="font-mono text-[10px]"
+                            >
+                              Confirmed
+                            </Badge>
                           )}
                         </TableCell>
                         <TableCell>
@@ -1592,8 +1703,13 @@ export function FormsView({ actor }: { actor: AuthUser }) {
                               {item.title}
                             </p>
                             <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                              /f/{item.slug} · {item.submissionCount}{" "}
-                              response(s)
+                              /f/{item.slug} ·{" "}
+                              {item.maxSubmissions !== null
+                                ? `${item.confirmedCount}/${item.maxSubmissions} seats`
+                                : `${item.submissionCount} response(s)`}
+                              {item.waitlistCount > 0
+                                ? ` · ${item.waitlistCount} waitlisted`
+                                : ""}
                             </p>
                           </button>
 

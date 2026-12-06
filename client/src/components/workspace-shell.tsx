@@ -18,6 +18,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Ticket,
   Trophy,
   UserCheck,
   UserCog,
@@ -40,6 +41,10 @@ import { InsightsView } from "@/components/insights-view"
 import { LogisticsView } from "@/components/logistics-view"
 import { MailerView } from "@/components/mailer-view"
 import { MeetingsView } from "@/components/meetings-view"
+import {
+  MemberEventsView,
+  MemberPassesOverviewCard,
+} from "@/components/member-events-view"
 import { MembersView } from "@/components/members-view"
 import { MyWorkflowTasksCard } from "@/components/my-workflow-tasks-card"
 import { ProfileView } from "@/components/profile-view"
@@ -71,6 +76,7 @@ import { canAccessWorkspace, formatRoleLabel, getInitials } from "@/lib/roles"
 
 type WorkspaceTab =
   | "overview"
+  | "member-events"
   | "members"
   | "departments"
   | "meetings"
@@ -96,6 +102,7 @@ type EventSubTab =
 
 const VALID_TABS: readonly WorkspaceTab[] = [
   "overview",
+  "member-events",
   "members",
   "departments",
   "meetings",
@@ -354,6 +361,13 @@ export function WorkspaceShell({
       label: "Overview",
       group: "Core",
       icon: LayoutDashboard,
+      visible: true,
+    },
+    {
+      id: "member-events",
+      label: "Events & Passes",
+      group: "Core",
+      icon: Ticket,
       visible: true,
     },
     {
@@ -798,6 +812,14 @@ export function WorkspaceShell({
                         type="button"
                         variant="outline"
                         size="sm"
+                        onClick={() => navigateToTab("member-events")}
+                      >
+                        Events &amp; Passes
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => navigateToTab("academy")}
                       >
                         Academy
@@ -1006,6 +1028,10 @@ export function WorkspaceShell({
                   {isSuperAdmin && <SystemHealthCard />}
                 </div>
 
+                <MemberPassesOverviewCard
+                  onOpenEventsPortal={() => navigateToTab("member-events")}
+                />
+
                 {canViewEvents && (
                   <MyWorkflowTasksCard
                     onOpenEvents={() => navigateToTab("events")}
@@ -1013,6 +1039,8 @@ export function WorkspaceShell({
                 )}
               </div>
             )}
+
+            {effectiveTab === "member-events" && <MemberEventsView />}
 
             {effectiveTab === "members" && canViewMembers && (
               <MembersView
