@@ -1,326 +1,559 @@
 import type { SkillTreeEdgeRecord, SkillTreeNodeRecord } from "@/lib/api"
 
-export const GAME_NODE_W = 176
-export const GAME_NODE_H = 100
-export const MEDALLION_CX_OFFSET = GAME_NODE_W / 2
-export const MEDALLION_CY_OFFSET = 34
-export const MEDALLION_R = 29
+export const MEDALLION_R = 26
+export const CONSTELLATION_NODE_HALF_W = 74
+export const CONSTELLATION_NODE_TOP_R = MEDALLION_R + 10
+export const CONSTELLATION_NODE_BOTTOM_H = 66
 
 export interface Point2D {
   x: number
   y: number
 }
 
-interface ObstacleRect {
+export interface PhysicsNodeState {
   id: string
-  left: number
-  right: number
-  top: number
-  bottom: number
-}
-
-function segmentIntersectsRect(
-  a: Point2D,
-  b: Point2D,
-  rect: ObstacleRect,
-): boolean {
-  const minX = Math.min(a.x, b.x)
-  const maxX = Math.max(a.x, b.x)
-  const minY = Math.min(a.y, b.y)
-  const maxY = Math.max(a.y, b.y)
-
-  if (maxX <= rect.left || minX >= rect.right) return false
-  if (maxY <= rect.top || minY >= rect.bottom) return false
-  return true
-}
-
-function polylineAvoidsObstacles(
-  pts: Point2D[],
-  obstacles: ObstacleRect[],
-  fromNodeId: string,
-  toNodeId: string,
-): boolean {
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    const a = pts[i]
-    const b = pts[i + 1]
-    const isFirstStub = i === 0
-    const isLastStub = i === pts.length - 2
-
-    for (const obs of obstacles) {
-      if (isFirstStub && obs.id === fromNodeId) continue
-      if (isLastStub && obs.id === toNodeId) continue
-      if (segmentIntersectsRect(a, b, obs)) {
-        return false
-      }
-    }
-  }
-  return true
-}
-
-function simplifyOrthogonalPoints(raw: Point2D[]): Point2D[] {
-  const deduped: Point2D[] = []
-  for (const pt of raw) {
-    const prev = deduped[deduped.length - 1]
-    if (!prev || Math.abs(prev.x - pt.x) > 0.5 || Math.abs(prev.y - pt.y) > 0.5) {
-      deduped.push(pt)
-    }
-  }
-  const clean: Point2D[] = []
-  for (let i = 0; i < deduped.length; i += 1) {
-    const prev = clean[clean.length - 1]
-    const curr = deduped[i]
-    const next = deduped[i + 1]
-    if (
-      prev &&
-      next &&
-      ((Math.abs(prev.x - curr.x) < 0.5 && Math.abs(curr.x - next.x) < 0.5) ||
-        (Math.abs(prev.y - curr.y) < 0.5 && Math.abs(curr.y - next.y) < 0.5))
-    ) {
-      continue
-    }
-    clean.push(curr)
-  }
-  return clean
-}
-
-function buildRoundedSvgPath(points: Point2D[], radius = 10): string {
-  if (points.length === 0) return ""
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`
-
-  let d = `M ${points[0].x} ${points[0].y}`
-  for (let i = 1; i < points.length - 1; i += 1) {
-    const prev = points[i - 1]
-    const curr = points[i]
-    const next = points[i + 1]
-
-    const dx1 = curr.x - prev.x
-    const dy1 = curr.y - prev.y
-    const len1 = Math.hypot(dx1, dy1)
-
-    const dx2 = next.x - curr.x
-    const dy2 = next.y - curr.y
-    const len2 = Math.hypot(dx2, dy2)
-
-    const r = Math.min(radius, len1 / 2, len2 / 2)
-    if (r < 1) {
-      d += ` L ${curr.x} ${curr.y}`
-      continue
-    }
-
-    const enterX = curr.x - (dx1 / len1) * r
-    const enterY = curr.y - (dy1 / len1) * r
-    const leaveX = curr.x + (dx2 / len2) * r
-    const leaveY = curr.y + (dy2 / len2) * r
-
-    d += ` L ${enterX} ${enterY} Q ${curr.x} ${curr.y}, ${leaveX} ${leaveY}`
-  }
-
-  const last = points[points.length - 1]
-  d += ` L ${last.x} ${last.y}`
-  return d
-}
-
-function computeMidpoint(points: Point2D[]): Point2D {
-  if (points.length < 2) return points[0] ?? { x: 0, y: 0 }
-  let totalLen = 0
-  const segLens: number[] = []
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const l = Math.hypot(
-      points[i + 1].x - points[i].x,
-      points[i + 1].y - points[i].y,
-    )
-    segLens.push(l)
-    totalLen += l
-  }
-  let target = totalLen / 2
-  for (let i = 0; i < segLens.length; i += 1) {
-    if (target <= segLens[i] || i === segLens.length - 1) {
-      const ratio = segLens[i] > 0 ? target / segLens[i] : 0.5
-      return {
-        x: points[i].x + (points[i + 1].x - points[i].x) * ratio,
-        y: points[i].y + (points[i + 1].y - points[i].y) * ratio,
-      }
-    }
-    target -= segLens[i]
-  }
-  return points[Math.floor(points.length / 2)]
+  x: number
+  y: number
+  vx: number
+  vy: number
+  pinned: boolean
+  depth: number
+  degree: number
 }
 
 export interface RoutedSkillEdge {
   edge: SkillTreeEdgeRecord
   d: string
   midpoint: Point2D
+  fromCenter: Point2D
+  toCenter: Point2D
+}
+
+function hashStringUnit(value: string): number {
+  let h = 2166136261
+  for (let i = 0; i < value.length; i += 1) {
+    h ^= value.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return ((h >>> 0) % 10000) / 10000
 }
 
 /**
- * Route prerequisite connectors along obstacle-free horizontal & vertical corridors
- * with rounded PCB/game bends so edges never cross under or over node medallions or labels.
+ * Compute topological depth (longest prerequisite chain length from roots) and total degree
+ * for every node in the DAG, safely guarding against accidental cycles.
  */
-export function buildCleanEdgePaths(
-  edges: SkillTreeEdgeRecord[],
+export function computeGraphMetrics(
   nodes: SkillTreeNodeRecord[],
-  coordLookup: (node: SkillTreeNodeRecord) => { posX: number; posY: number },
-): Map<string, RoutedSkillEdge> {
-  const nodePosById = new Map<string, { posX: number; posY: number }>()
+  edges: SkillTreeEdgeRecord[],
+): {
+  depthById: Map<string, number>
+  degreeById: Map<string, number>
+  parentsById: Map<string, string[]>
+  childrenById: Map<string, string[]>
+} {
+  const parentsById = new Map<string, string[]>()
+  const childrenById = new Map<string, string[]>()
+  const degreeById = new Map<string, number>()
+
   for (const node of nodes) {
-    nodePosById.set(node.id, coordLookup(node))
+    parentsById.set(node.id, [])
+    childrenById.set(node.id, [])
+    degreeById.set(node.id, 0)
   }
 
-  const obstacles: ObstacleRect[] = nodes.map((n) => {
-    const { posX, posY } = nodePosById.get(n.id)!
-    return {
-      id: n.id,
-      left: posX - 10,
-      right: posX + GAME_NODE_W + 10,
-      top: posY - 8,
-      bottom: posY + GAME_NODE_H + 8,
+  for (const edge of edges) {
+    parentsById.get(edge.toNodeId)?.push(edge.fromNodeId)
+    childrenById.get(edge.fromNodeId)?.push(edge.toNodeId)
+    degreeById.set(edge.fromNodeId, (degreeById.get(edge.fromNodeId) ?? 0) + 1)
+    degreeById.set(edge.toNodeId, (degreeById.get(edge.toNodeId) ?? 0) + 1)
+  }
+
+  const depthById = new Map<string, number>()
+  const visiting = new Set<string>()
+
+  const resolveDepth = (id: string): number => {
+    const cached = depthById.get(id)
+    if (cached !== undefined) return cached
+    if (visiting.has(id)) return 0
+    visiting.add(id)
+    let depth = 0
+    for (const parentId of parentsById.get(id) ?? []) {
+      depth = Math.max(depth, resolveDepth(parentId) + 1)
     }
+    visiting.delete(id)
+    depthById.set(id, depth)
+    return depth
+  }
+
+  for (const node of nodes) {
+    resolveDepth(node.id)
+  }
+
+  return { depthById, degreeById, parentsById, childrenById }
+}
+
+/**
+ * Detect whether persisted node coordinates sit in the legacy rectangular tier-column grid
+ * (e.g., 40, 350, 660, 970, 1280, 1590) rather than an organic free-form arrangement.
+ */
+export function isRigidGridLayout(nodes: SkillTreeNodeRecord[]): boolean {
+  if (nodes.length < 6) return false
+  const buckets = new Set<number>()
+  for (const node of nodes) {
+    buckets.add(Math.round(node.posX / 24) * 24)
+  }
+  return buckets.size <= Math.max(3, Math.floor(nodes.length * 0.34))
+}
+
+/**
+ * Generate a clean, balanced Obsidian-style constellation layout deterministically using
+ * radial topological cluster seeding followed by Fruchterman-Reingold force relaxation
+ * and elliptical label-safe overlap resolution. Center coordinates are returned per nodeId.
+ */
+export function computeConstellationLayout(
+  nodes: SkillTreeNodeRecord[],
+  edges: SkillTreeEdgeRecord[],
+): Record<string, Point2D> {
+  if (nodes.length === 0) return {}
+
+  const { depthById, degreeById, parentsById } = computeGraphMetrics(
+    nodes,
+    edges,
+  )
+
+  const categories = Array.from(new Set(nodes.map((n) => n.category))).sort()
+  const categoryAngle = new Map<string, number>()
+  categories.forEach((cat, idx) => {
+    categoryAngle.set(
+      cat,
+      (idx / Math.max(1, categories.length)) * Math.PI * 2 - Math.PI * 0.65,
+    )
   })
 
-  // Collect candidate horizontal corridor lanes right above/below nodes and outside graph bounds
-  const rawYs = nodes.map((n) => nodePosById.get(n.id)!.posY)
-  const minY = rawYs.length > 0 ? Math.min(...rawYs) : 60
-  const maxY =
-    rawYs.length > 0 ? Math.max(...rawYs) + GAME_NODE_H : 540
+  const simNodes: PhysicsNodeState[] = []
+  const nodeById = new Map<string, PhysicsNodeState>()
+  const seededAngles = new Map<string, number>()
 
-  const rawCandidates: number[] = [
-    Math.max(18, minY - 28),
-    Math.max(10, minY - 54),
-    maxY + 28,
-    maxY + 54,
-  ]
-  for (const obs of obstacles) {
-    rawCandidates.push(obs.top - 12, obs.bottom + 12)
+  // Seed tier by tier so children inherit the circular mean angle of their parents
+  const sortedNodes = [...nodes].sort((a, b) => {
+    const da = depthById.get(a.id) ?? 0
+    const db = depthById.get(b.id) ?? 0
+    return da - db || a.category.localeCompare(b.category) || a.title.localeCompare(b.title)
+  })
+
+  const byDepth = new Map<number, SkillTreeNodeRecord[]>()
+  for (const node of sortedNodes) {
+    const d = depthById.get(node.id) ?? 0
+    const arr = byDepth.get(d) ?? []
+    arr.push(node)
+    byDepth.set(d, arr)
   }
-  const baseHighways: number[] = []
-  for (const candY of rawCandidates.sort((a, b) => a - b)) {
-    if (
-      candY >= 10 &&
-      !baseHighways.some((existing) => Math.abs(existing - candY) < 16)
-    ) {
-      baseHighways.push(candY)
+
+  for (const [depth, tierNodes] of Array.from(byDepth.entries()).sort(
+    (a, b) => a[0] - b[0],
+  )) {
+    tierNodes.forEach((node, idxInTier) => {
+      const parents = (parentsById.get(node.id) ?? []).filter((pid) =>
+        seededAngles.has(pid),
+      )
+
+      let angle: number
+      if (parents.length === 0) {
+        angle =
+          (idxInTier / Math.max(1, tierNodes.length)) * Math.PI * 2 -
+          Math.PI * 0.55
+      } else {
+        let sumCos = 0
+        let sumSin = 0
+        for (const pid of parents) {
+          const pa = seededAngles.get(pid) ?? 0
+          sumCos += Math.cos(pa)
+          sumSin += Math.sin(pa)
+        }
+        const parentMean = Math.atan2(sumSin, sumCos)
+        const trackBias = categoryAngle.get(node.category) ?? parentMean
+        const catSin = Math.sin(trackBias - parentMean)
+        const blendedParent = parentMean + catSin * 0.28
+        const fanJitter =
+          ((idxInTier - (tierNodes.length - 1) / 2) /
+            Math.max(1, tierNodes.length)) *
+            1.45 +
+          (hashStringUnit(node.slug || node.id) - 0.5) * 0.45
+        angle = blendedParent + fanJitter
+      }
+
+      seededAngles.set(node.id, angle)
+      const radius =
+        depth === 0
+          ? tierNodes.length === 1
+            ? 0
+            : 105
+          : 135 + depth * 124 + (hashStringUnit(node.id) - 0.5) * 32
+
+      const state: PhysicsNodeState = {
+        id: node.id,
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius * 0.84,
+        vx: 0,
+        vy: 0,
+        pinned: false,
+        depth,
+        degree: degreeById.get(node.id) ?? 0,
+      }
+      simNodes.push(state)
+      nodeById.set(node.id, state)
+    })
+  }
+
+  // Run Fruchterman-Reingold style cooling force relaxation
+  const totalSteps = 280
+  for (let step = 0; step < totalSteps; step += 1) {
+    const progress = step / totalSteps
+    const maxStep = 18 * (1 - progress * 0.85) + 1.5
+    const fx = new Map<string, number>()
+    const fy = new Map<string, number>()
+    for (const n of simNodes) {
+      fx.set(n.id, 0)
+      fy.set(n.id, 0)
+    }
+
+    // 1. All-pairs repulsion (elliptically weighted slightly vertically so labels breathe)
+    for (let i = 0; i < simNodes.length; i += 1) {
+      const a = simNodes[i]
+      for (let j = i + 1; j < simNodes.length; j += 1) {
+        const b = simNodes[j]
+        const dx = b.x - a.x
+        const dy = (b.y - a.y) * 1.18
+        const distSq = dx * dx + dy * dy + 0.01
+        const dist = Math.sqrt(distSq)
+        let force = 86000 / Math.max(distSq, 1400)
+        if (dist < 220) {
+          force += (220 - dist) * 0.42
+        }
+        const ux = dx / dist
+        const uy = dy / dist
+        fx.set(a.id, (fx.get(a.id) ?? 0) - ux * force)
+        fy.set(a.id, (fy.get(a.id) ?? 0) - uy * force)
+        fx.set(b.id, (fx.get(b.id) ?? 0) + ux * force)
+        fy.set(b.id, (fy.get(b.id) ?? 0) + uy * force)
+      }
+    }
+
+    // 2. Spring attraction along prerequisite edges
+    for (const edge of edges) {
+      const from = nodeById.get(edge.fromNodeId)
+      const to = nodeById.get(edge.toNodeId)
+      if (!from || !to) continue
+      const dx = to.x - from.x
+      const dy = to.y - from.y
+      const dist = Math.hypot(dx, dy) || 1
+      const idealLen =
+        215 + Math.min(from.degree + to.degree, 10) * 7.5
+      const spring = (dist - idealLen) * 0.048
+      const ux = dx / dist
+      const uy = dy / dist
+      fx.set(from.id, (fx.get(from.id) ?? 0) + ux * spring)
+      fy.set(from.id, (fy.get(from.id) ?? 0) + uy * spring)
+      fx.set(to.id, (fx.get(to.id) ?? 0) - ux * spring)
+      fy.set(to.id, (fy.get(to.id) ?? 0) - uy * spring)
+    }
+
+    // 3. Soft core gravity (gently anchors Tier 1 starter hubs closer to constellation center)
+    for (const n of simNodes) {
+      const coreWeight = n.depth === 0 ? 0.032 : 0.011
+      const gx = -n.x * coreWeight
+      const gy = -n.y * (coreWeight * 1.15)
+      const vx = ((fx.get(n.id) ?? 0) + gx) * 0.85
+      const vy = ((fy.get(n.id) ?? 0) + gy) * 0.85
+      const mag = Math.hypot(vx, vy)
+      if (mag > 0) {
+        const clamped = Math.min(mag, maxStep)
+        n.x += (vx / mag) * clamped
+        n.y += (vy / mag) * clamped
+      }
     }
   }
 
-  // Stagger parallel edges cleanly so coincident lanes don't overlap identically
-  const outIdxByNode = new Map<string, number>()
-  const outCountByNode = new Map<string, number>()
-  for (const e of edges) {
-    outCountByNode.set(e.fromNodeId, (outCountByNode.get(e.fromNodeId) ?? 0) + 1)
+  // 4. Deterministic non-overlapping bubble pass (respecting label space beneath discs)
+  const minSepX = 186
+  const minSepY = 148
+  for (let pass = 0; pass < 36; pass += 1) {
+    let adjusted = false
+    for (let i = 0; i < simNodes.length; i += 1) {
+      const a = simNodes[i]
+      for (let j = i + 1; j < simNodes.length; j += 1) {
+        const b = simNodes[j]
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const norm = Math.hypot(dx / minSepX, dy / minSepY)
+        if (norm < 1) {
+          adjusted = true
+          const angle =
+            Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01
+              ? (i + j) * 0.7
+              : Math.atan2(dy / minSepY, dx / minSepX)
+          const push = (1 - norm) * 0.52
+          const px = Math.cos(angle) * minSepX * push
+          const py = Math.sin(angle) * minSepY * push
+          a.x -= px
+          a.y -= py
+          b.x += px
+          b.y += py
+        }
+      }
+    }
+    if (!adjusted) break
   }
 
-  const inIdxByNode = new Map<string, number>()
-  const inCountByNode = new Map<string, number>()
-  for (const e of edges) {
-    inCountByNode.set(e.toNodeId, (inCountByNode.get(e.toNodeId) ?? 0) + 1)
+  // 5. Shift cleanly into positive canvas space centered nicely
+  let minX = Infinity
+  let minY = Infinity
+  for (const n of simNodes) {
+    minX = Math.min(minX, n.x)
+    minY = Math.min(minY, n.y)
+  }
+
+  const offsetX = 140 - minX
+  const offsetY = 105 - minY
+
+  const centers: Record<string, Point2D> = {}
+  for (const n of simNodes) {
+    centers[n.id] = {
+      x: Math.round(n.x + offsetX),
+      y: Math.round(n.y + offsetY),
+    }
+  }
+  return centers
+}
+
+/**
+ * Advance one damped spring-physics tick for live interactive member dragging and relaxation.
+ * Dragged and manually pinned nodes hold their exact coordinates while unpinned neighbors react smoothly.
+ */
+export function stepConstellationPhysics(
+  states: Map<string, PhysicsNodeState>,
+  edges: SkillTreeEdgeRecord[],
+  draggingNodeId: string | null,
+): boolean {
+  const list = Array.from(states.values())
+  if (list.length === 0) return false
+
+  const fx = new Map<string, number>()
+  const fy = new Map<string, number>()
+  for (const n of list) {
+    fx.set(n.id, 0)
+    fy.set(n.id, 0)
+  }
+
+  // Gentle local pairwise repulsion to keep nodes clear when dragged near each other
+  const safeDist = 152
+  for (let i = 0; i < list.length; i += 1) {
+    const a = list[i]
+    for (let j = i + 1; j < list.length; j += 1) {
+      const b = list[j]
+      const dx = b.x - a.x
+      const dy = (b.y - a.y) * 1.15
+      const dist = Math.hypot(dx, dy) || 1
+      if (dist < safeDist) {
+        const push = (safeDist - dist) * 0.085
+        const ux = dx / dist
+        const uy = dy / dist
+        fx.set(a.id, (fx.get(a.id) ?? 0) - ux * push)
+        fy.set(a.id, (fy.get(a.id) ?? 0) - uy * push)
+        fx.set(b.id, (fx.get(b.id) ?? 0) + ux * push)
+        fy.set(b.id, (fy.get(b.id) ?? 0) + uy * push)
+      }
+    }
+  }
+
+  // Elastic spring along connected edges (stronger when actively dragging one endpoint)
+  for (const edge of edges) {
+    const from = states.get(edge.fromNodeId)
+    const to = states.get(edge.toNodeId)
+    if (!from || !to) continue
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const dist = Math.hypot(dx, dy) || 1
+    const targetLen = 188 + Math.min(from.degree + to.degree, 8) * 5
+    const touchingDrag =
+      draggingNodeId === from.id || draggingNodeId === to.id
+    if (dist > targetLen || dist < 130 || touchingDrag) {
+      const stiffness = touchingDrag ? 0.055 : 0.022
+      const spring = (dist - targetLen) * stiffness
+      const ux = dx / dist
+      const uy = dy / dist
+      fx.set(from.id, (fx.get(from.id) ?? 0) + ux * spring)
+      fy.set(from.id, (fy.get(from.id) ?? 0) + uy * spring)
+      fx.set(to.id, (fx.get(to.id) ?? 0) - ux * spring)
+      fy.set(to.id, (fy.get(to.id) ?? 0) - uy * spring)
+    }
+  }
+
+  let hasMotion = false
+  for (const node of list) {
+    if (node.id === draggingNodeId || node.pinned) {
+      node.vx = 0
+      node.vy = 0
+      continue
+    }
+    node.vx = (node.vx + (fx.get(node.id) ?? 0)) * 0.78
+    node.vy = (node.vy + (fy.get(node.id) ?? 0)) * 0.78
+    const speed = Math.hypot(node.vx, node.vy)
+    if (speed > 0.09) {
+      hasMotion = true
+      const cap = Math.min(speed, 14)
+      node.x += (node.vx / speed) * cap
+      node.y += (node.vy / speed) * cap
+    } else {
+      node.vx = 0
+      node.vy = 0
+    }
+  }
+
+  return hasMotion
+}
+
+function quadPoint(
+  p0: Point2D,
+  p1: Point2D,
+  p2: Point2D,
+  t: number,
+): Point2D {
+  const mt = 1 - t
+  return {
+    x: mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+    y: mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y,
+  }
+}
+
+/**
+ * Build smooth radial quadratic curves anchored right outside circular node emblems,
+ * gently curving around intermediary node discs without orthogonal circuit bends.
+ */
+export function buildConstellationEdgePaths(
+  edges: SkillTreeEdgeRecord[],
+  nodes: SkillTreeNodeRecord[],
+  centerLookup: (node: SkillTreeNodeRecord) => Point2D,
+): Map<string, RoutedSkillEdge> {
+  const centersById = new Map<string, Point2D>()
+  for (const node of nodes) {
+    centersById.set(node.id, centerLookup(node))
+  }
+
+  // Detect any pair with reverse/multiple edges so curvature stays distinct
+  const pairKeys = new Set<string>()
+  const bidirectionalPairs = new Set<string>()
+  for (const edge of edges) {
+    const key = `${edge.fromNodeId}:${edge.toNodeId}`
+    const rev = `${edge.toNodeId}:${edge.fromNodeId}`
+    if (pairKeys.has(rev)) {
+      bidirectionalPairs.add(key)
+      bidirectionalPairs.add(rev)
+    }
+    pairKeys.add(key)
   }
 
   const result = new Map<string, RoutedSkillEdge>()
 
-  for (let edgeIdx = 0; edgeIdx < edges.length; edgeIdx += 1) {
-    const edge = edges[edgeIdx]
-    const fromPos = nodePosById.get(edge.fromNodeId)
-    const toPos = nodePosById.get(edge.toNodeId)
-    if (!fromPos || !toPos) continue
+  for (let idx = 0; idx < edges.length; idx += 1) {
+    const edge = edges[idx]
+    const s = centersById.get(edge.fromNodeId)
+    const t = centersById.get(edge.toNodeId)
+    if (!s || !t) continue
 
-    const outI = outIdxByNode.get(edge.fromNodeId) ?? 0
-    outIdxByNode.set(edge.fromNodeId, outI + 1)
-    const outTotal = outCountByNode.get(edge.fromNodeId) ?? 1
+    const dx = t.x - s.x
+    const dy = t.y - s.y
+    const dist = Math.hypot(dx, dy)
+    if (dist < 1) continue
 
-    const inI = inIdxByNode.get(edge.toNodeId) ?? 0
-    inIdxByNode.set(edge.toNodeId, inI + 1)
-    const inTotal = inCountByNode.get(edge.toNodeId) ?? 1
+    const ux = dx / dist
+    const uy = dy / dist
+    const nx = -uy
+    const ny = ux
 
-    const outSpread = (outI - (outTotal - 1) / 2) * 5
-    const inSpread = (inI - (inTotal - 1) / 2) * 5
+    const midX = (s.x + t.x) / 2
+    const midY = (s.y + t.y) / 2
+    const baseSign =
+      bidirectionalPairs.has(`${edge.fromNodeId}:${edge.toNodeId}`)
+        ? 1
+        : idx % 2 === 0
+          ? 1
+          : -1
 
-    const x1 = fromPos.posX + MEDALLION_CX_OFFSET + MEDALLION_R + 4
-    const y1 = fromPos.posY + MEDALLION_CY_OFFSET + outSpread * 0.45
-    const x2 = toPos.posX + MEDALLION_CX_OFFSET - MEDALLION_R - 6
-    const y2 = toPos.posY + MEDALLION_CY_OFFSET + inSpread * 0.45
+    // Pick the gentlest smooth arc that clears every non-endpoint medallion disc
+    const baseMag = Math.min(26, Math.max(10, dist * 0.068))
+    const sign = baseSign
+    const candidates = [
+      baseMag * sign,
+      -baseMag * sign,
+      46 * sign,
+      -46 * sign,
+      78 * sign,
+      -78 * sign,
+      114 * sign,
+      -114 * sign,
+      154 * sign,
+      -154 * sign,
+      204 * sign,
+      -204 * sign,
+    ]
+    let chosenCtrl: Point2D = {
+      x: midX + nx * candidates[0],
+      y: midY + ny * candidates[0],
+    }
 
-    const exitX = fromPos.posX + GAME_NODE_W + 18 + (outI % 5) * 6
-    const entryX = toPos.posX - 18 - (inI % 5) * 6
-
-    const laneStagger = ((edgeIdx % 5) - 2) * 4
-
-    let chosen: Point2D[] | null = null
-
-    if (toPos.posX > fromPos.posX + GAME_NODE_W - 10) {
-      const midCandidates = [
-        (exitX + entryX) / 2 + laneStagger,
-        exitX + 12,
-        entryX - 12,
-      ]
-      for (const mx of midCandidates) {
-        const cand = simplifyOrthogonalPoints([
-          { x: x1, y: y1 },
-          { x: mx, y: y1 },
-          { x: mx, y: y2 },
-          { x: x2, y: y2 },
-        ])
-        if (
-          polylineAvoidsObstacles(
-            cand,
-            obstacles,
-            edge.fromNodeId,
-            edge.toNodeId,
-          )
-        ) {
-          chosen = cand
-          break
+    const obstacleRadius = MEDALLION_R + 18
+    let bestClearance = -1
+    for (const bend of candidates) {
+      const ctrl = { x: midX + nx * bend, y: midY + ny * bend }
+      let minClearance = Infinity
+      for (const other of nodes) {
+        if (other.id === edge.fromNodeId || other.id === edge.toNodeId) {
+          continue
         }
+        const oc = centersById.get(other.id)!
+        for (let tSample = 0.08; tSample <= 0.921; tSample += 0.08) {
+          const p = quadPoint(s, ctrl, t, tSample)
+          const d = Math.hypot(p.x - oc.x, p.y - oc.y)
+          if (d < minClearance) minClearance = d
+        }
+      }
+      if (minClearance >= obstacleRadius) {
+        chosenCtrl = ctrl
+        break
+      }
+      if (minClearance > bestClearance) {
+        bestClearance = minClearance
+        chosenCtrl = ctrl
       }
     }
 
-    if (!chosen) {
-      const sortedLanes = [...baseHighways].sort((la, lb) => {
-        const distA = Math.abs(la - y1) + Math.abs(la - y2)
-        const distB = Math.abs(lb - y1) + Math.abs(lb - y2)
-        return distA - distB
-      })
-
-      for (const baseLaneY of sortedLanes) {
-        const laneY = baseLaneY + laneStagger * 0.65
-        const cand = simplifyOrthogonalPoints([
-          { x: x1, y: y1 },
-          { x: exitX, y: y1 },
-          { x: exitX, y: laneY },
-          { x: entryX, y: laneY },
-          { x: entryX, y: y2 },
-          { x: x2, y: y2 },
-        ])
-        if (
-          polylineAvoidsObstacles(
-            cand,
-            obstacles,
-            edge.fromNodeId,
-            edge.toNodeId,
-          )
-        ) {
-          chosen = cand
-          break
-        }
-      }
-
-      if (!chosen) {
-        const fallbackLaneY =
-          y1 <= (minY + maxY) / 2 ? Math.max(12, minY - 36) : maxY + 36
-        chosen = simplifyOrthogonalPoints([
-          { x: x1, y: y1 },
-          { x: exitX, y: y1 },
-          { x: exitX, y: fallbackLaneY + laneStagger },
-          { x: entryX, y: fallbackLaneY + laneStagger },
-          { x: entryX, y: y2 },
-          { x: x2, y: y2 },
-        ])
-      }
+    // Clip curve cleanly right outside source circle rim and target arrowhead rim
+    const outDx = chosenCtrl.x - s.x
+    const outDy = chosenCtrl.y - s.y
+    const outLen = Math.hypot(outDx, outDy) || 1
+    const startPt: Point2D = {
+      x: s.x + (outDx / outLen) * (MEDALLION_R + 4),
+      y: s.y + (outDy / outLen) * (MEDALLION_R + 4),
     }
+
+    const inDx = t.x - chosenCtrl.x
+    const inDy = t.y - chosenCtrl.y
+    const inLen = Math.hypot(inDx, inDy) || 1
+    const endPt: Point2D = {
+      x: t.x - (inDx / inLen) * (MEDALLION_R + 9),
+      y: t.y - (inDy / inLen) * (MEDALLION_R + 9),
+    }
+
+    const d = `M ${startPt.x.toFixed(1)} ${startPt.y.toFixed(1)} Q ${chosenCtrl.x.toFixed(1)} ${chosenCtrl.y.toFixed(1)} ${endPt.x.toFixed(1)} ${endPt.y.toFixed(1)}`
+    const midpoint = quadPoint(startPt, chosenCtrl, endPt, 0.5)
 
     result.set(edge.id, {
       edge,
-      d: buildRoundedSvgPath(chosen, 10),
-      midpoint: computeMidpoint(chosen),
+      d,
+      midpoint,
+      fromCenter: s,
+      toCenter: t,
     })
   }
 

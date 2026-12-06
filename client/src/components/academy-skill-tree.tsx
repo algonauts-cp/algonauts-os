@@ -14,6 +14,7 @@ import {
   Lock,
   Maximize2,
   Network,
+  Orbit,
   Pencil,
   Plus,
   RefreshCw,
@@ -45,6 +46,7 @@ import {
   resetSkillTreeToDefaults,
   saveSkillTreeLayout,
   type SkillNodeProgressStatus,
+  type SkillTreeEdgeRecord,
   type SkillTreeNodeRecord,
   type SkillTreeProblemRecord,
   toggleSkillProblemCompletion,
@@ -55,12 +57,14 @@ import {
 } from "@/lib/api"
 import { computeAutoDagLayout } from "@/lib/skill-tree-editor"
 import {
-  buildCleanEdgePaths,
-  GAME_NODE_H,
-  GAME_NODE_W,
-  MEDALLION_CX_OFFSET,
-  MEDALLION_CY_OFFSET,
+  buildConstellationEdgePaths,
+  computeConstellationLayout,
+  computeGraphMetrics,
+  isRigidGridLayout,
   MEDALLION_R,
+  type PhysicsNodeState,
+  type Point2D,
+  stepConstellationPhysics,
 } from "@/lib/skill-tree-routing"
 
 interface AcademySkillTreeViewProps {
@@ -71,6 +75,110 @@ interface AcademySkillTreeViewProps {
   onExternalReload?: () => void
   activeStudyNodeId?: string | null
   onActiveStudyNodeChange?: (nodeId: string | null) => void
+}
+
+interface SavedNodeLayoutEntry {
+  x: number
+  y: number
+  pinned?: boolean
+}
+
+const PERSONAL_LAYOUT_STORAGE_KEY = "algonauts.skillMap.personalLayout.v2"
+
+function readPersonalLayout(): Record<string, SavedNodeLayoutEntry> {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = window.localStorage.getItem(PERSONAL_LAYOUT_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const result: Record<string, SavedNodeLayoutEntry> = {}
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof (entry as SavedNodeLayoutEntry).x === "number" &&
+        typeof (entry as SavedNodeLayoutEntry).y === "number" &&
+        Number.isFinite((entry as SavedNodeLayoutEntry).x) &&
+        Number.isFinite((entry as SavedNodeLayoutEntry).y)
+      ) {
+        result[id] = {
+          x: (entry as SavedNodeLayoutEntry).x,
+          y: (entry as SavedNodeLayoutEntry).y,
+          pinned: Boolean((entry as SavedNodeLayoutEntry).pinned),
+        }
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function writePersonalLayout(map: Record<string, SavedNodeLayoutEntry>) {
+  if (typeof window === "undefined") return
+  try {
+    if (Object.keys(map).length === 0) {
+      window.localStorage.removeItem(PERSONAL_LAYOUT_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(
+        PERSONAL_LAYOUT_STORAGE_KEY,
+        JSON.stringify(map),
+      )
+    }
+  } catch {
+    // Ignore storage quota or private-mode restrictions cleanly
+  }
+}
+
+function computeConstellationBounds(centers: Record<string, Point2D>): {
+  minX: number
+  minY: number
+  width: number
+  height: number
+} {
+  const pts = Object.values(centers)
+  if (pts.length === 0) {
+    return { minX: 0, minY: 0, width: 920, height: 640 }
+  }
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const pt of pts) {
+    minX = Math.min(minX, pt.x)
+    maxX = Math.max(maxX, pt.x)
+    minY = Math.min(minY, pt.y)
+    maxY = Math.max(maxY, pt.y)
+  }
+  const padX = 115
+  const padTop = 72
+  const padBottom = 94
+  const left = minX - padX
+  const top = minY - padTop
+  return {
+    minX: left,
+    minY: top,
+    width: Math.max(360, maxX + padX - left),
+    height: Math.max(280, maxY + padBottom - top),
+  }
+}
+
+function computeCameraForCenters(
+  viewportWidth: number,
+  viewportHeight: number,
+  centers: Record<string, Point2D>,
+): { panX: number; panY: number; zoom: number } {
+  const bounds = computeConstellationBounds(centers)
+  const pad = 24
+  const usableW = Math.max(220, viewportWidth - pad * 2)
+  const usableH = Math.max(220, viewportHeight - pad * 2)
+  const zoom = Math.max(
+    0.34,
+    Math.min(1.06, +Math.min(usableW / bounds.width, usableH / bounds.height).toFixed(3)),
+  )
+  const panX = (viewportWidth - bounds.width * zoom) / 2 - bounds.minX * zoom
+  const panY = (viewportHeight - bounds.height * zoom) / 2 - bounds.minY * zoom
+  return { panX, panY, zoom }
 }
 
 function wrapMedallionLabel(
@@ -152,7 +260,24 @@ export function AcademySkillTreeView({
 
   const [search, setSearch] = useState("")
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL")
-  const [zoom, setZoom] = useState<number>(0.78)
+
+  const [physicsEnabled, setPhysicsEnabled] = useState(true)
+  const [personalLayout, setPersonalLayout] = useState<
+    Record<string, SavedNodeLayoutEntry>
+  >(() => readPersonalLayout())
+  const [physicsCenters, setPhysicsCenters] = useState<Record<
+    string,
+    Point2D
+  > | null>(null)
+  const [camera, setCamera] = useState<{
+    panX: number
+    panY: number
+    zoom: number
+  }>({
+    panX: 30,
+    panY: 20,
+    zoom: 0.78,
+  })
 
   const [unlockingNodeId, setUnlockingNodeId] = useState<string | null>(null)
   const [verifyingNodeId, setVerifyingNodeId] = useState<string | null>(null)
@@ -176,14 +301,13 @@ export function AcademySkillTreeView({
     string | null
   >(null)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
-  const [dragNodePreview, setDragNodePreview] = useState<{
-    nodeId: string
-    posX: number
-    posY: number
-  } | null>(null)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const hasAutoFittedRef = useRef(false)
+  const simStatesRef = useRef<Map<string, PhysicsNodeState>>(new Map())
+  const rafIdRef = useRef<number | null>(null)
+  const latestEdgesRef = useRef<SkillTreeEdgeRecord[]>([])
+
   const nodeDragRef = useRef<{
     nodeId: string
     startClientX: number
@@ -192,26 +316,33 @@ export function AcademySkillTreeView({
     origY: number
     moved: boolean
   } | null>(null)
-  const dragStateRef = useRef<{
+  const panDragRef = useRef<{
     dragging: boolean
     moved: boolean
     startX: number
     startY: number
-    scrollLeft: number
-    scrollTop: number
+    startPanX: number
+    startPanY: number
   }>({
     dragging: false,
     moved: false,
     startX: 0,
     startY: 0,
-    scrollLeft: 0,
-    scrollTop: 0,
+    startPanX: 0,
+    startPanY: 0,
   })
 
   const tree = isControlled ? externalTree : localTree
   const loading = isControlled ? Boolean(externalLoading) : localLoading
   const studyNodeId =
     activeStudyNodeId !== undefined ? activeStudyNodeId : localStudyNodeId
+
+  const stopPhysicsLoop = () => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = null
+    }
+  }
 
   const applyTreeUpdate = (next: AcademySkillTreeResponse) => {
     if (isControlled) {
@@ -266,39 +397,11 @@ export function AcademySkillTreeView({
     return () => controller.abort()
   }, [isControlled, reloadSeq])
 
-  const canvasMetrics = useMemo(() => {
-    const nodes = tree?.nodes ?? []
-    let maxX = 1280
-    let maxY = 660
-    for (const n of nodes) {
-      const px =
-        dragNodePreview?.nodeId === n.id ? dragNodePreview.posX : n.posX
-      const py =
-        dragNodePreview?.nodeId === n.id ? dragNodePreview.posY : n.posY
-      maxX = Math.max(maxX, px + GAME_NODE_W + 100)
-      maxY = Math.max(maxY, py + GAME_NODE_H + 90)
-    }
-    return { width: maxX, height: maxY }
-  }, [tree?.nodes, dragNodePreview])
-
   useEffect(() => {
-    const el = viewportRef.current
-    if (!el || !tree || hasAutoFittedRef.current) return
-    const observer = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect
-      if (!rect || rect.width < 240 || hasAutoFittedRef.current) return
-      hasAutoFittedRef.current = true
-      const fitX = (rect.width - 36) / canvasMetrics.width
-      const fitY = (rect.height - 36) / canvasMetrics.height
-      const computed = Math.max(
-        0.48,
-        Math.min(0.95, +Math.min(fitX, fitY).toFixed(2)),
-      )
-      setZoom(computed)
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [tree, canvasMetrics.width, canvasMetrics.height])
+    latestEdgesRef.current = tree?.edges ?? []
+  }, [tree?.edges])
+
+  useEffect(() => stopPhysicsLoop, [])
 
   const nodeMap = useMemo(() => {
     const map = new Map<string, SkillTreeNodeRecord>()
@@ -307,6 +410,60 @@ export function AcademySkillTreeView({
     }
     return map
   }, [tree?.nodes])
+
+  const graphMetrics = useMemo(
+    () => computeGraphMetrics(tree?.nodes ?? [], tree?.edges ?? []),
+    [tree?.nodes, tree?.edges],
+  )
+
+  const connectedNeighborIdsMap = useMemo(() => {
+    const map = new Map<string, Set<string>>()
+    for (const node of tree?.nodes ?? []) {
+      map.set(node.id, new Set())
+    }
+    for (const edge of tree?.edges ?? []) {
+      map.get(edge.fromNodeId)?.add(edge.toNodeId)
+      map.get(edge.toNodeId)?.add(edge.fromNodeId)
+    }
+    return map
+  }, [tree?.nodes, tree?.edges])
+
+  const canonicalCenters = useMemo(() => {
+    const nodes = tree?.nodes ?? []
+    const edges = tree?.edges ?? []
+    if (nodes.length === 0) return {}
+    if (isRigidGridLayout(nodes)) {
+      return computeConstellationLayout(nodes, edges)
+    }
+    const out: Record<string, Point2D> = {}
+    for (const n of nodes) {
+      out[n.id] = { x: n.posX, y: n.posY }
+    }
+    return out
+  }, [tree?.nodes, tree?.edges])
+
+  const resolvedCenters = useMemo(() => {
+    const out: Record<string, Point2D> = {}
+    for (const node of tree?.nodes ?? []) {
+      const livePt = physicsCenters?.[node.id]
+      const savedPt = !editMode ? personalLayout[node.id] : undefined
+      const basePt = canonicalCenters[node.id] ?? {
+        x: node.posX,
+        y: node.posY,
+      }
+      out[node.id] = livePt ?? (savedPt ? { x: savedPt.x, y: savedPt.y } : basePt)
+    }
+    return out
+  }, [tree?.nodes, physicsCenters, editMode, personalLayout, canonicalCenters])
+
+  const routedEdgesMap = useMemo(() => {
+    if (!tree) return new Map()
+    return buildConstellationEdgePaths(
+      tree.edges,
+      tree.nodes,
+      (node) => resolvedCenters[node.id] ?? { x: node.posX, y: node.posY },
+    )
+  }, [tree, resolvedCenters])
 
   const categories = useMemo(() => {
     const set = new Set<string>()
@@ -342,26 +499,162 @@ export function AcademySkillTreeView({
     return set
   }, [tree?.nodes, search, categoryFilter])
 
-  const routedEdgesMap = useMemo(() => {
-    if (!tree) return new Map()
-    return buildCleanEdgePaths(tree.edges, tree.nodes, (node) =>
-      dragNodePreview?.nodeId === node.id
-        ? { posX: dragNodePreview.posX, posY: dragNodePreview.posY }
-        : { posX: node.posX, posY: node.posY },
-    )
-  }, [tree, dragNodePreview])
-
-  const handleFitView = () => {
+  // Auto-center & fit constellation cleanly whenever canvas mounts with a loaded tree
+  useEffect(() => {
     const el = viewportRef.current
-    if (!el) {
-      setZoom(0.68)
+    if (!el || !tree || tree.nodes.length === 0 || hasAutoFittedRef.current) {
       return
     }
-    const fitX = (el.clientWidth - 36) / canvasMetrics.width
-    const fitY = (el.clientHeight - 36) / canvasMetrics.height
-    const nextZoom = Math.max(0.45, Math.min(1.0, +Math.min(fitX, fitY).toFixed(2)))
-    setZoom(nextZoom)
-    el.scrollTo({ left: 0, top: 0, behavior: "smooth" })
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect
+      if (!rect || rect.width < 220 || hasAutoFittedRef.current) return
+      hasAutoFittedRef.current = true
+      setCamera(computeCameraForCenters(rect.width, rect.height, resolvedCenters))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [tree, resolvedCenters])
+
+  // Native non-passive wheel listener for smooth pinch-to-zoom & trackpad panning
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey) {
+        const anchorX = e.clientX - rect.left
+        const anchorY = e.clientY - rect.top
+        const factor = e.deltaY > 0 ? 0.92 : 1.08
+        setCamera((prev) => {
+          const nextZoom = Math.max(
+            0.28,
+            Math.min(1.85, +(prev.zoom * factor).toFixed(3)),
+          )
+          const ratio = nextZoom / prev.zoom
+          return {
+            zoom: nextZoom,
+            panX: anchorX - (anchorX - prev.panX) * ratio,
+            panY: anchorY - (anchorY - prev.panY) * ratio,
+          }
+        })
+      } else {
+        setCamera((prev) => ({
+          ...prev,
+          panX: prev.panX - e.deltaX,
+          panY: prev.panY - e.deltaY,
+        }))
+      }
+    }
+    el.addEventListener("wheel", handleWheel, { passive: false })
+    return () => el.removeEventListener("wheel", handleWheel)
+  }, [tree, studyNodeId])
+
+  const snapshotSimCenters = (): Record<string, Point2D> => {
+    const snap: Record<string, Point2D> = {}
+    for (const [id, st] of simStatesRef.current.entries()) {
+      snap[id] = { x: st.x, y: st.y }
+    }
+    return snap
+  }
+
+  const persistSettledPersonalLayout = () => {
+    const next: Record<string, SavedNodeLayoutEntry> = {}
+    for (const [id, st] of simStatesRef.current.entries()) {
+      next[id] = {
+        x: Math.round(st.x),
+        y: Math.round(st.y),
+        pinned: st.pinned,
+      }
+    }
+    writePersonalLayout(next)
+    setPersonalLayout(next)
+  }
+
+  const startPhysicsTickLoop = () => {
+    if (rafIdRef.current !== null) return
+    const step = () => {
+      const activeDragId = nodeDragRef.current?.nodeId ?? null
+      const stillMoving = stepConstellationPhysics(
+        simStatesRef.current,
+        latestEdgesRef.current,
+        activeDragId,
+      )
+      setPhysicsCenters(snapshotSimCenters())
+
+      if (activeDragId !== null || stillMoving) {
+        rafIdRef.current = window.requestAnimationFrame(step)
+      } else {
+        rafIdRef.current = null
+        if (!editMode) {
+          persistSettledPersonalLayout()
+        }
+      }
+    }
+    rafIdRef.current = window.requestAnimationFrame(step)
+  }
+
+  const initializeSimStatesFromResolved = () => {
+    const states = new Map<string, PhysicsNodeState>()
+    for (const node of tree?.nodes ?? []) {
+      const pt = resolvedCenters[node.id] ?? { x: node.posX, y: node.posY }
+      states.set(node.id, {
+        id: node.id,
+        x: pt.x,
+        y: pt.y,
+        vx: 0,
+        vy: 0,
+        pinned: Boolean(personalLayout[node.id]?.pinned),
+        depth: graphMetrics.depthById.get(node.id) ?? 0,
+        degree: graphMetrics.degreeById.get(node.id) ?? 0,
+      })
+    }
+    simStatesRef.current = states
+  }
+
+  const handleZoomBy = (delta: number) => {
+    const el = viewportRef.current
+    const cx = (el?.clientWidth ?? 900) / 2
+    const cy = (el?.clientHeight ?? 560) / 2
+    setCamera((prev) => {
+      const nextZoom = Math.max(
+        0.28,
+        Math.min(1.85, +(prev.zoom + delta).toFixed(3)),
+      )
+      const ratio = nextZoom / prev.zoom
+      return {
+        zoom: nextZoom,
+        panX: cx - (cx - prev.panX) * ratio,
+        panY: cy - (cy - prev.panY) * ratio,
+      }
+    })
+  }
+
+  const handleFitView = (customCenters?: Record<string, Point2D>) => {
+    const el = viewportRef.current
+    if (!el) return
+    setCamera(
+      computeCameraForCenters(
+        el.clientWidth,
+        el.clientHeight,
+        customCenters ?? resolvedCenters,
+      ),
+    )
+  }
+
+  const handleResetPersonalLayout = () => {
+    stopPhysicsLoop()
+    writePersonalLayout({})
+    setPersonalLayout({})
+    setPhysicsCenters(null)
+    if (tree) {
+      const base = isRigidGridLayout(tree.nodes)
+        ? computeConstellationLayout(tree.nodes, tree.edges)
+        : Object.fromEntries(
+            tree.nodes.map((n) => [n.id, { x: n.posX, y: n.posY }]),
+          )
+      handleFitView(base)
+    }
   }
 
   const runEditorMutation = async (
@@ -389,7 +682,7 @@ export function AcademySkillTreeView({
       })
     } finally {
       setEditorBusy(false)
-      setDragNodePreview(null)
+      setPhysicsCenters(null)
     }
   }
 
@@ -443,26 +736,31 @@ export function AcademySkillTreeView({
   const handleAutoLayout = async () => {
     if (!tree || tree.nodes.length === 0) return
     const positions = computeAutoDagLayout(tree.nodes, tree.edges)
+    writePersonalLayout({})
+    setPersonalLayout({})
     await runEditorMutation(
       () => saveSkillTreeLayout(positions),
-      "Arranged Skill Tree tiers into clean grid corridors.",
+      "Arranged topics into balanced Obsidian constellation clusters.",
+      (next) => {
+        const freshCenters = Object.fromEntries(
+          next.nodes.map((n) => [n.id, { x: n.posX, y: n.posY }]),
+        )
+        handleFitView(freshCenters)
+      },
     )
   }
 
   const handleRestoreDefaults = async () => {
+    writePersonalLayout({})
+    setPersonalLayout({})
     await runEditorMutation(
       () => resetSkillTreeToDefaults("MERGE_MISSING"),
       "Restored missing default Algonauts CP topics.",
     )
   }
 
-  const getNodeCoords = (node: SkillTreeNodeRecord) =>
-    dragNodePreview?.nodeId === node.id
-      ? { posX: dragNodePreview.posX, posY: dragNodePreview.posY }
-      : { posX: node.posX, posY: node.posY }
-
   const handleSelectNode = (nodeId: string) => {
-    if (dragStateRef.current.moved) return
+    if (panDragRef.current.moved || nodeDragRef.current?.moved) return
     if (editMode && connectingFromNodeId) {
       if (connectingFromNodeId === nodeId) {
         setConnectingFromNodeId(null)
@@ -555,7 +853,7 @@ export function AcademySkillTreeView({
   if (loading) {
     return (
       <div className="rounded-xl border border-border bg-card p-12 text-center font-mono text-xs text-muted-foreground">
-        Initializing Algonauts Academy Skill Map...
+        Initializing Algonauts Constellation Skill Map...
       </div>
     )
   }
@@ -663,6 +961,10 @@ export function AcademySkillTreeView({
   }
 
   const focusNodeId = hoveredNodeId ?? selectedNodeId
+  const focusNeighbors = focusNodeId
+    ? connectedNeighborIdsMap.get(focusNodeId)
+    : undefined
+  const hasPersonalCustomization = Object.keys(personalLayout).length > 0
 
   return (
     <div
@@ -696,7 +998,7 @@ export function AcademySkillTreeView({
         </div>
       )}
 
-      {/* Slim Game HUD & Controls */}
+      {/* Slim Constellation HUD & Controls */}
       <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/90 px-3.5 py-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-2.5 py-1">
@@ -714,7 +1016,7 @@ export function AcademySkillTreeView({
             </span>
           </div>
 
-          <div className="relative w-48 sm:w-56">
+          <div className="relative w-44 sm:w-52">
             <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
             <Input
               value={search}
@@ -739,28 +1041,58 @@ export function AcademySkillTreeView({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {!editMode && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant={physicsEnabled ? "secondary" : "outline"}
+                onClick={() => setPhysicsEnabled((v) => !v)}
+                title={
+                  physicsEnabled
+                    ? "Live spring physics active while dragging nodes"
+                    : "Fixed drag mode (neighbors stay stationary)"
+                }
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <Orbit className="size-3" />
+                <span>{physicsEnabled ? "Physics On" : "Fixed Drag"}</span>
+              </Button>
+
+              {hasPersonalCustomization && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleResetPersonalLayout}
+                  title="Reset custom node arrangement back to constellation"
+                  className="h-7 gap-1 px-2 text-xs"
+                >
+                  <RotateCcw className="size-3" />
+                  <span>Reset Layout</span>
+                </Button>
+              )}
+            </>
+          )}
+
           <Button
             type="button"
             size="icon-sm"
             variant="outline"
             title="Zoom out"
-            onClick={() =>
-              setZoom((z) => Math.max(0.42, +(z - 0.1).toFixed(2)))
-            }
+            onClick={() => handleZoomBy(-0.1)}
           >
             <ZoomOut className="size-3.5" />
           </Button>
-          <span className="w-11 text-center font-mono text-[11px] tabular-nums text-muted-foreground">
-            {Math.round(zoom * 100)}%
+          <span className="w-10 text-center font-mono text-[11px] tabular-nums text-muted-foreground">
+            {Math.round(camera.zoom * 100)}%
           </span>
           <Button
             type="button"
             size="icon-sm"
             variant="outline"
             title="Zoom in"
-            onClick={() =>
-              setZoom((z) => Math.min(1.3, +(z + 0.1).toFixed(2)))
-            }
+            onClick={() => handleZoomBy(0.1)}
           >
             <ZoomIn className="size-3.5" />
           </Button>
@@ -769,7 +1101,7 @@ export function AcademySkillTreeView({
             size="sm"
             variant="outline"
             className="h-7 gap-1 px-2 text-xs"
-            onClick={handleFitView}
+            onClick={() => handleFitView()}
           >
             <Maximize2 className="size-3" />
             <span>Fit Map</span>
@@ -789,13 +1121,15 @@ export function AcademySkillTreeView({
 
           {tree.canEditCurriculum && (
             <>
-              <div className="mx-1 h-4 w-px bg-border" />
+              <div className="mx-0.5 h-4 w-px bg-border" />
               <Button
                 type="button"
                 size="sm"
                 variant={editMode ? "default" : "outline"}
                 className="h-7 gap-1 px-2.5 text-xs"
                 onClick={() => {
+                  stopPhysicsLoop()
+                  setPhysicsCenters(null)
                   setEditMode((v) => !v)
                   setConnectingFromNodeId(null)
                   setHoveredEdgeId(null)
@@ -831,7 +1165,7 @@ export function AcademySkillTreeView({
               className="h-7 gap-1 px-2.5 text-xs"
             >
               <Network className="size-3.5" />
-              <span>Auto-Layout</span>
+              <span>Constellation Layout</span>
             </Button>
             <Button
               type="button"
@@ -865,27 +1199,24 @@ export function AcademySkillTreeView({
               </div>
             ) : (
               <span>
-                Drag medallions · Click port ● to connect · Click path × to
-                disconnect
+                Drag medallions to save shared map · Click port ● to connect ·
+                Click link × to remove
               </span>
             )}
           </div>
         </div>
       )}
 
-      {/* Full-Viewport Game Map + Floating Overlay Card / Edit Drawer */}
-      <div className="relative overflow-hidden rounded-xl border border-border bg-card">
+      {/* Open Infinite 2D Constellation Canvas + Floating Overlays */}
+      <div className="relative overflow-hidden rounded-xl border border-border bg-background dark:bg-[#07080d]">
+        {/* Ambient nebula glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.075)_0%,transparent_68%)] dark:bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.07)_0%,rgba(99,102,241,0.04)_40%,transparent_72%)]"
+        />
+
         <div
           ref={viewportRef}
-          onWheel={(e) => {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault()
-              const delta = e.deltaY > 0 ? -0.06 : 0.06
-              setZoom((z) =>
-                Math.min(1.3, Math.max(0.42, +(z + delta).toFixed(2))),
-              )
-            }
-          }}
           onPointerDown={(e) => {
             if (
               e.target instanceof Element &&
@@ -894,108 +1225,203 @@ export function AcademySkillTreeView({
             ) {
               return
             }
-            const el = viewportRef.current
-            if (!el) return
-            dragStateRef.current = {
+            panDragRef.current = {
               dragging: true,
               moved: false,
               startX: e.clientX,
               startY: e.clientY,
-              scrollLeft: el.scrollLeft,
-              scrollTop: el.scrollTop,
+              startPanX: camera.panX,
+              startPanY: camera.panY,
             }
           }}
           onPointerMove={(e) => {
             const activeNodeDrag = nodeDragRef.current
-            if (activeNodeDrag && editMode) {
-              const dx = (e.clientX - activeNodeDrag.startClientX) / zoom
-              const dy = (e.clientY - activeNodeDrag.startClientY) / zoom
-              if (Math.hypot(dx, dy) > 4) {
+            if (activeNodeDrag) {
+              const rawDx = e.clientX - activeNodeDrag.startClientX
+              const rawDy = e.clientY - activeNodeDrag.startClientY
+              if (!activeNodeDrag.moved && Math.hypot(rawDx, rawDy) > 4) {
                 activeNodeDrag.moved = true
+                if (!editMode && physicsEnabled) {
+                  initializeSimStatesFromResolved()
+                  startPhysicsTickLoop()
+                }
               }
-              const posX = Math.max(
-                20,
-                Math.round((activeNodeDrag.origX + dx) / 10) * 10,
-              )
-              const posY = Math.max(
-                20,
-                Math.round((activeNodeDrag.origY + dy) / 10) * 10,
-              )
-              setDragNodePreview({
-                nodeId: activeNodeDrag.nodeId,
-                posX,
-                posY,
-              })
+              if (!activeNodeDrag.moved) return
+
+              const nextX = activeDragWorldX(activeNodeDrag, e.clientX, camera.zoom)
+              const nextY = activeDragWorldY(activeNodeDrag, e.clientY, camera.zoom)
+
+              if (editMode) {
+                setPhysicsCenters((prev) => ({
+                  ...(prev ?? resolvedCenters),
+                  [activeNodeDrag.nodeId]: {
+                    x: Math.max(40, Math.round(nextX)),
+                    y: Math.max(40, Math.round(nextY)),
+                  },
+                }))
+              } else if (physicsEnabled) {
+                const st = simStatesRef.current.get(activeNodeDrag.nodeId)
+                if (st) {
+                  st.x = nextX
+                  st.y = nextY
+                  st.vx = 0
+                  st.vy = 0
+                  st.pinned = true
+                  startPhysicsTickLoop()
+                }
+              } else {
+                setPhysicsCenters((prev) => ({
+                  ...(prev ?? resolvedCenters),
+                  [activeNodeDrag.nodeId]: { x: nextX, y: nextY },
+                }))
+              }
               return
             }
 
-            const el = viewportRef.current
-            const st = dragStateRef.current
-            if (!el || !st.dragging) return
+            const st = panDragRef.current
+            if (!st.dragging) return
             const dx = e.clientX - st.startX
             const dy = e.clientY - st.startY
             if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
               st.moved = true
             }
-            el.scrollLeft = st.scrollLeft - dx
-            el.scrollTop = st.scrollTop - dy
+            setCamera((prev) => ({
+              ...prev,
+              panX: st.startPanX + dx,
+              panY: st.startPanY + dy,
+            }))
           }}
           onPointerUp={() => {
             const activeNodeDrag = nodeDragRef.current
             nodeDragRef.current = null
-            if (activeNodeDrag && editMode) {
-              const preview = dragNodePreview
-              if (
-                activeNodeDrag.moved &&
-                preview &&
-                preview.nodeId === activeNodeDrag.nodeId &&
-                (preview.posX !== activeNodeDrag.origX ||
-                  preview.posY !== activeNodeDrag.origY)
-              ) {
-                dragStateRef.current.moved = true
-                void runEditorMutation(() =>
-                  updateSkillNode(preview.nodeId, {
-                    posX: preview.posX,
-                    posY: preview.posY,
-                  }),
-                )
-              } else {
-                setDragNodePreview(null)
+            panDragRef.current.dragging = false
+
+            if (activeNodeDrag?.moved) {
+              const pt =
+                (!editMode && physicsEnabled
+                  ? simStatesRef.current.get(activeNodeDrag.nodeId)
+                  : physicsCenters?.[activeNodeDrag.nodeId]) ??
+                resolvedCenters[activeNodeDrag.nodeId]
+
+              if (editMode && tree) {
+                const targetX = Math.max(40, Math.round(pt?.x ?? activeNodeDrag.origX))
+                const targetY = Math.max(40, Math.round(pt?.y ?? activeNodeDrag.origY))
+                if (isRigidGridLayout(tree.nodes)) {
+                  const full = computeAutoDagLayout(tree.nodes, tree.edges).map(
+                    (pos) =>
+                      pos.nodeId === activeNodeDrag.nodeId
+                        ? { ...pos, posX: targetX, posY: targetY }
+                        : {
+                            ...pos,
+                            posX: Math.max(
+                              40,
+                              Math.round(
+                                resolvedCenters[pos.nodeId]?.x ?? pos.posX,
+                              ),
+                            ),
+                            posY: Math.max(
+                              40,
+                              Math.round(
+                                resolvedCenters[pos.nodeId]?.y ?? pos.posY,
+                              ),
+                            ),
+                          },
+                  )
+                  void runEditorMutation(() => saveSkillTreeLayout(full))
+                } else {
+                  void runEditorMutation(() =>
+                    updateSkillNode(activeNodeDrag.nodeId, {
+                      posX: targetX,
+                      posY: targetY,
+                    }),
+                  )
+                }
+              } else if (!editMode && pt) {
+                const updated: Record<string, SavedNodeLayoutEntry> = {
+                  ...personalLayout,
+                }
+                if (physicsEnabled) {
+                  for (const [id, s] of simStatesRef.current.entries()) {
+                    updated[id] = {
+                      x: Math.round(s.x),
+                      y: Math.round(s.y),
+                      pinned: id === activeNodeDrag.nodeId ? true : s.pinned,
+                    }
+                  }
+                } else {
+                  updated[activeNodeDrag.nodeId] = {
+                    x: Math.round(pt.x),
+                    y: Math.round(pt.y),
+                    pinned: true,
+                  }
+                }
+                writePersonalLayout(updated)
+                setPersonalLayout(updated)
               }
             }
 
-            dragStateRef.current.dragging = false
             window.setTimeout(() => {
-              dragStateRef.current.moved = false
+              panDragRef.current.moved = false
             }, 40)
           }}
           onPointerLeave={() => {
-            dragStateRef.current.dragging = false
-            nodeDragRef.current = null
-            setDragNodePreview(null)
+            panDragRef.current.dragging = false
+            if (nodeDragRef.current && editMode) {
+              nodeDragRef.current = null
+              setPhysicsCenters(null)
+            } else {
+              nodeDragRef.current = null
+            }
           }}
-          className="h-[calc(100vh-12.5rem)] min-h-[520px] w-full cursor-grab overflow-auto bg-background bg-dot-grid active:cursor-grabbing dark:bg-[#07080d]"
+          className="relative h-[calc(100vh-11.8rem)] min-h-[540px] w-full cursor-grab overflow-hidden active:cursor-grabbing"
         >
           <svg
-            width={Math.round(canvasMetrics.width * zoom)}
-            height={Math.round(canvasMetrics.height * zoom)}
-            viewBox={`0 0 ${canvasMetrics.width} ${canvasMetrics.height}`}
+            width="100%"
+            height="100%"
             role="img"
-            aria-label="Algonauts Academy Interactive Skill Map"
+            aria-label="Algonauts Academy Interactive Constellation Skill Map"
             onClick={(e) => {
               if (
                 e.target === e.currentTarget &&
-                !dragStateRef.current.moved &&
+                !panDragRef.current.moved &&
                 !editMode
               ) {
                 setSelectedNodeId(null)
               }
             }}
-            className="select-none"
+            className="block select-none touch-none"
           >
             <defs>
               <marker
                 id="gm-arrow-ambient"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="4.6"
+                markerHeight="4.6"
+                orient="auto"
+              >
+                <path
+                  d="M 1 2 L 8.5 5 L 1 8 z"
+                  className="fill-muted-foreground/75"
+                />
+              </marker>
+              <marker
+                id="gm-arrow-mastered"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="5.2"
+                markerHeight="5.2"
+                orient="auto"
+              >
+                <path
+                  d="M 1 2 L 8.5 5 L 1 8 z"
+                  className="fill-emerald-400"
+                />
+              </marker>
+              <marker
+                id="gm-arrow-focus"
                 viewBox="0 0 10 10"
                 refX="8"
                 refY="5"
@@ -1004,421 +1430,436 @@ export function AcademySkillTreeView({
                 orient="auto"
               >
                 <path
-                  d="M 0 1.5 L 8 5 L 0 8.5 z"
-                  className="fill-muted-foreground/70"
-                />
-              </marker>
-              <marker
-                id="gm-arrow-mastered"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto"
-              >
-                <path
-                  d="M 0 1.5 L 8 5 L 0 8.5 z"
-                  className="fill-emerald-500"
-                />
-              </marker>
-              <marker
-                id="gm-arrow-focus"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
-                orient="auto"
-              >
-                <path
-                  d="M 0 1.5 L 8 5 L 0 8.5 z"
+                  d="M 1 2 L 8.5 5 L 1 8 z"
                   className="fill-indigo-400"
+                />
+              </marker>
+              <marker
+                id="gm-arrow-cyan"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto"
+              >
+                <path
+                  d="M 1 2 L 8.5 5 L 1 8 z"
+                  className="fill-cyan-400"
                 />
               </marker>
             </defs>
 
-            {/* Layer 1: Obstacle-Free Orthogonal Circuit Paths */}
-            {tree.edges.map((edge) => {
-              const routed = routedEdgesMap.get(edge.id)
-              const fromNode = nodeMap.get(edge.fromNodeId)
-              const toNode = nodeMap.get(edge.toNodeId)
-              if (!routed || !fromNode || !toNode) return null
+            <g
+              transform={`translate(${camera.panX}, ${camera.panY}) scale(${camera.zoom})`}
+            >
+              {/* Layer 1: Smooth Obsidian Vector Curves */}
+              {tree.edges.map((edge) => {
+                const routed = routedEdgesMap.get(edge.id)
+                const fromNode = nodeMap.get(edge.fromNodeId)
+                const toNode = nodeMap.get(edge.toNodeId)
+                if (!routed || !fromNode || !toNode) return null
 
-              const touchesFocus =
-                focusNodeId !== null &&
-                (focusNodeId === fromNode.id || focusNodeId === toNode.id)
-              const isEdgeHovered = editMode && hoveredEdgeId === edge.id
-              const parentMastered = isNodeMastered(fromNode.status)
-              const bothMastered =
-                parentMastered && isNodeMastered(toNode.status)
+                const isIncomingFocus = focusNodeId === toNode.id
+                const isOutgoingFocus = focusNodeId === fromNode.id
+                const touchesFocus = isIncomingFocus || isOutgoingFocus
+                const isEdgeHovered = editMode && hoveredEdgeId === edge.id
+                const parentMastered = isNodeMastered(fromNode.status)
+                const bothMastered =
+                  parentMastered && isNodeMastered(toNode.status)
 
-              const opacity = isEdgeHovered
-                ? 1
-                : focusNodeId
-                  ? touchesFocus
-                    ? 0.95
-                    : 0.09
-                  : editMode
-                    ? 0.55
+                const opacity = isEdgeHovered
+                  ? 1
+                  : focusNodeId
+                    ? touchesFocus
+                      ? 0.92
+                      : 0.055
+                    : editMode
+                      ? 0.42
+                      : bothMastered
+                        ? 0.45
+                        : parentMastered
+                          ? 0.34
+                          : 0.16
+
+                const strokeClass = isEdgeHovered
+                  ? "stroke-destructive"
+                  : touchesFocus
+                    ? parentMastered
+                      ? "stroke-emerald-400"
+                      : isIncomingFocus
+                        ? "stroke-cyan-400"
+                        : "stroke-indigo-400"
+                    : bothMastered
+                      ? "stroke-emerald-500"
+                      : parentMastered
+                        ? "stroke-cyan-400/75"
+                        : "stroke-muted-foreground"
+
+                const markerEnd = touchesFocus
+                  ? parentMastered
+                    ? "url(#gm-arrow-mastered)"
+                    : isIncomingFocus
+                      ? "url(#gm-arrow-cyan)"
+                      : "url(#gm-arrow-focus)"
+                  : bothMastered
+                    ? "url(#gm-arrow-mastered)"
                     : parentMastered
-                      ? 0.6
-                      : 0.24
+                      ? "url(#gm-arrow-cyan)"
+                      : "url(#gm-arrow-ambient)"
 
-              return (
-                <g
-                  key={edge.id}
-                  data-skill-edge="true"
-                  opacity={opacity}
-                  onMouseEnter={() => {
-                    if (editMode) setHoveredEdgeId(edge.id)
-                  }}
-                  onMouseLeave={() => {
-                    if (hoveredEdgeId === edge.id) setHoveredEdgeId(null)
-                  }}
-                >
-                  <path
-                    d={routed.d}
-                    fill="none"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={
-                      isEdgeHovered
-                        ? 3
-                        : touchesFocus
-                          ? 2.4
-                          : bothMastered
+                return (
+                  <g
+                    key={edge.id}
+                    data-skill-edge="true"
+                    opacity={opacity}
+                    onMouseEnter={() => {
+                      if (editMode) setHoveredEdgeId(edge.id)
+                    }}
+                    onMouseLeave={() => {
+                      if (hoveredEdgeId === edge.id) setHoveredEdgeId(null)
+                    }}
+                  >
+                    <path
+                      d={routed.d}
+                      fill="none"
+                      strokeLinecap="round"
+                      strokeWidth={
+                        isEdgeHovered
+                          ? 2.8
+                          : touchesFocus
                             ? 2
-                            : 1.4
-                    }
-                    strokeDasharray={
-                      parentMastered || touchesFocus ? undefined : "5 5"
-                    }
-                    className={
-                      isEdgeHovered
-                        ? "stroke-destructive"
-                        : touchesFocus
-                          ? parentMastered
-                            ? "stroke-emerald-400"
-                            : "stroke-indigo-400"
-                          : bothMastered
-                            ? "stroke-emerald-500"
-                            : "stroke-muted-foreground"
-                    }
-                    markerEnd={
-                      touchesFocus
-                        ? parentMastered
-                          ? "url(#gm-arrow-mastered)"
-                          : "url(#gm-arrow-focus)"
-                        : bothMastered
-                          ? "url(#gm-arrow-mastered)"
-                          : "url(#gm-arrow-ambient)"
-                    }
-                  />
+                            : bothMastered
+                              ? 1.5
+                              : 1.15
+                      }
+                      className={strokeClass}
+                      markerEnd={markerEnd}
+                    />
 
-                  {editMode && (
-                    <>
-                      <path
-                        d={routed.d}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={16}
-                        className="cursor-pointer"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          if (!editorBusy) void handleDeleteEdge(edge.id)
-                        }}
-                      />
-                      {(isEdgeHovered || touchesFocus) && (
-                        <g
+                    {editMode && (
+                      <>
+                        <path
+                          d={routed.d}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={16}
+                          className="cursor-pointer"
                           onClick={(e) => {
                             e.stopPropagation()
                             if (!editorBusy) void handleDeleteEdge(edge.id)
                           }}
-                          className="cursor-pointer"
-                        >
-                          <circle
-                            cx={routed.midpoint.x}
-                            cy={routed.midpoint.y}
-                            r={9}
-                            className="fill-background stroke-destructive"
-                            strokeWidth={1.5}
-                          />
-                          <text
-                            x={routed.midpoint.x}
-                            y={routed.midpoint.y + 3.5}
-                            textAnchor="middle"
-                            className="fill-destructive font-mono text-[11px] font-bold"
+                        />
+                        {(isEdgeHovered || touchesFocus) && (
+                          <g
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (!editorBusy) void handleDeleteEdge(edge.id)
+                            }}
+                            className="cursor-pointer"
                           >
-                            ×
-                          </text>
-                        </g>
-                      )}
-                    </>
-                  )}
-                </g>
-              )
-            })}
+                            <circle
+                              cx={routed.midpoint.x}
+                              cy={routed.midpoint.y}
+                              r={9}
+                              className="fill-background stroke-destructive"
+                              strokeWidth={1.5}
+                            />
+                            <text
+                              x={routed.midpoint.x}
+                              y={routed.midpoint.y + 3.5}
+                              textAnchor="middle"
+                              className="fill-destructive font-mono text-[11px] font-bold"
+                            >
+                              ×
+                            </text>
+                          </g>
+                        )}
+                      </>
+                    )}
+                  </g>
+                )
+              })}
 
-            {/* Layer 2: Game Medallion Nodes */}
-            {tree.nodes.map((node) => {
-              const { posX: nx, posY: ny } = getNodeCoords(node)
-              const cx = nx + MEDALLION_CX_OFFSET
-              const cy = ny + MEDALLION_CY_OFFSET
-              const isSelected = selectedNodeId === node.id
-              const isHovered = hoveredNodeId === node.id
-              const isWiringSource =
-                editMode && connectingFromNodeId === node.id
-              const isDimmed = !matchingNodeIds.has(node.id)
-              const [line1, line2] = wrapMedallionLabel(node.title)
+              {/* Layer 2: Draggable Constellation Medallions */}
+              {tree.nodes.map((node) => {
+                const center = resolvedCenters[node.id] ?? {
+                  x: node.posX,
+                  y: node.posY,
+                }
+                const cx = center.x
+                const cy = center.y
+                const isSelected = selectedNodeId === node.id
+                const isHovered = hoveredNodeId === node.id
+                const isWiringSource =
+                  editMode && connectingFromNodeId === node.id
+                const isNeighborOfFocus =
+                  focusNodeId !== null &&
+                  (focusNodeId === node.id ||
+                    Boolean(focusNeighbors?.has(node.id)))
+                const isFilteredOut = !matchingNodeIds.has(node.id)
+                const [line1, line2] = wrapMedallionLabel(node.title)
 
-              const target = Math.max(
-                1,
-                node.requiredTarget || node.problems.length,
-              )
-              const pct =
-                node.status === "COMPLETED" ||
-                node.status === "SKIPPED_BY_TEST"
-                  ? 1
-                  : node.problems.length > 0
-                    ? Math.min(1, node.solvedCount / target)
-                    : node.status === "IN_PROGRESS"
-                      ? 0.25
-                      : 0
+                const target = Math.max(
+                  1,
+                  node.requiredTarget || node.problems.length,
+                )
+                const pct =
+                  node.status === "COMPLETED" ||
+                  node.status === "SKIPPED_BY_TEST"
+                    ? 1
+                    : node.problems.length > 0
+                      ? Math.min(1, node.solvedCount / target)
+                      : node.status === "IN_PROGRESS"
+                        ? 0.25
+                        : 0
 
-              const circumference = 2 * Math.PI * (MEDALLION_R + 4)
-              const dashOffset = circumference * (1 - pct)
+                const circumference = 2 * Math.PI * (MEDALLION_R + 4)
+                const dashOffset = circumference * (1 - pct)
 
-              const discClass = isWiringSource
-                ? "fill-indigo-600/25 stroke-indigo-400"
-                : node.status === "COMPLETED"
-                  ? "fill-emerald-500/20 stroke-emerald-500"
-                  : node.status === "SKIPPED_BY_TEST"
-                    ? "fill-amber-500/20 stroke-amber-400"
-                    : node.status === "IN_PROGRESS"
-                      ? "fill-indigo-500/25 stroke-indigo-400"
-                      : node.status === "UNLOCKED"
-                        ? "fill-card stroke-cyan-400"
-                        : "fill-card/75 stroke-border"
+                const discClass = isWiringSource
+                  ? "fill-indigo-600/30 stroke-indigo-400"
+                  : node.status === "COMPLETED"
+                    ? "fill-emerald-500/20 stroke-emerald-500"
+                    : node.status === "SKIPPED_BY_TEST"
+                      ? "fill-amber-500/20 stroke-amber-400"
+                      : node.status === "IN_PROGRESS"
+                        ? "fill-indigo-500/25 stroke-indigo-400"
+                        : node.status === "UNLOCKED"
+                          ? "fill-card stroke-cyan-400"
+                          : "fill-card/85 stroke-border"
 
-              const iconColorClass =
-                node.status === "COMPLETED"
-                  ? "text-emerald-400"
-                  : node.status === "SKIPPED_BY_TEST"
-                    ? "text-amber-400"
-                    : node.status === "IN_PROGRESS"
-                      ? "text-indigo-400"
-                      : node.status === "UNLOCKED"
-                        ? "text-cyan-400"
-                        : "text-muted-foreground/60"
+                const iconColorClass =
+                  node.status === "COMPLETED"
+                    ? "text-emerald-400"
+                    : node.status === "SKIPPED_BY_TEST"
+                      ? "text-amber-400"
+                      : node.status === "IN_PROGRESS"
+                        ? "text-indigo-400"
+                        : node.status === "UNLOCKED"
+                          ? "text-cyan-400"
+                          : "text-muted-foreground/65"
 
-              const ringStrokeClass =
-                node.status === "COMPLETED"
-                  ? "stroke-emerald-400"
-                  : node.status === "SKIPPED_BY_TEST"
-                    ? "stroke-amber-400"
-                    : "stroke-indigo-400"
+                const ringStrokeClass =
+                  node.status === "COMPLETED"
+                    ? "stroke-emerald-400"
+                    : node.status === "SKIPPED_BY_TEST"
+                      ? "stroke-amber-400"
+                      : "stroke-indigo-400"
 
-              return (
-                <g
-                  key={node.id}
-                  data-skill-node="true"
-                  opacity={
-                    isDimmed
-                      ? 0.2
-                      : node.status === "LOCKED" && !isSelected && !isHovered
-                        ? 0.65
-                        : 1
-                  }
-                  onMouseEnter={() => setHoveredNodeId(node.id)}
-                  onMouseLeave={() => {
-                    if (hoveredNodeId === node.id) setHoveredNodeId(null)
-                  }}
-                  onPointerDown={(e) => {
-                    if (!editMode || connectingFromNodeId || editorBusy) return
-                    e.stopPropagation()
-                    nodeDragRef.current = {
-                      nodeId: node.id,
-                      startClientX: e.clientX,
-                      startClientY: e.clientY,
-                      origX: node.posX,
-                      origY: node.posY,
-                      moved: false,
-                    }
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleSelectNode(node.id)
-                  }}
-                  className={
-                    editMode
-                      ? connectingFromNodeId
+                const nodeOpacity = isFilteredOut
+                  ? 0.18
+                  : focusNodeId && !isNeighborOfFocus
+                    ? 0.34
+                    : node.status === "LOCKED" &&
+                        !isSelected &&
+                        !isHovered &&
+                        !isNeighborOfFocus
+                      ? 0.68
+                      : 1
+
+                return (
+                  <g
+                    key={node.id}
+                    transform={`translate(${cx}, ${cy})`}
+                    data-skill-node="true"
+                    opacity={nodeOpacity}
+                    onMouseEnter={() => setHoveredNodeId(node.id)}
+                    onMouseLeave={() => {
+                      if (hoveredNodeId === node.id) setHoveredNodeId(null)
+                    }}
+                    onPointerDown={(e) => {
+                      if (editMode && (connectingFromNodeId || editorBusy)) {
+                        return
+                      }
+                      e.stopPropagation()
+                      nodeDragRef.current = {
+                        nodeId: node.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origX: cx,
+                        origY: cy,
+                        moved: false,
+                      }
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleSelectNode(node.id)
+                    }}
+                    className={
+                      editMode && connectingFromNodeId
                         ? "cursor-crosshair"
-                        : "cursor-move"
-                      : "cursor-pointer"
-                  }
-                >
-                  {/* Selection / Ready Frontier Ambient Aura */}
-                  {(isSelected ||
-                    isHovered ||
-                    isWiringSource ||
-                    node.status === "UNLOCKED" ||
-                    node.status === "IN_PROGRESS") && (
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={MEDALLION_R + 10}
-                      fill="none"
-                      strokeWidth={isSelected ? 2 : 1.25}
-                      strokeDasharray={
-                        node.status === "UNLOCKED" && !isSelected
-                          ? "4 4"
-                          : undefined
-                      }
-                      className={
-                        isSelected
-                          ? "stroke-indigo-400/80"
-                          : node.status === "UNLOCKED"
-                            ? "stroke-cyan-400/55"
-                            : node.status === "IN_PROGRESS"
-                              ? "stroke-indigo-400/45"
-                              : "stroke-foreground/25"
-                      }
-                    />
-                  )}
-
-                  {/* Outer Progress Ring */}
-                  {pct > 0 && (
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={MEDALLION_R + 4}
-                      fill="none"
-                      strokeWidth={2.5}
-                      strokeDasharray={circumference}
-                      strokeDashoffset={dashOffset}
-                      strokeLinecap="round"
-                      transform={`rotate(-90 ${cx} ${cy})`}
-                      className={ringStrokeClass}
-                    />
-                  )}
-
-                  {/* Main Game Medallion Disc */}
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={MEDALLION_R}
-                    strokeWidth={isSelected ? 2.5 : 1.75}
-                    className={discClass}
-                  />
-
-                  {/* Centered Icon inside Medallion */}
-                  <foreignObject
-                    x={cx - 12}
-                    y={cy - 12}
-                    width={24}
-                    height={24}
-                    className="pointer-events-none"
+                        : "cursor-grab active:cursor-grabbing"
+                    }
                   >
-                    <div className="flex size-6 items-center justify-center">
-                      {renderCategoryIcon(
-                        node.category,
-                        node.status,
-                        `size-5 ${iconColorClass}`,
-                      )}
-                    </div>
-                  </foreignObject>
-
-                  {/* Compact Corner Status Chip */}
-                  {(node.status === "UNLOCKED" ||
-                    node.status === "IN_PROGRESS" ||
-                    !node.isPublished) && (
-                    <g>
+                    {/* Soft Frontier / Selection Glow Halo */}
+                    {(isSelected ||
+                      isHovered ||
+                      isWiringSource ||
+                      node.status === "UNLOCKED" ||
+                      node.status === "IN_PROGRESS") && (
                       <circle
-                        cx={cx + MEDALLION_R - 3}
-                        cy={cy - MEDALLION_R + 5}
-                        r={8}
-                        className={
-                          !node.isPublished
-                            ? "fill-amber-500 stroke-background"
-                            : node.status === "IN_PROGRESS"
-                              ? "fill-indigo-500 stroke-background"
-                              : "fill-cyan-500 stroke-background"
+                        cx={0}
+                        cy={0}
+                        r={MEDALLION_R + 10}
+                        fill="none"
+                        strokeWidth={isSelected ? 2 : 1.15}
+                        strokeDasharray={
+                          node.status === "UNLOCKED" && !isSelected
+                            ? "3.5 3.5"
+                            : undefined
                         }
-                        strokeWidth={1.75}
+                        className={
+                          isSelected
+                            ? "stroke-indigo-400/85"
+                            : node.status === "UNLOCKED"
+                              ? "stroke-cyan-400/60"
+                              : node.status === "IN_PROGRESS"
+                                ? "stroke-indigo-400/50"
+                                : "stroke-foreground/25"
+                        }
                       />
-                      <text
-                        x={cx + MEDALLION_R - 3}
-                        y={cy - MEDALLION_R + 8.5}
-                        textAnchor="middle"
-                        className="fill-white font-mono text-[9px] font-bold"
-                      >
-                        {!node.isPublished
-                          ? "D"
-                          : node.status === "IN_PROGRESS"
-                            ? node.solvedCount
-                            : "+"}
-                      </text>
-                    </g>
-                  )}
+                    )}
 
-                  {/* Clean Label Underneath Medallion */}
-                  <text
-                    x={cx}
-                    y={ny + 78}
-                    textAnchor="middle"
-                    className={`text-[11px] font-semibold ${
-                      isSelected ? "fill-indigo-400" : "fill-foreground"
-                    }`}
-                  >
-                    {line1}
-                  </text>
-                  {line2 && (
+                    {/* Outer Progress Ring */}
+                    {pct > 0 && (
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={MEDALLION_R + 4}
+                        fill="none"
+                        strokeWidth={2.4}
+                        strokeDasharray={circumference}
+                        strokeDashoffset={dashOffset}
+                        strokeLinecap="round"
+                        transform="rotate(-90)"
+                        className={ringStrokeClass}
+                      />
+                    )}
+
+                    {/* Main Game Medallion Disc */}
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={MEDALLION_R}
+                      strokeWidth={isSelected ? 2.4 : 1.65}
+                      className={discClass}
+                    />
+
+                    {/* Centered Icon inside Medallion */}
+                    <foreignObject
+                      x={-11}
+                      y={-11}
+                      width={22}
+                      height={22}
+                      className="pointer-events-none"
+                    >
+                      <div className="flex size-[22px] items-center justify-center">
+                        {renderCategoryIcon(
+                          node.category,
+                          node.status,
+                          `size-[18px] ${iconColorClass}`,
+                        )}
+                      </div>
+                    </foreignObject>
+
+                    {/* Compact Corner Status Chip */}
+                    {(node.status === "UNLOCKED" ||
+                      node.status === "IN_PROGRESS" ||
+                      !node.isPublished) && (
+                      <g>
+                        <circle
+                          cx={MEDALLION_R - 3}
+                          cy={-MEDALLION_R + 4}
+                          r={7.5}
+                          className={
+                            !node.isPublished
+                              ? "fill-amber-500 stroke-background"
+                              : node.status === "IN_PROGRESS"
+                                ? "fill-indigo-500 stroke-background"
+                                : "fill-cyan-500 stroke-background"
+                          }
+                          strokeWidth={1.75}
+                        />
+                        <text
+                          x={MEDALLION_R - 3}
+                          y={-MEDALLION_R + 7.2}
+                          textAnchor="middle"
+                          className="fill-white font-mono text-[8.5px] font-bold"
+                        >
+                          {!node.isPublished
+                            ? "D"
+                            : node.status === "IN_PROGRESS"
+                              ? node.solvedCount
+                              : "+"}
+                        </text>
+                      </g>
+                    )}
+
+                    {/* Clean Label Underneath with Background Halo */}
                     <text
-                      x={cx}
-                      y={ny + 92}
+                      x={0}
+                      y={MEDALLION_R + 17}
                       textAnchor="middle"
-                      className={`text-[11px] font-semibold ${
+                      style={{ paintOrder: "stroke" }}
+                      strokeWidth={4.5}
+                      strokeLinejoin="round"
+                      className={`stroke-background text-[11px] font-semibold dark:stroke-[#07080d] ${
                         isSelected ? "fill-indigo-400" : "fill-foreground"
                       }`}
                     >
-                      {line2}
+                      {line1}
                     </text>
-                  )}
+                    {line2 && (
+                      <text
+                        x={0}
+                        y={MEDALLION_R + 30}
+                        textAnchor="middle"
+                        style={{ paintOrder: "stroke" }}
+                        strokeWidth={4.5}
+                        strokeLinejoin="round"
+                        className={`stroke-background text-[11px] font-semibold dark:stroke-[#07080d] ${
+                          isSelected ? "fill-indigo-400" : "fill-foreground"
+                        }`}
+                      >
+                        {line2}
+                      </text>
+                    )}
 
-                  {/* Edit Mode Output Connection Port */}
-                  {editMode && (
-                    <g
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setConnectingFromNodeId((prev) =>
-                          prev === node.id ? null : node.id,
-                        )
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <circle
-                        cx={cx + MEDALLION_R + 4}
-                        cy={cy}
-                        r={6.5}
-                        strokeWidth={2}
-                        className={
-                          isWiringSource
-                            ? "fill-indigo-500 stroke-background"
-                            : "fill-background stroke-indigo-500 hover:fill-indigo-500"
-                        }
-                      />
-                      <title>Connect prerequisite edge from {node.title}</title>
-                    </g>
-                  )}
-                </g>
-              )
-            })}
+                    {/* Edit Mode Output Connection Port */}
+                    {editMode && (
+                      <g
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setConnectingFromNodeId((prev) =>
+                            prev === node.id ? null : node.id,
+                          )
+                        }}
+                        className="cursor-pointer"
+                      >
+                        <circle
+                          cx={MEDALLION_R + 4}
+                          cy={0}
+                          r={6.5}
+                          strokeWidth={2}
+                          className={
+                            isWiringSource
+                              ? "fill-indigo-500 stroke-background"
+                              : "fill-background stroke-indigo-500 hover:fill-indigo-500"
+                          }
+                        />
+                        <title>Connect prerequisite edge from {node.title}</title>
+                      </g>
+                    )}
+                  </g>
+                )
+              })}
+            </g>
           </svg>
         </div>
 
-        {/* Map Legend Pill (bottom-left) */}
+        {/* Map Legend & Free-Form Interaction Hint Pill (bottom-left) */}
         <div className="pointer-events-none absolute bottom-3 left-3 hidden flex-wrap items-center gap-3 rounded-lg border border-border/80 bg-background/85 px-3 py-1.5 font-mono text-[10px] text-muted-foreground backdrop-blur-md sm:flex">
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2 rounded-full bg-cyan-400" />
@@ -1435,6 +1876,9 @@ export function AcademySkillTreeView({
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2 rounded-full bg-amber-400" />
             Skipped via Test
+          </span>
+          <span className="hidden text-muted-foreground/75 lg:inline">
+            · Drag nodes freely · Scroll/Drag to pan · Pinch to zoom
           </span>
         </div>
 
@@ -1642,4 +2086,20 @@ export function AcademySkillTreeView({
       )}
     </div>
   )
+}
+
+function activeDragWorldX(
+  drag: { startClientX: number; origX: number },
+  clientX: number,
+  zoom: number,
+): number {
+  return drag.origX + (clientX - drag.startClientX) / zoom
+}
+
+function activeDragWorldY(
+  drag: { startClientY: number; origY: number },
+  clientY: number,
+  zoom: number,
+): number {
+  return drag.origY + (clientY - drag.startClientY) / zoom
 }
