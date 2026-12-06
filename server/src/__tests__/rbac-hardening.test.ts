@@ -12,6 +12,8 @@ import {
   SlackWorkspaceKind,
 } from "../generated/prisma/client.js"
 import { encryptSecret, signSignedState } from "../lib/crypto.js"
+import { hashOAuthSessionBinding } from "../lib/google-oauth.js"
+import { PostgresRateLimitStore } from "../lib/rate-limit-store.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
   actorCanAccessWorkspace,
@@ -135,6 +137,10 @@ const testState = vi.hoisted(() => ({
   slackChannels: [] as Array<Record<string, unknown>>,
   slackIdentities: [] as Array<Record<string, unknown>>,
   slackDispatchLogs: [] as Array<Record<string, unknown>>,
+  mailDispatchLogs: [] as Array<Record<string, unknown>>,
+  oAuthConsumedNonces: new Map<string, Record<string, unknown>>(),
+  rateLimitBuckets: new Map<string, { hits: number; resetTime: Date }>(),
+  forceNextSkipCreateP2002: false,
   googleCalendarConnections: [] as Array<Record<string, unknown>>,
   dbUserRolesById: {} as Record<
     string,
@@ -330,13 +336,8 @@ vi.mock("../config/env.js", () => ({
   },
 }))
 
-vi.mock("../lib/prisma.js", () => ({
-  checkDatabaseHealth: vi.fn(async () => ({
-    status: "connected",
-    latencyMs: 4,
-  })),
-  disconnectDatabase: vi.fn(async () => undefined),
-  requirePrismaClient: vi.fn(() => {
+vi.mock("../lib/prisma.js", () => {
+  const buildMockDb = () => {
     const db = {
       aiProviderSetting: {
         findUnique: vi.fn(async () => testState.aiSetting),
@@ -362,8 +363,8 @@ vi.mock("../lib/prisma.js", () => ({
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
           const target = data["targetUserId"]
             ? testState.insightMembers.find(
-                (m) => m.id === data["targetUserId"],
-              )
+              (m) => m.id === data["targetUserId"],
+            )
             : null
           const created = {
             id: `ir-${testState.aiInsightReports.length + 1}`,
@@ -400,8 +401,41 @@ vi.mock("../lib/prisma.js", () => ({
         findMany: vi.fn(async () => []),
       },
       mailDispatchLog: {
-        findMany: vi.fn(async () => []),
-        create: vi.fn(async () => ({ id: "mlog-1" })),
+        findMany: vi.fn(async () => testState.mailDispatchLogs),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = { id: `mlog-${testState.mailDispatchLogs.length + 1}`, ...data }
+          testState.mailDispatchLogs.push(created)
+          return created
+        }),
+      },
+      oAuthConsumedNonce: {
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const nonce = String(data["nonce"])
+          if (testState.oAuthConsumedNonces.has(nonce)) {
+            const err = Object.assign(new Error("Unique constraint failed"), {
+              code: "P2002",
+            })
+            throw err
+          }
+          const created = { ...data, consumedAt: new Date() }
+          testState.oAuthConsumedNonces.set(nonce, created)
+          return created
+        }),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
+      rateLimitBucket: {
+        findUnique: vi.fn(async ({ where }: { where: { key: string } }) => {
+          const entry = testState.rateLimitBuckets.get(where.key)
+          return entry ? { key: where.key, ...entry } : null
+        }),
+        deleteMany: vi.fn(async (args?: { where?: { key?: string } }) => {
+          if (args?.where?.key) {
+            const existed = testState.rateLimitBuckets.delete(args.where.key)
+            return { count: existed ? 1 : 0 }
+          }
+          testState.rateLimitBuckets.clear()
+          return { count: 1 }
+        }),
       },
       department: {
         findMany: vi.fn(async () => []),
@@ -664,6 +698,25 @@ vi.mock("../lib/prisma.js", () => ({
       academyContest: {
         count: vi.fn(async () => testState.academyContests.length),
         findMany: vi.fn(async () => testState.academyContests),
+        findFirst: vi.fn(
+          async (args?: { where?: { id?: string; isActive?: boolean } }) => {
+            const targetId = args?.where?.id
+            const fromInsight = testState.insightMembers.find(
+              (m) =>
+                (!targetId || m.id === targetId) &&
+                (args?.where?.isActive === undefined ||
+                  m.isActive === args.where.isActive),
+            )
+            if (fromInsight) return fromInsight
+            const fromSession = Array.from(testState.sessions.values()).find(
+              (u) =>
+                (!targetId || u.id === targetId) &&
+                (args?.where?.isActive === undefined ||
+                  u.isActive === args.where.isActive),
+            )
+            return fromSession ?? null
+          },
+        ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
           const matched = testState.academyContests.find(
             (c) => c["id"] === where.id,
@@ -671,25 +724,25 @@ vi.mock("../lib/prisma.js", () => ({
           if (matched) return matched
           return where.id === "contest-cert-1"
             ? {
-                id: "contest-cert-1",
-                title: "Algonauts Mashup #7",
-                platform: "CODEFORCES",
-                startsAt: new Date("2026-12-01T12:00:00.000Z"),
-                participations: [
-                  {
-                    userId: "u-top-1",
-                    participated: true,
-                    rank: 1,
-                    problemsSolved: 5,
-                    user: {
-                      id: "u-top-1",
-                      name: "Top Coder",
-                      email: "topcoder@adypu.edu.in",
-                      cfHandle: "topcoder",
-                    },
+              id: "contest-cert-1",
+              title: "Algonauts Mashup #7",
+              platform: "CODEFORCES",
+              startsAt: new Date("2026-12-01T12:00:00.000Z"),
+              participations: [
+                {
+                  userId: "u-top-1",
+                  participated: true,
+                  rank: 1,
+                  problemsSolved: 5,
+                  user: {
+                    id: "u-top-1",
+                    name: "Top Coder",
+                    email: "topcoder@adypu.edu.in",
+                    cfHandle: "topcoder",
                   },
-                ],
-              }
+                },
+              ],
+            }
             : null
         }),
         delete: vi.fn(async ({ where }: { where: { id: string } }) => {
@@ -732,7 +785,7 @@ vi.mock("../lib/prisma.js", () => ({
                     (clause.userId && cert["userId"] === clause.userId) ||
                     (clause.recipientEmail &&
                       String(cert["recipientEmail"]).toLowerCase() ===
-                        clause.recipientEmail.toLowerCase()),
+                      clause.recipientEmail.toLowerCase()),
                 )
                 if (!matchOr) return false
               }
@@ -777,20 +830,20 @@ vi.mock("../lib/prisma.js", () => ({
             revokedReason: null,
             event: ev
               ? {
-                  id: String(ev["id"]),
-                  title: String(ev["title"]),
-                  startsAt: (ev["startsAt"] as Date) ?? new Date(),
-                  venueSummary: (ev["venueSummary"] as string | null) ?? null,
-                }
+                id: String(ev["id"]),
+                title: String(ev["title"]),
+                startsAt: (ev["startsAt"] as Date) ?? new Date(),
+                venueSummary: (ev["venueSummary"] as string | null) ?? null,
+              }
               : null,
             contest:
               data["contestId"] === "contest-cert-1"
                 ? {
-                    id: "contest-cert-1",
-                    title: "Algonauts Mashup #7",
-                    platform: "CODEFORCES",
-                    startsAt: new Date("2026-12-01T12:00:00.000Z"),
-                  }
+                  id: "contest-cert-1",
+                  title: "Algonauts Mashup #7",
+                  platform: "CODEFORCES",
+                  startsAt: new Date("2026-12-01T12:00:00.000Z"),
+                }
                 : null,
           }
           testState.certificates.unshift(created)
@@ -884,8 +937,8 @@ vi.mock("../lib/prisma.js", () => ({
             const targetUserId = args?.where?.claimantUserId
             const matching = targetUserId
               ? testState.reimbursementClaims.filter(
-                  (c) => c["claimantUserId"] === targetUserId,
-                )
+                (c) => c["claimantUserId"] === targetUserId,
+              )
               : testState.reimbursementClaims
             return matching
           },
@@ -1398,6 +1451,25 @@ vi.mock("../lib/prisma.js", () => ({
             )
           },
         ),
+        findFirst: vi.fn(
+          async (args?: { where?: { id?: string; isActive?: boolean } }) => {
+            const targetId = args?.where?.id
+            const fromInsight = testState.insightMembers.find(
+              (m) =>
+                (!targetId || m.id === targetId) &&
+                (args?.where?.isActive === undefined ||
+                  m.isActive === args.where.isActive),
+            )
+            if (fromInsight) return fromInsight
+            const fromSession = Array.from(testState.sessions.values()).find(
+              (u) =>
+                (!targetId || u.id === targetId) &&
+                (args?.where?.isActive === undefined ||
+                  u.isActive === args.where.isActive),
+            )
+            return fromSession ?? null
+          },
+        ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
           const portalHit = testState.portalEvents.find(
             (e) => e["id"] === where.id,
@@ -1405,21 +1477,21 @@ vi.mock("../lib/prisma.js", () => ({
           if (portalHit) return portalHit
           return where.id === "evt-1"
             ? {
-                id: "evt-1",
-                slug: "algonauts-hackathon",
-                title: "Algonauts Hackathon",
-                status: "READY",
-                leadUserId: null,
-                roster: [],
-                rooms: [
-                  {
-                    id: "room-301",
-                    roomCode: "301",
-                    name: "Lab 301",
-                    floorLabel: "Third Floor",
-                  },
-                ],
-              }
+              id: "evt-1",
+              slug: "algonauts-hackathon",
+              title: "Algonauts Hackathon",
+              status: "READY",
+              leadUserId: null,
+              roster: [],
+              rooms: [
+                {
+                  id: "room-301",
+                  roomCode: "301",
+                  name: "Lab 301",
+                  floorLabel: "Third Floor",
+                },
+              ],
+            }
             : null
         }),
       },
@@ -1449,11 +1521,11 @@ vi.mock("../lib/prisma.js", () => ({
             assignedRoom:
               data["assignedRoomId"] === "room-301"
                 ? {
-                    id: "room-301",
-                    roomCode: "301",
-                    name: "Lab 301",
-                    floorLabel: "Third Floor",
-                  }
+                  id: "room-301",
+                  roomCode: "301",
+                  name: "Lab 301",
+                  floorLabel: "Third Floor",
+                }
                 : null,
             assignee: null,
             createdAt: new Date(),
@@ -1490,11 +1562,11 @@ vi.mock("../lib/prisma.js", () => ({
                 assignedRoom:
                   row["assignedRoomId"] === "room-301"
                     ? {
-                        id: "room-301",
-                        roomCode: "301",
-                        name: "Lab 301",
-                        floorLabel: "Third Floor",
-                      }
+                      id: "room-301",
+                      roomCode: "301",
+                      name: "Lab 301",
+                      floorLabel: "Third Floor",
+                    }
                     : null,
                 assignee: null,
                 createdAt: new Date(),
@@ -1740,10 +1812,10 @@ vi.mock("../lib/prisma.js", () => ({
               ...prob,
               node: node
                 ? {
-                    id: String(node["id"]),
-                    title: String(node["title"]),
-                    isPublished: node["isPublished"] !== false,
-                  }
+                  id: String(node["id"]),
+                  title: String(node["title"]),
+                  isPublished: node["isPublished"] !== false,
+                }
                 : null,
             }
           },
@@ -1969,8 +2041,8 @@ vi.mock("../lib/prisma.js", () => ({
             const nodeId = args?.where?.nodeId
             testState.skillSkipQuestions = nodeId
               ? testState.skillSkipQuestions.filter(
-                  (q) => q["nodeId"] !== nodeId,
-                )
+                (q) => q["nodeId"] !== nodeId,
+              )
               : []
             return { count: 1 }
           },
@@ -2079,6 +2151,25 @@ vi.mock("../lib/prisma.js", () => ({
             null,
         ),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          if (testState.forceNextSkipCreateP2002) {
+            testState.forceNextSkipCreateP2002 = false
+            throw Object.assign(new Error("Unique constraint failed"), {
+              code: "P2002",
+            })
+          }
+          if (
+            data["status"] === SkillSkipAttemptStatus.ACTIVE &&
+            testState.skillSkipAttempts.some(
+              (a) =>
+                a["userId"] === data["userId"] &&
+                a["nodeId"] === data["nodeId"] &&
+                a["status"] === SkillSkipAttemptStatus.ACTIVE,
+            )
+          ) {
+            throw Object.assign(new Error("Unique constraint failed"), {
+              code: "P2002",
+            })
+          }
           const created = {
             id: `skatt-${testState.skillSkipAttempts.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
             mcqAnswers: null,
@@ -2124,8 +2215,17 @@ vi.mock("../lib/prisma.js", () => ({
       }),
     }
     return db
-  }),
-}))
+  }
+  return {
+    checkDatabaseHealth: vi.fn(async () => ({
+      status: "connected",
+      latencyMs: 4,
+    })),
+    disconnectDatabase: vi.fn(async () => undefined),
+    getPrismaClient: vi.fn(() => buildMockDb()),
+    requirePrismaClient: vi.fn(() => buildMockDb()),
+  }
+})
 
 vi.mock("../modules/auth/auth.service.js", async (importOriginal) => {
   const actual =
@@ -2231,6 +2331,10 @@ describe("Workspace RBAC & Hardening", () => {
     testState.slackChannels = []
     testState.slackIdentities = []
     testState.slackDispatchLogs = []
+    testState.mailDispatchLogs = []
+    testState.oAuthConsumedNonces = new Map()
+    testState.rateLimitBuckets = new Map()
+    testState.forceNextSkipCreateP2002 = false
     testState.googleCalendarConnections = []
     testState.dbUserRolesById = {}
     testState.aiSetting = null
@@ -2965,7 +3069,7 @@ describe("Workspace RBAC & Hardening", () => {
     expect(coachWorkspace.status).toBe(200)
     expect(
       (coachWorkspace.data?.["providerConfig"] as Record<string, unknown>)?.[
-        "allowedScopes"
+      "allowedScopes"
       ],
     ).toEqual(
       expect.arrayContaining(["ACADEMY_COACHING", "MEMBER_COACHING", "CUSTOM"]),
@@ -3354,7 +3458,7 @@ describe("Workspace RBAC & Hardening", () => {
     expect(aiEmailsRes.status).toBe(200)
     const filledEmails = String(
       (aiEmailsRes.data?.["fields"] as Record<string, unknown>)?.[
-        "customEmailsText"
+      "customEmailsText"
       ],
     )
     expect(filledEmails).toContain("e25b070819@adypu.edu.in")
@@ -5524,23 +5628,39 @@ describe("Workspace RBAC & Hardening", () => {
     )
     expect(emptyMcqSubmit.status).toBe(409)
 
-    // 3. Delegated President succeeds via DB roles check on Calendar OAuth callback & replay state fails
+    // 3. Delegated President succeeds via session-bound DB roles check on Calendar OAuth callback;
+    // unauthenticated / wrong-session callback is rejected without burning the nonce, and replay fails via Postgres nonce store
     const oauthState = signSignedState({
       purpose: "google_calendar_oauth",
       actorUserId: "u-pres-del",
+      sessionHash: hashOAuthSessionBinding("sess-u-pres-del"),
       nonce: "test-nonce-1",
       exp: Date.now() + 10 * 60_000,
     })
+    const unauthCb = await apiRequest(
+      `/api/meetings/google/callback?code=auth-code-0&state=${encodeURIComponent(oauthState)}`,
+      { redirect: "manual" },
+    )
+    expect(unauthCb.status).toBe(302)
+    expect(unauthCb.location).toContain("googleSync=error")
+
+    const wrongSessionCb = await apiRequest(
+      `/api/meetings/google/callback?code=auth-code-wrong&state=${encodeURIComponent(oauthState)}`,
+      { token: "tok-cf-sync", redirect: "manual" },
+    )
+    expect(wrongSessionCb.status).toBe(302)
+    expect(wrongSessionCb.location).toContain("googleSync=error")
+
     const cbRes = await apiRequest(
       `/api/meetings/google/callback?code=auth-code-1&state=${encodeURIComponent(oauthState)}`,
-      { redirect: "manual" },
+      { token: "tok-pres-del", redirect: "manual" },
     )
     expect(cbRes.status).toBe(302)
     expect(cbRes.location).toContain("googleSync=connected")
 
     const replayCb = await apiRequest(
       `/api/meetings/google/callback?code=auth-code-2&state=${encodeURIComponent(oauthState)}`,
-      { redirect: "manual" },
+      { token: "tok-pres-del", redirect: "manual" },
     )
     expect(replayCb.status).toBe(302)
     expect(replayCb.location).toContain("googleSync=error")
@@ -5576,8 +5696,8 @@ describe("Workspace RBAC & Hardening", () => {
     expect(deptPulse.status).toBe(201)
     const deptSnapshot = (
       (deptPulse.data?.["reports"] as Array<Record<string, unknown>>)?.[0] as
-        | Record<string, unknown>
-        | undefined
+      | Record<string, unknown>
+      | undefined
     )?.["metricsSnapshot"] as Record<string, unknown>
     expect(deptSnapshot["netBalanceInr"]).toBeUndefined()
     expect(deptSnapshot["lowStockCount"]).toBeUndefined()
@@ -5590,10 +5710,148 @@ describe("Workspace RBAC & Hardening", () => {
     expect(adminPulse.status).toBe(201)
     const adminSnapshot = (
       (adminPulse.data?.["reports"] as Array<Record<string, unknown>>)?.[0] as
-        | Record<string, unknown>
-        | undefined
+      | Record<string, unknown>
+      | undefined
     )?.["metricsSnapshot"] as Record<string, unknown>
     expect(adminSnapshot["netBalanceInr"]).toBe(95000)
     expect(adminSnapshot["lowStockCount"]).toBeDefined()
+  })
+
+  it("blocks unauthenticated public form email relay while still sending self-confirmed mail to authenticated members and mapping SkillSkipAttempt P2002 to 409", async () => {
+    const member = makeUser({
+      id: "u-form-self",
+      name: "Self Submit Member",
+      email: "member@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: "tourist",
+    })
+    testState.sessions.set("tok-form-self", member)
+
+    testState.forms = [
+      {
+        id: "frm-relay-test",
+        slug: "open-relay-guard",
+        title: "Open Relay Guard Form",
+        description: null,
+        status: "PUBLISHED",
+        visibility: "PUBLIC",
+        eventId: null,
+        event: null,
+        autoSyncCheckin: false,
+        allowMultiple: true,
+        maxSubmissions: null,
+        waitlistEnabled: false,
+        closesAt: null,
+        confirmationMessage: null,
+        createdByUserId: "u-admin",
+        createdBy: null,
+        fields: [
+          {
+            id: "fld-name",
+            key: "full_name",
+            label: "Full Name",
+            helpText: null,
+            fieldType: "SHORT_TEXT",
+            required: true,
+            placeholder: null,
+            options: [],
+            checkinMapping: "PARTICIPANT_NAME",
+            sortOrder: 0,
+          },
+          {
+            id: "fld-email",
+            key: "email",
+            label: "Email",
+            helpText: null,
+            fieldType: "EMAIL",
+            required: true,
+            placeholder: null,
+            options: [],
+            checkinMapping: "PARTICIPANT_EMAIL",
+            sortOrder: 1,
+          },
+        ],
+        _count: { fields: 2, submissions: 0 },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]
+
+    // 1. Unauthenticated caller submitting victim email does NOT trigger outbound email dispatch
+    const anonSubmit = await apiRequest("/api/forms/public/open-relay-guard/submit", {
+      method: "POST",
+      body: { answers: { full_name: "Stranger", email: "victim@external.org" } },
+    })
+    expect(anonSubmit.status).toBe(201)
+    expect(testState.mailDispatchLogs.length).toBe(0)
+
+    // 2. Authenticated user submitting SOMEONE ELSE's email also does NOT relay email
+    const forgedEmailSubmit = await apiRequest(
+      "/api/forms/public/open-relay-guard/submit",
+      {
+        method: "POST",
+        token: "tok-form-self",
+        body: { answers: { full_name: "Spoiler", email: "other@external.org" } },
+      },
+    )
+    expect(forgedEmailSubmit.status).toBe(201)
+    expect(testState.mailDispatchLogs.length).toBe(0)
+
+    // 3. Authenticated user submitting their OWN verified email receives confirmation
+    const selfSubmit = await apiRequest("/api/forms/public/open-relay-guard/submit", {
+      method: "POST",
+      token: "tok-form-self",
+      body: {
+        answers: { full_name: "Self Submit Member", email: "member@adypu.edu.in" },
+      },
+    })
+    expect(selfSubmit.status).toBe(201)
+    expect(testState.mailDispatchLogs.length).toBe(1)
+
+    // 4. SkillSkipAttempt partial-unique conflict (P2002) maps cleanly to 409 Conflict
+    const { startSkipTest } = await import("../modules/academy/skill-skip.service.js")
+    testState.skillNodes.push({
+      id: "sk-unique-node",
+      slug: "sk-unique-node",
+      title: "Uniqueness Guard Topic",
+      category: "Foundations",
+      summary: "Test",
+      guideMarkdown: "Notes",
+      tier: 1,
+      posX: 40,
+      posY: 40,
+      minRequiredCount: 1,
+      resources: [],
+      isPublished: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    testState.skillSkipChallenges.push({
+      id: "skch-uniq-1",
+      nodeId: "sk-unique-node",
+      title: "Sample Problem",
+      externalId: "4A",
+      url: "https://codeforces.com/problemset/problem/4/A",
+      difficulty: "800",
+      createdAt: new Date(),
+    })
+
+    testState.forceNextSkipCreateP2002 = true
+    await expect(
+      startSkipTest({ actor: member, nodeId: "sk-unique-node" }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+    })
+
+    // Verify PostgresRateLimitStore prefixing and fail-safe when DB client unavailable
+    const rlStore = new PostgresRateLimitStore({
+      prefix: "rl:unit",
+      getClient: () => null,
+    })
+    rlStore.init({ windowMs: 60_000 } as never)
+    expect(await rlStore.get("127.0.0.1")).toBeUndefined()
+    await expect(rlStore.increment("127.0.0.1")).rejects.toThrow(
+      "PostgreSQL client unavailable",
+    )
   })
 })

@@ -3,29 +3,22 @@ import { OAuth2Client } from "google-auth-library"
 import { env } from "../config/env.js"
 import { signSignedState, verifySignedState } from "./crypto.js"
 import { HttpError } from "./http-error.js"
+import { requirePrismaClient } from "./prisma.js"
+import { isPrismaUniqueConstraintError } from "./route-helpers.js"
 
 const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 const GOOGLE_TIMEOUT_MS = 12_000
-const consumedOAuthNonces = new Map<string, number>()
-
-function sweepExpiredOAuthNonces(nowMs: number) {
-  if (consumedOAuthNonces.size < 100) return
-  for (const [nonce, exp] of consumedOAuthNonces.entries()) {
-    if (exp <= nowMs) {
-      consumedOAuthNonces.delete(nonce)
-    }
-  }
-  if (consumedOAuthNonces.size > 1000) {
-    const oldest = Array.from(consumedOAuthNonces.keys()).slice(0, 500)
-    for (const k of oldest) consumedOAuthNonces.delete(k)
-  }
-}
 
 interface SignedGoogleOAuthState extends Record<string, unknown> {
   purpose: string
   actorUserId: string
+  sessionHash: string
   nonce: string
   exp: number
+}
+
+export function hashOAuthSessionBinding(sessionId: string): string {
+  return crypto.createHash("sha256").update(sessionId).digest("hex")
 }
 
 export function isGoogleOAuthConfigured(): boolean {
@@ -57,15 +50,20 @@ export function createGoogleOAuthClient(redirectUri: string): OAuth2Client {
 
 export function createSignedGoogleOAuthUrl(params: {
   actorUserId: string
+  sessionId: string
   purpose: string
   redirectUri: string
   scopes: string[]
   loginHint?: string
 }): string {
+  if (!params.sessionId) {
+    throw new HttpError(401, "An authenticated browser session is required to connect Google OAuth.")
+  }
   const client = createGoogleOAuthClient(params.redirectUri)
   const state = signSignedState({
     purpose: params.purpose,
     actorUserId: params.actorUserId,
+    sessionHash: hashOAuthSessionBinding(params.sessionId),
     nonce: crypto.randomUUID(),
     exp: Date.now() + 10 * 60_000,
   })
@@ -93,17 +91,20 @@ export function getSignedGoogleOAuthPurpose(token: string): string | null {
   return parsed.purpose
 }
 
-export function verifySignedGoogleOAuthState(
-  token: string,
-  expectedPurpose: string,
-): { actorUserId: string } | null {
-  const parsed = verifySignedState<SignedGoogleOAuthState>(token)
+export async function verifySignedGoogleOAuthState(params: {
+  token: string
+  expectedPurpose: string
+  currentSessionId: string | null | undefined
+}): Promise<{ actorUserId: string } | null> {
+  const parsed = verifySignedState<SignedGoogleOAuthState>(params.token)
   const nowMs = Date.now()
   if (
     !parsed ||
-    parsed.purpose !== expectedPurpose ||
+    parsed.purpose !== params.expectedPurpose ||
     typeof parsed.actorUserId !== "string" ||
     !parsed.actorUserId ||
+    typeof parsed.sessionHash !== "string" ||
+    !parsed.sessionHash ||
     typeof parsed.nonce !== "string" ||
     !parsed.nonce ||
     typeof parsed.exp !== "number" ||
@@ -111,11 +112,47 @@ export function verifySignedGoogleOAuthState(
   ) {
     return null
   }
-  sweepExpiredOAuthNonces(nowMs)
-  if (consumedOAuthNonces.has(parsed.nonce)) {
+
+  if (!params.currentSessionId) {
     return null
   }
-  consumedOAuthNonces.set(parsed.nonce, parsed.exp)
+  const expectedSessionHashBuf = Buffer.from(
+    hashOAuthSessionBinding(params.currentSessionId),
+    "utf8",
+  )
+  const providedSessionHashBuf = Buffer.from(parsed.sessionHash, "utf8")
+  if (
+    expectedSessionHashBuf.length !== providedSessionHashBuf.length ||
+    !crypto.timingSafeEqual(expectedSessionHashBuf, providedSessionHashBuf)
+  ) {
+    return null
+  }
+
+  const prisma = requirePrismaClient()
+  try {
+    await prisma.oAuthConsumedNonce.create({
+      data: {
+        nonce: parsed.nonce,
+        purpose: params.expectedPurpose,
+        actorUserId: parsed.actorUserId,
+        expiresAt: new Date(parsed.exp),
+      },
+    })
+  } catch (error) {
+    if (isPrismaUniqueConstraintError(error)) {
+      return null
+    }
+    throw error
+  }
+
+  if (typeof prisma.oAuthConsumedNonce.deleteMany === "function") {
+    void prisma.oAuthConsumedNonce
+      .deleteMany({
+        where: { expiresAt: { lt: new Date(nowMs) } },
+      })
+      .catch(() => undefined)
+  }
+
   return { actorUserId: parsed.actorUserId }
 }
 

@@ -655,9 +655,15 @@ export async function getGoogleCalendarIntegrationStatus() {
   }
 }
 
-export function startGoogleCalendarOAuth(actor: AuthUser) {
+export function startGoogleCalendarOAuth(params: {
+  actor: AuthUser
+  sessionId: string
+}) {
   return {
-    authUrl: createGoogleCalendarAuthUrl(actor.id),
+    authUrl: createGoogleCalendarAuthUrl({
+      actorUserId: params.actor.id,
+      sessionId: params.sessionId,
+    }),
     redirectUri: getGoogleOAuthRedirectUri(),
   }
 }
@@ -665,10 +671,17 @@ export function startGoogleCalendarOAuth(actor: AuthUser) {
 export async function completeGoogleCalendarOAuth(params: {
   code: string
   state: string
+  sessionId: string | null | undefined
 }): Promise<{ accountEmail: string }> {
-  const verifiedState = verifyGoogleCalendarOAuthState(params.state)
+  const verifiedState = await verifyGoogleCalendarOAuthState({
+    token: params.state,
+    currentSessionId: params.sessionId,
+  })
   if (!verifiedState) {
-    throw new HttpError(400, "Invalid or expired Google OAuth state token.")
+    throw new HttpError(
+      400,
+      "Invalid, expired, or session-mismatched Google OAuth state token.",
+    )
   }
 
   const prisma = requirePrismaClient()

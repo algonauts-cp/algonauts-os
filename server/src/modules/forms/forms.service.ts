@@ -1492,10 +1492,14 @@ export async function submitPublicForm(params: {
     }
   })
 
-  if (
-    identity.participantEmail &&
-    (params.actor || outcome.status === FormSubmissionStatus.CONFIRMED)
-  ) {
+  // Only send automated confirmation email to the signed-in actor's own verified address;
+  // unauthenticated public submits must never act as an outbound email relay.
+  const canEmailActor =
+    Boolean(params.actor?.email) &&
+    Boolean(identity.participantEmail) &&
+    params.actor!.email.toLowerCase() === identity.participantEmail!.toLowerCase()
+
+  if (canEmailActor && identity.participantEmail) {
     await sendAutomatedPassConfirmation({
       recipientName: identity.participantName,
       recipientEmail: identity.participantEmail,

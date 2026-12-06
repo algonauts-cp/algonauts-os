@@ -11,6 +11,19 @@ import {
 } from "../modules/auth/auth.service.js"
 import type { PermissionKey } from "../modules/roles/permissions.js"
 import { HttpError } from "./http-error.js"
+import { PostgresRateLimitStore } from "./rate-limit-store.js"
+
+export function isPrismaUniqueConstraintError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return error.code === "P2002"
+  }
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  )
+}
 
 export function resolveKnownHttpError(
   error: unknown,
@@ -62,6 +75,7 @@ export function resolveKnownHttpError(
 }
 
 export function createUserRateLimiter(params: {
+  prefix: string
   windowMs: number
   limit: number
   message: string
@@ -71,6 +85,8 @@ export function createUserRateLimiter(params: {
     limit: params.limit,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    passOnStoreError: true,
+    store: new PostgresRateLimitStore({ prefix: `rl:user:${params.prefix}` }),
     skip: () => env.NODE_ENV === "test",
     keyGenerator: (req) =>
       req.authUser?.id

@@ -7,6 +7,7 @@ import {
   handleRouteError,
 } from "../../lib/route-helpers.js"
 import {
+  optionalAuth,
   requireAdmin,
   requireAnyPermission,
   requireAuth,
@@ -58,6 +59,7 @@ function buildTabRedirectUrl(
 
 meetingsRouter.get(
   "/google/callback",
+  optionalAuth,
   async (req: Request, res: Response) => {
     const errorParam =
       typeof req.query["error"] === "string" ? req.query["error"] : ""
@@ -98,6 +100,7 @@ meetingsRouter.get(
         const result = await completeGmailOAuth({
           code: codeParam,
           state: stateParam,
+          sessionId: req.authSessionId ?? null,
         })
         res.redirect(
           buildTabRedirectUrl("mail", {
@@ -111,6 +114,7 @@ meetingsRouter.get(
       const result = await completeGoogleCalendarOAuth({
         code: codeParam,
         state: stateParam,
+        sessionId: req.authSessionId ?? null,
       })
       res.redirect(
         buildTabRedirectUrl("meetings", {
@@ -180,7 +184,10 @@ meetingsRouter.get(
   requireAdmin,
   (req: Request, res: Response, next) => {
     try {
-      const data = startGoogleCalendarOAuth(req.authUser!)
+      const data = startGoogleCalendarOAuth({
+        actor: req.authUser!,
+        sessionId: req.authSessionId ?? "",
+      })
       res.json(data)
     } catch (error) {
       handleRouteError(error, res, next)

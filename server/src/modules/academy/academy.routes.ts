@@ -8,6 +8,7 @@ import {
 } from "../../lib/route-helpers.js"
 
 const academyCfTriggerLimiter = createUserRateLimiter({
+  prefix: "academy-cf-sync",
   windowMs: 15 * 60 * 1000,
   limit: 30,
   message: "Too many Codeforces verification/sync requests. Wait a moment and retry.",

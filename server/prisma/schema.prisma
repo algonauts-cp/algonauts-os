@@ -1582,6 +1582,26 @@ model SkillSkipAttempt {
   cooldownUntil       DateTime?
   failureReason       String?
 
+  // Enforced in PostgreSQL via partial unique index "SkillSkipAttempt_active_user_node_key"
+  // on ("userId", "nodeId") WHERE "status" = 'ACTIVE' so historical attempts remain permitted.
   @@index([userId, nodeId, startedAt])
   @@index([nodeId, status])
+}
+
+model OAuthConsumedNonce {
+  nonce       String   @id
+  purpose     String
+  actorUserId String
+  expiresAt   DateTime
+  consumedAt  DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+model RateLimitBucket {
+  key       String   @id
+  hits      Int      @default(0)
+  resetTime DateTime
+
+  @@index([resetTime])
 }

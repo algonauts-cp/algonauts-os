@@ -12,6 +12,7 @@ import rateLimit from "express-rate-limit"
 import helmet from "helmet"
 import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
+import { PostgresRateLimitStore } from "./lib/rate-limit-store.js"
 import { resolveKnownHttpError } from "./lib/route-helpers.js"
 import { requireAuth, requireSuperAdmin } from "./middleware/require-auth.js"
 import { academyRouter } from "./modules/academy/academy.routes.js"
@@ -84,6 +85,8 @@ export function createApp() {
     limit: 600,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    passOnStoreError: true,
+    store: new PostgresRateLimitStore({ prefix: "rl:api" }),
     skip: () => env.NODE_ENV === "test",
     message: { error: "Too many requests. Please wait a moment and try again." },
   })
@@ -93,6 +96,8 @@ export function createApp() {
     limit: 40,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    passOnStoreError: true,
+    store: new PostgresRateLimitStore({ prefix: "rl:auth-google" }),
     skip: () => env.NODE_ENV === "test",
     message: { error: "Too many sign-in attempts. Please wait and retry." },
   })
@@ -102,6 +107,8 @@ export function createApp() {
     limit: 240,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    passOnStoreError: true,
+    store: new PostgresRateLimitStore({ prefix: "rl:public-forms" }),
     skip: () => env.NODE_ENV === "test",
     message: { error: "Too many form requests. Please try again shortly." },
   })
@@ -111,6 +118,8 @@ export function createApp() {
     limit: 80,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    passOnStoreError: true,
+    store: new PostgresRateLimitStore({ prefix: "rl:cert-verify" }),
     skip: () => env.NODE_ENV === "test",
     message: {
       error: "Too many certificate verification requests. Please try again shortly.",

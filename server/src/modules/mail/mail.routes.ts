@@ -7,11 +7,16 @@ import {
 } from "../../lib/route-helpers.js"
 
 const mailSendLimiter = createUserRateLimiter({
+  prefix: "mail-send",
   windowMs: 15 * 60 * 1000,
   limit: 15,
   message: "Mail dispatch rate limit exceeded. Wait a few minutes before sending again.",
 })
-import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
+import {
+  optionalAuth,
+  requireAdmin,
+  requireAuth,
+} from "../../middleware/require-auth.js"
 import {
   audienceFilterSchema,
   completeGmailOAuth,
@@ -43,6 +48,7 @@ function buildMailRedirectUrl(query: Record<string, string>): string {
 
 mailRouter.get(
   "/google/callback",
+  optionalAuth,
   async (req: Request, res: Response) => {
     const errorParam =
       typeof req.query["error"] === "string" ? req.query["error"] : ""
@@ -71,6 +77,7 @@ mailRouter.get(
       const result = await completeGmailOAuth({
         code: codeParam,
         state: stateParam,
+        sessionId: req.authSessionId ?? null,
       })
       res.redirect(
         buildMailRedirectUrl({
@@ -132,7 +139,12 @@ mailRouter.post(
   requireAdmin,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      res.json(startGmailOAuth(req.authUser!))
+      res.json(
+        startGmailOAuth({
+          actor: req.authUser!,
+          sessionId: req.authSessionId ?? "",
+        }),
+      )
     } catch (error) {
       handleRouteError(error, res, next)
     }

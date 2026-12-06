@@ -6,6 +6,7 @@ import {
 } from "../../lib/route-helpers.js"
 
 const insightsGenerateLimiter = createUserRateLimiter({
+  prefix: "insights-generate",
   windowMs: 15 * 60 * 1000,
   limit: 20,
   message: "Too many insight generation requests. Wait a moment before generating again.",

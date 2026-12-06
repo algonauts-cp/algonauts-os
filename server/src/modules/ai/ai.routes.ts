@@ -4,6 +4,7 @@ import { requireAuth } from "../../middleware/require-auth.js"
 import { aiAutofillSchema, autofillFormWithAi } from "./ai.service.js"
 
 const aiAutofillLimiter = createUserRateLimiter({
+  prefix: "ai-autofill",
   windowMs: 15 * 60 * 1000,
   limit: 35,
   message: "Too many AI autofill requests. Wait a moment and retry.",

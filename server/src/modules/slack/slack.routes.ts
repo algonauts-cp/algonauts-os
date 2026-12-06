@@ -3,6 +3,7 @@ import { HttpError } from "../../lib/http-error.js"
 import { createUserRateLimiter } from "../../lib/route-helpers.js"
 
 const slackDispatchLimiter = createUserRateLimiter({
+  prefix: "slack-dispatch",
   windowMs: 15 * 60 * 1000,
   limit: 30,
   message: "Slack dispatch rate limit exceeded. Wait a moment and retry.",

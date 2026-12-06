@@ -6,6 +6,7 @@ import {
 } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
+import { isPrismaUniqueConstraintError } from "../../lib/route-helpers.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import { fetchCodeforcesAcceptedSubmissions } from "./codeforces-client.js"
 import {
@@ -99,10 +100,18 @@ function requiredMcqPassCount(total: number): number {
   return Math.max(1, Math.ceil(total * 0.65))
 }
 
-async function expireStaleActiveAttempts(userId: string, nodeId: string) {
-  const prisma = requirePrismaClient()
+type SkipAttemptClient = Pick<
+  Prisma.TransactionClient,
+  "skillSkipAttempt"
+>
+
+async function expireStaleActiveAttempts(
+  userId: string,
+  nodeId: string,
+  db: SkipAttemptClient = requirePrismaClient(),
+) {
   const now = new Date()
-  const active = await prisma.skillSkipAttempt.findMany({
+  const active = await db.skillSkipAttempt.findMany({
     where: {
       userId,
       nodeId,
@@ -113,7 +122,7 @@ async function expireStaleActiveAttempts(userId: string, nodeId: string) {
 
   for (const att of active) {
     if (att.expiresAt <= now) {
-      await prisma.skillSkipAttempt.update({
+      await db.skillSkipAttempt.update({
         where: { id: att.id },
         data: {
           status: SkillSkipAttemptStatus.FAILED,
@@ -434,32 +443,7 @@ export async function startSkipTest(params: {
     )
   }
 
-  await expireStaleActiveAttempts(params.actor.id, nodeState.id)
   const prisma = requirePrismaClient()
-  const now = new Date()
-
-  const existingAttempts = await prisma.skillSkipAttempt.findMany({
-    where: { userId: params.actor.id, nodeId: nodeState.id },
-    orderBy: [{ startedAt: "desc" }],
-  })
-
-  const unexpiredActive = existingAttempts.find(
-    (a) => a.status === SkillSkipAttemptStatus.ACTIVE && a.expiresAt > now,
-  )
-  if (unexpiredActive) {
-    return getSkipTestStateForMember(params)
-  }
-
-  const activeCooldown = existingAttempts.find(
-    (a) => a.cooldownUntil && a.cooldownUntil > now,
-  )
-  if (activeCooldown?.cooldownUntil) {
-    throw new HttpError(
-      429,
-      `Retry cooldown active until ${activeCooldown.cooldownUntil.toISOString()}.`,
-    )
-  }
-
   const [questions, challenges] = await Promise.all([
     prisma.skillSkipQuestion.findMany({
       where: { nodeId: nodeState.id },
@@ -478,43 +462,87 @@ export async function startSkipTest(params: {
     )
   }
 
-  const selectedChallenge =
-    challenges[Math.floor(Math.random() * challenges.length)]
-  const chosenQuestions = shuffleArray(questions).slice(0, SKIP_MAX_MCQS)
-  const startedAt = now
-  const expiresAt = new Date(
-    startedAt.getTime() + SKIP_DURATION_MINUTES * 60_000,
-  )
+  await prisma.$transaction(async (tx) => {
+    // Serialize concurrent skip-test starts for the same member so cooldown and active uniqueness are atomic.
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${params.actor.id} FOR UPDATE`
+    }
 
-  const created = await prisma.skillSkipAttempt.create({
-    data: {
-      userId: params.actor.id,
-      nodeId: nodeState.id,
-      status: SkillSkipAttemptStatus.ACTIVE,
-      challengeProblemId: selectedChallenge.id,
-      challengeExternalId: selectedChallenge.externalId,
-      challengeTitle: selectedChallenge.title,
-      challengeUrl: selectedChallenge.url,
-      questionOrderIds: chosenQuestions.map(
-        (q) => q.id,
-      ) as unknown as Prisma.InputJsonValue,
-      mcqTotal: chosenQuestions.length,
-      durationMinutes: SKIP_DURATION_MINUTES,
-      startedAt,
-      expiresAt,
-    },
-  })
+    await expireStaleActiveAttempts(params.actor.id, nodeState.id, tx)
+    const now = new Date()
 
-  await prisma.auditLog.create({
-    data: {
-      actorUserId: params.actor.id,
-      action: "SKILL_SKIP_TEST_STARTED",
-      metadata: {
-        attemptId: created.id,
-        nodeId: nodeState.id,
-        challengeExternalId: selectedChallenge.externalId,
+    const existingAttempts = await tx.skillSkipAttempt.findMany({
+      where: { userId: params.actor.id, nodeId: nodeState.id },
+      orderBy: [{ startedAt: "desc" }],
+    })
+
+    const unexpiredActive = existingAttempts.find(
+      (a) => a.status === SkillSkipAttemptStatus.ACTIVE && a.expiresAt > now,
+    )
+    if (unexpiredActive) {
+      return
+    }
+
+    const activeCooldown = existingAttempts.find(
+      (a) => a.cooldownUntil && a.cooldownUntil > now,
+    )
+    if (activeCooldown?.cooldownUntil) {
+      throw new HttpError(
+        429,
+        `Retry cooldown active until ${activeCooldown.cooldownUntil.toISOString()}.`,
+      )
+    }
+
+    const selectedChallenge =
+      challenges[Math.floor(Math.random() * challenges.length)]
+    const chosenQuestions = shuffleArray(questions).slice(0, SKIP_MAX_MCQS)
+    const startedAt = now
+    const expiresAt = new Date(
+      startedAt.getTime() + SKIP_DURATION_MINUTES * 60_000,
+    )
+
+    let createdId: string
+    try {
+      const created = await tx.skillSkipAttempt.create({
+        data: {
+          userId: params.actor.id,
+          nodeId: nodeState.id,
+          status: SkillSkipAttemptStatus.ACTIVE,
+          challengeProblemId: selectedChallenge.id,
+          challengeExternalId: selectedChallenge.externalId,
+          challengeTitle: selectedChallenge.title,
+          challengeUrl: selectedChallenge.url,
+          questionOrderIds: chosenQuestions.map(
+            (q) => q.id,
+          ) as unknown as Prisma.InputJsonValue,
+          mcqTotal: chosenQuestions.length,
+          durationMinutes: SKIP_DURATION_MINUTES,
+          startedAt,
+          expiresAt,
+        },
+      })
+      createdId = created.id
+    } catch (error) {
+      if (isPrismaUniqueConstraintError(error)) {
+        throw new HttpError(
+          409,
+          "An active Skip-Topic attempt is already in progress.",
+        )
+      }
+      throw error
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "SKILL_SKIP_TEST_STARTED",
+        metadata: {
+          attemptId: createdId,
+          nodeId: nodeState.id,
+          challengeExternalId: selectedChallenge.externalId,
+        },
       },
-    },
+    })
   })
 
   return getSkipTestStateForMember(params)
@@ -720,6 +748,18 @@ export async function submitSkipTest(params: {
     : new Date(now.getTime() + SKIP_COOLDOWN_MS)
 
   const updatedAttempt = await prisma.$transaction(async (tx) => {
+    // Lock attempt row to serialize concurrent submit calls for the same active attempt.
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "SkillSkipAttempt" WHERE id = ${attempt.id} FOR UPDATE`
+    }
+
+    const latestAttempt = await tx.skillSkipAttempt.findUnique({
+      where: { id: attempt.id },
+    })
+    if (!latestAttempt || latestAttempt.status !== SkillSkipAttemptStatus.ACTIVE) {
+      throw new HttpError(409, "This skip test attempt has already been graded.")
+    }
+
     const saved = await tx.skillSkipAttempt.update({
       where: { id: attempt.id },
       data: {
