@@ -1,5 +1,6 @@
 import { z } from "zod"
 import {
+  EventStatus,
   FinanceCategory,
   FinanceEntryKind,
   type Prisma,
@@ -120,6 +121,7 @@ async function generateNextClaimCode(tx: Prisma.TransactionClient): Promise<stri
 async function assertEventAndProcurementExist(params: {
   eventId?: string | null
   procurementId?: string | null
+  requireNonDraftEvent?: boolean
 }): Promise<{ eventId: string | null; procurementId: string | null }> {
   const prisma = requirePrismaClient()
   const eventId = normalizeOptionalString(params.eventId)
@@ -128,9 +130,15 @@ async function assertEventAndProcurementExist(params: {
   if (eventId) {
     const ev = await prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true },
+      select: { id: true, status: true },
     })
-    if (!ev) throw new HttpError(404, "Selected event was not found.")
+    if (
+      !ev ||
+      (params.requireNonDraftEvent &&
+        (ev.status === EventStatus.DRAFT || ev.status === EventStatus.CANCELLED))
+    ) {
+      throw new HttpError(404, "Selected event was not found.")
+    }
   }
 
   if (procurementId) {
@@ -452,18 +460,25 @@ export async function deleteFinanceTransaction(params: {
   return getFinanceWorkspace(params.actor)
 }
 
-export async function createReimbursementClaim(params: {
+async function insertReimbursementClaim(params: {
   actor: AuthUser
   input: z.infer<typeof createReimbursementClaimSchema>
+  allowProcurement: boolean
 }) {
   const { eventId, procurementId } = await assertEventAndProcurementExist({
     eventId: params.input.eventId,
-    procurementId: params.input.procurementId,
+    procurementId: params.allowProcurement ? params.input.procurementId : null,
+    requireNonDraftEvent: !params.allowProcurement,
   })
   const incurredAt = parseOptionalDateOrNow(params.input.incurredAt)
   const prisma = requirePrismaClient()
 
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    if (
+      typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function"
+    ) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(94021)`
+    }
     const claimCode = await generateNextClaimCode(tx)
     const saved = await tx.reimbursementClaim.create({
       data: {
@@ -497,14 +512,15 @@ export async function createReimbursementClaim(params: {
         },
       },
     })
-  })
 
-  return getFinanceWorkspace(params.actor)
+    return saved
+  })
 }
 
-export async function deleteOwnReimbursementClaim(params: {
+async function withdrawReimbursementClaimRecord(params: {
   actor: AuthUser
   claimId: string
+  strictSelfOnly: boolean
 }) {
   const prisma = requirePrismaClient()
   const existing = await prisma.reimbursementClaim.findUnique({
@@ -515,7 +531,8 @@ export async function deleteOwnReimbursementClaim(params: {
   }
 
   const canDelete =
-    existing.claimantUserId === params.actor.id || canManageFinance(params.actor)
+    existing.claimantUserId === params.actor.id ||
+    (!params.strictSelfOnly && canManageFinance(params.actor))
   if (!canDelete) {
     throw new HttpError(403, "You can only withdraw your own claims.")
   }
@@ -540,7 +557,123 @@ export async function deleteOwnReimbursementClaim(params: {
       },
     }),
   ])
+}
 
+export async function getMemberReimbursementsPortal(actor: AuthUser) {
+  const prisma = requirePrismaClient()
+  const [claims, events] = await Promise.all([
+    prisma.reimbursementClaim.findMany({
+      where: { claimantUserId: actor.id },
+      include: claimInclude,
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      take: 250,
+    }),
+    prisma.event.findMany({
+      where: {
+        status: {
+          in: [
+            EventStatus.PLANNING,
+            EventStatus.READY,
+            EventStatus.LIVE,
+            EventStatus.COMPLETED,
+          ],
+        },
+      },
+      select: { id: true, title: true, startsAt: true, status: true },
+      orderBy: [{ startsAt: "desc" }],
+      take: 40,
+    }),
+  ])
+
+  let submittedCount = 0
+  let submittedAmountInr = 0
+  let approvedCount = 0
+  let approvedAmountInr = 0
+  let reimbursedCount = 0
+  let reimbursedAmountInr = 0
+  let rejectedCount = 0
+
+  for (const c of claims) {
+    if (c.status === ReimbursementStatus.SUBMITTED) {
+      submittedCount += 1
+      submittedAmountInr += c.amountInr
+    } else if (c.status === ReimbursementStatus.APPROVED) {
+      approvedCount += 1
+      approvedAmountInr += c.amountInr
+    } else if (c.status === ReimbursementStatus.REIMBURSED) {
+      reimbursedCount += 1
+      reimbursedAmountInr += c.amountInr
+    } else if (c.status === ReimbursementStatus.REJECTED) {
+      rejectedCount += 1
+    }
+  }
+
+  return {
+    summary: {
+      totalCount: claims.length,
+      submittedCount,
+      submittedAmountInr,
+      approvedCount,
+      approvedAmountInr,
+      reimbursedCount,
+      reimbursedAmountInr,
+      rejectedCount,
+    },
+    claims: claims.map(serializeClaim),
+    events: events.map((ev) => ({
+      id: ev.id,
+      title: ev.title,
+      startsAt: ev.startsAt.toISOString(),
+      status: ev.status,
+    })),
+  }
+}
+
+export async function createMyReimbursementClaim(params: {
+  actor: AuthUser
+  input: z.infer<typeof createReimbursementClaimSchema>
+}) {
+  await insertReimbursementClaim({
+    actor: params.actor,
+    input: params.input,
+    allowProcurement: false,
+  })
+  return getMemberReimbursementsPortal(params.actor)
+}
+
+export async function deleteMyReimbursementClaim(params: {
+  actor: AuthUser
+  claimId: string
+}) {
+  await withdrawReimbursementClaimRecord({
+    actor: params.actor,
+    claimId: params.claimId,
+    strictSelfOnly: true,
+  })
+  return getMemberReimbursementsPortal(params.actor)
+}
+
+export async function createReimbursementClaim(params: {
+  actor: AuthUser
+  input: z.infer<typeof createReimbursementClaimSchema>
+}) {
+  await insertReimbursementClaim({
+    actor: params.actor,
+    input: params.input,
+    allowProcurement: true,
+  })
+  return getFinanceWorkspace(params.actor)
+}
+
+export async function deleteOwnReimbursementClaim(params: {
+  actor: AuthUser
+  claimId: string
+}) {
+  await withdrawReimbursementClaimRecord({
+    actor: params.actor,
+    claimId: params.claimId,
+    strictSelfOnly: false,
+  })
   return getFinanceWorkspace(params.actor)
 }
 

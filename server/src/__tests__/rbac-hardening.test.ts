@@ -106,6 +106,7 @@ const testState = vi.hoisted(() => ({
   portalCheckins: [] as Array<Record<string, unknown>>,
   forms: [] as Array<Record<string, unknown>>,
   formSubmissions: [] as Array<Record<string, unknown>>,
+  reimbursementClaims: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -369,7 +370,69 @@ vi.mock("../lib/prisma.js", () => ({
         findMany: vi.fn(async () => []),
       },
       reimbursementClaim: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(
+          async (args?: {
+            where?: { claimantUserId?: string }
+            select?: { claimCode?: boolean }
+          }) => {
+            const targetUserId = args?.where?.claimantUserId
+            const matching = targetUserId
+              ? testState.reimbursementClaims.filter(
+                  (c) => c["claimantUserId"] === targetUserId,
+                )
+              : testState.reimbursementClaims
+            return matching
+          },
+        ),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          testState.reimbursementClaims.find((c) => c["id"] === where.id) ??
+          null,
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const ev = data["eventId"]
+            ? testState.portalEvents.find((e) => e["id"] === data["eventId"])
+            : null
+          const claimantUser = Array.from(testState.sessions.values()).find(
+            (u) => u.id === data["claimantUserId"],
+          )
+          const created = {
+            id: `claim-${testState.reimbursementClaims.length + 1}`,
+            claimCode: String(data["claimCode"]),
+            title: String(data["title"]),
+            category: String(data["category"]),
+            amountInr: Number(data["amountInr"]),
+            incurredAt: (data["incurredAt"] as Date) ?? new Date(),
+            upiOrPaymentHint:
+              (data["upiOrPaymentHint"] as string | null) ?? null,
+            receiptUrl: (data["receiptUrl"] as string | null) ?? null,
+            notes: (data["notes"] as string | null) ?? null,
+            status: String(data["status"] ?? "SUBMITTED"),
+            claimantUserId: String(data["claimantUserId"]),
+            claimant: {
+              id: String(data["claimantUserId"]),
+              name: claimantUser?.name ?? "Club Member",
+              email: claimantUser?.email ?? "member@adypu.edu.in",
+            },
+            eventId: (data["eventId"] as string | null) ?? null,
+            event: ev ? { id: String(ev["id"]), title: String(ev["title"]) } : null,
+            procurement: null,
+            reviewedBy: null,
+            reviewedAt: null,
+            reviewNote: null,
+            reimbursedAt: null,
+            paymentReference: null,
+            linkedLedgerTxId: null,
+            createdAt: new Date(),
+          }
+          testState.reimbursementClaims.unshift(created)
+          return created
+        }),
+        delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+          testState.reimbursementClaims = testState.reimbursementClaims.filter(
+            (c) => c["id"] !== where.id,
+          )
+          return { id: where.id }
+        }),
       },
       clubForm: {
         findMany: vi.fn(async () => testState.forms),
@@ -665,12 +728,17 @@ vi.mock("../lib/prisma.js", () => ({
             )
           },
         ),
-        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-          where.id === "evt-1"
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const portalHit = testState.portalEvents.find(
+            (e) => e["id"] === where.id,
+          )
+          if (portalHit) return portalHit
+          return where.id === "evt-1"
             ? {
                 id: "evt-1",
                 slug: "algonauts-hackathon",
                 title: "Algonauts Hackathon",
+                status: "READY",
                 leadUserId: null,
                 roster: [],
                 rooms: [
@@ -682,8 +750,8 @@ vi.mock("../lib/prisma.js", () => ({
                   },
                 ],
               }
-            : null,
-        ),
+            : null
+        }),
       },
       eventLogisticsItem: {
         findMany: vi.fn(async ({ where }: { where: { eventId: string } }) =>
@@ -891,6 +959,7 @@ describe("Workspace RBAC & Hardening", () => {
     testState.portalCheckins = []
     testState.forms = []
     testState.formSubmissions = []
+    testState.reimbursementClaims = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -2295,5 +2364,177 @@ describe("Workspace RBAC & Hardening", () => {
     const promotedForm = promoteOk.data?.["form"] as Record<string, unknown>
     expect(promotedForm["confirmedCount"]).toBe(2)
     expect(promotedForm["waitlistCount"]).toBe(0)
+  })
+
+  it("allows any MEMBER to submit, track, and withdraw their own reimbursements at /api/finance/my-claims while keeping club ledger and others' claims locked down", async () => {
+    const startsAt = new Date(Date.now() + 86_400_000)
+    const endsAt = new Date(Date.now() + 90_000_000)
+    testState.portalEvents = [
+      {
+        id: "evt-draft",
+        title: "Secret Budget Event",
+        status: "DRAFT",
+        startsAt,
+        endsAt,
+      },
+      {
+        id: "evt-public-1",
+        title: "Algonauts Orientation",
+        status: "READY",
+        startsAt,
+        endsAt,
+      },
+    ]
+
+    testState.reimbursementClaims = [
+      {
+        id: "claim-other-1",
+        claimCode: "REIMB-001",
+        title: "Other Volunteer Snacks",
+        category: "REFRESHMENTS",
+        amountInr: 450,
+        incurredAt: new Date(),
+        upiOrPaymentHint: "other@okaxis",
+        receiptUrl: null,
+        notes: null,
+        status: "SUBMITTED",
+        claimantUserId: "u-other-member",
+        claimant: {
+          id: "u-other-member",
+          name: "Other Member",
+          email: "other@adypu.edu.in",
+        },
+        eventId: "evt-public-1",
+        event: { id: "evt-public-1", title: "Algonauts Orientation" },
+        procurement: null,
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+        reimbursedAt: null,
+        paymentReference: null,
+        linkedLedgerTxId: null,
+        createdAt: new Date(),
+      },
+      {
+        id: "claim-approved-mine",
+        claimCode: "REIMB-002",
+        title: "Markers & HDMI Adapter",
+        category: "EVENT_SUPPLIES",
+        amountInr: 890,
+        incurredAt: new Date(),
+        upiOrPaymentHint: "me@okicici",
+        receiptUrl: null,
+        notes: null,
+        status: "APPROVED",
+        claimantUserId: "u-self-member",
+        claimant: {
+          id: "u-self-member",
+          name: "Self Member",
+          email: "self@adypu.edu.in",
+        },
+        eventId: "evt-public-1",
+        event: { id: "evt-public-1", title: "Algonauts Orientation" },
+        procurement: null,
+        reviewedBy: { id: "u-fin", name: "Treasurer" },
+        reviewedAt: new Date(),
+        reviewNote: "Approved for UPI payout",
+        reimbursedAt: null,
+        paymentReference: null,
+        linkedLedgerTxId: null,
+        createdAt: new Date(),
+      },
+    ]
+
+    testState.sessions.set(
+      "tok-self-member",
+      makeUser({
+        id: "u-self-member",
+        name: "Self Member",
+        email: "self@adypu.edu.in",
+        baseRole: BaseRole.MEMBER,
+        permissions: [],
+      }),
+    )
+
+    // 1. Club ledger & ops finance workspace stays 403 for plain MEMBER
+    const opsFinanceRes = await apiRequest("/api/finance", {
+      token: "tok-self-member",
+    })
+    expect(opsFinanceRes.status).toBe(403)
+
+    // 2. Self portal shows ONLY own claims and non-draft events
+    const myGet = await apiRequest("/api/finance/my-claims", {
+      token: "tok-self-member",
+    })
+    expect(myGet.status).toBe(200)
+    const initialClaims = myGet.data?.["claims"] as Array<Record<string, unknown>>
+    expect(initialClaims).toHaveLength(1)
+    expect(initialClaims[0]?.["id"]).toBe("claim-approved-mine")
+    const visibleEvents = myGet.data?.["events"] as Array<Record<string, unknown>>
+    expect(visibleEvents.map((e) => e["id"])).toEqual(["evt-public-1"])
+
+    // 3. Cannot tag a hidden DRAFT event ID
+    const draftBlocked = await apiRequest("/api/finance/my-claims", {
+      method: "POST",
+      token: "tok-self-member",
+      body: {
+        title: "Draft Test Item",
+        category: "EVENT_SUPPLIES",
+        amountInr: 120,
+        eventId: "evt-draft",
+      },
+    })
+    expect(draftBlocked.status).toBe(404)
+
+    // 4. Create new claim succeeds and sequences REIMB-003
+    const created = await apiRequest("/api/finance/my-claims", {
+      method: "POST",
+      token: "tok-self-member",
+      body: {
+        title: "Printed Workshop Handouts",
+        category: "PRINTING",
+        amountInr: 640,
+        upiOrPaymentHint: "self@okicici",
+        receiptUrl: "https://example.com/bill.pdf",
+        eventId: "evt-public-1",
+      },
+    })
+    expect(created.status).toBe(201)
+    const afterClaims = created.data?.["claims"] as Array<Record<string, unknown>>
+    expect(afterClaims).toHaveLength(2)
+    const createdClaim = afterClaims.find(
+      (c) => c["title"] === "Printed Workshop Handouts",
+    )
+    expect(createdClaim?.["claimCode"]).toBe("REIMB-003")
+
+    // 5. Cannot withdraw someone else's SUBMITTED claim (403) or own APPROVED claim (409)
+    const deleteOther = await apiRequest("/api/finance/my-claims/claim-other-1", {
+      method: "DELETE",
+      token: "tok-self-member",
+    })
+    expect(deleteOther.status).toBe(403)
+
+    const deleteApproved = await apiRequest(
+      "/api/finance/my-claims/claim-approved-mine",
+      {
+        method: "DELETE",
+        token: "tok-self-member",
+      },
+    )
+    expect(deleteApproved.status).toBe(409)
+
+    // 6. Can withdraw own SUBMITTED claim cleanly
+    const deleteOwn = await apiRequest(
+      `/api/finance/my-claims/${String(createdClaim?.["id"])}`,
+      {
+        method: "DELETE",
+        token: "tok-self-member",
+      },
+    )
+    expect(deleteOwn.status).toBe(200)
+    const remainingClaims = deleteOwn.data?.["claims"] as Array<
+      Record<string, unknown>
+    >
+    expect(remainingClaims.map((c) => c["id"])).toEqual(["claim-approved-mine"])
   })
 })

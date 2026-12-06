@@ -3897,6 +3897,59 @@ export interface FinanceWorkspaceResponse {
   }
 }
 
+export interface MemberReimbursementsPortalResponse {
+  summary: {
+    totalCount: number
+    submittedCount: number
+    submittedAmountInr: number
+    approvedCount: number
+    approvedAmountInr: number
+    reimbursedCount: number
+    reimbursedAmountInr: number
+    rejectedCount: number
+  }
+  claims: ReimbursementClaimRecord[]
+  events: Array<{
+    id: string
+    title: string
+    startsAt: string
+    status: EventStatus
+  }>
+}
+
+export async function getMyReimbursementsPortal(
+  signal?: AbortSignal,
+): Promise<MemberReimbursementsPortalResponse> {
+  return apiFetch<MemberReimbursementsPortalResponse>("/api/finance/my-claims", {
+    signal,
+  })
+}
+
+export async function createMyReimbursementClaim(input: {
+  title: string
+  category: FinanceCategory
+  amountInr: number
+  incurredAt?: string | null
+  upiOrPaymentHint?: string | null
+  receiptUrl?: string | null
+  notes?: string | null
+  eventId?: string | null
+}): Promise<MemberReimbursementsPortalResponse> {
+  return apiFetch<MemberReimbursementsPortalResponse>("/api/finance/my-claims", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function withdrawMyReimbursementClaim(
+  claimId: string,
+): Promise<MemberReimbursementsPortalResponse> {
+  return apiFetch<MemberReimbursementsPortalResponse>(
+    `/api/finance/my-claims/${claimId}`,
+    { method: "DELETE" },
+  )
+}
+
 export async function getFinanceWorkspace(
   signal?: AbortSignal,
 ): Promise<FinanceWorkspaceResponse> {

@@ -13,12 +13,15 @@ import {
   approveReimbursementClaim,
   createFinanceTransaction,
   createFinanceTransactionSchema,
+  createMyReimbursementClaim,
   createReimbursementClaim,
   createReimbursementClaimSchema,
   deleteFinanceTransaction,
+  deleteMyReimbursementClaim,
   deleteOwnReimbursementClaim,
   exportFinanceCsv,
   getFinanceWorkspace,
+  getMemberReimbursementsPortal,
   reimburseClaimAndRecordExpense,
   rejectReimbursementClaim,
   reviewClaimSchema,
@@ -27,6 +30,57 @@ import {
 export const financeRouter = Router()
 
 financeRouter.use(requireAuth)
+
+financeRouter.get(
+  "/my-claims",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.json(await getMemberReimbursementsPortal(req.authUser!))
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+financeRouter.post(
+  "/my-claims",
+  async (req: Request, res: Response, next: NextFunction) => {
+    const parsed = createReimbursementClaimSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ??
+          "Invalid reimbursement claim payload.",
+      })
+      return
+    }
+    try {
+      const data = await createMyReimbursementClaim({
+        actor: req.authUser!,
+        input: parsed.data,
+      })
+      res.status(201).json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+financeRouter.delete(
+  "/my-claims/:id",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const data = await deleteMyReimbursementClaim({
+        actor: req.authUser!,
+        claimId: getParam(req, "id"),
+      })
+      res.json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
 financeRouter.use(
   requireAnyPermission(
     WORKSPACE_PERMISSIONS.finance,

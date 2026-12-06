@@ -12,6 +12,15 @@ import {
   XCircle,
 } from "lucide-react"
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
+import {
+  SubmitReimbursementDialog,
+  type SubmitReimbursementInput,
+} from "@/components/reimbursement-claim-dialog"
+import {
+  FINANCE_CATEGORY_OPTIONS as CATEGORY_OPTIONS,
+  formatInr,
+  getClaimStatusBadgeVariant,
+} from "@/lib/finance-utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -70,24 +79,6 @@ import {
 } from "@/lib/api"
 
 type FinanceSubTab = "claims" | "ledger" | "events"
-
-const CATEGORY_OPTIONS: Array<{ value: FinanceCategory; label: string }> = [
-  { value: "SPONSORSHIP", label: "Sponsorship / Grant" },
-  { value: "COLLEGE_ALLOCATION", label: "College Allocation" },
-  { value: "REGISTRATION_FEE", label: "Registration Fee" },
-  { value: "EVENT_SUPPLIES", label: "Event Supplies" },
-  { value: "PRINTING", label: "Printing & Signage" },
-  { value: "MERCHANDISE", label: "Merchandise / Swag" },
-  { value: "PRIZES", label: "Contest Prizes" },
-  { value: "SOFTWARE_INFRA", label: "Software / Cloud" },
-  { value: "TRAVEL", label: "Travel & Logistics" },
-  { value: "REFRESHMENTS", label: "Refreshments" },
-  { value: "OTHER", label: "Other" },
-]
-
-function formatInr(amount: number): string {
-  return `₹${amount.toLocaleString("en-IN")}`
-}
 
 function ClaimPayoutDialog({
   claim,
@@ -240,15 +231,6 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
   const [isRefreshing, setIsRefreshing] = useState(false)
 
   const [claimDialogOpen, setClaimDialogOpen] = useState(false)
-  const [claimTitle, setClaimTitle] = useState("")
-  const [claimCategory, setClaimCategory] =
-    useState<FinanceCategory>("EVENT_SUPPLIES")
-  const [claimAmount, setClaimAmount] = useState("")
-  const [claimUpi, setClaimUpi] = useState("")
-  const [claimReceipt, setClaimReceipt] = useState("")
-  const [claimEventId, setClaimEventId] = useState("NONE")
-  const [claimProcId, setClaimProcId] = useState("NONE")
-  const [claimNotes, setClaimNotes] = useState("")
 
   const [txDialogOpen, setTxDialogOpen] = useState(false)
   const [txKind, setTxKind] = useState<FinanceEntryKind>("INCOME")
@@ -309,30 +291,22 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
     return () => controller.abort()
   }, [])
 
-  const handleSubmitClaim = async (e: FormEvent) => {
-    e.preventDefault()
+  const handleSubmitClaim = async (input: SubmitReimbursementInput) => {
     setBusyKey("claim-create")
     setBanner(null)
     try {
       const next = await createReimbursementClaim({
-        title: claimTitle.trim(),
-        category: claimCategory,
-        amountInr: Math.round(Number(claimAmount)),
-        upiOrPaymentHint: claimUpi.trim() || null,
-        receiptUrl: claimReceipt.trim() || null,
-        eventId: claimEventId === "NONE" ? null : claimEventId,
-        procurementId: claimProcId === "NONE" ? null : claimProcId,
-        notes: claimNotes.trim() || null,
+        title: input.title,
+        category: input.category,
+        amountInr: input.amountInr,
+        upiOrPaymentHint: input.upiOrPaymentHint,
+        receiptUrl: input.receiptUrl,
+        eventId: input.eventId,
+        procurementId: input.procurementId ?? null,
+        notes: input.notes,
       })
       setWorkspace(next)
       setClaimDialogOpen(false)
-      setClaimTitle("")
-      setClaimAmount("")
-      setClaimUpi("")
-      setClaimReceipt("")
-      setClaimEventId("NONE")
-      setClaimProcId("NONE")
-      setClaimNotes("")
       setBanner({
         type: "success",
         message: "Submitted reimbursement claim for review.",
@@ -343,6 +317,7 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
         message:
           err instanceof ApiError ? err.message : "Could not submit claim.",
       })
+      throw err
     } finally {
       setBusyKey(null)
     }
@@ -693,13 +668,7 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
                           </TableCell>
                           <TableCell>
                             <Badge
-                              variant={
-                                claim.status === "REIMBURSED"
-                                  ? "default"
-                                  : claim.status === "REJECTED"
-                                    ? "destructive"
-                                    : "outline"
-                              }
+                              variant={getClaimStatusBadgeVariant(claim.status)}
                               className="font-mono text-[10px]"
                             >
                               {claim.status}
@@ -957,174 +926,15 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
         </>
       )}
 
-      <Dialog open={claimDialogOpen} onOpenChange={setClaimDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Submit Reimbursement Claim</DialogTitle>
-            <DialogDescription>
-              Log out-of-pocket event expenses or approved vendor bills with your
-              UPI handle and receipt URL.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={(e) => void handleSubmitClaim(e)} className="space-y-3">
-            <AiAutofillBar
-              formKey="finance_claim"
-              getCurrentValues={() => ({
-                title: claimTitle,
-                category: claimCategory,
-                amountInr: claimAmount,
-                upiId: claimUpi,
-                receiptUrl: claimReceipt,
-                notes: claimNotes,
-              })}
-              onApply={(fields) => {
-                if (typeof fields.title === "string") setClaimTitle(fields.title)
-                if (typeof fields.category === "string")
-                  setClaimCategory(fields.category as FinanceCategory)
-                if (typeof fields.amountInr === "string")
-                  setClaimAmount(fields.amountInr)
-                if (typeof fields.upiId === "string") setClaimUpi(fields.upiId)
-                if (typeof fields.receiptUrl === "string")
-                  setClaimReceipt(fields.receiptUrl)
-                if (typeof fields.notes === "string") setClaimNotes(fields.notes)
-              }}
-              placeholder="Paste bill note (e.g. Printed 2 standees ₹1450 paid via ujjwal@okicici)..."
-            />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1 sm:col-span-2">
-                <Label htmlFor="rc-title" className="text-xs">
-                  Expense Title
-                </Label>
-                <Input
-                  id="rc-title"
-                  value={claimTitle}
-                  onChange={(e) => setClaimTitle(e.target.value)}
-                  placeholder="Printed standees for AlgoMania contest"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="rc-amount" className="text-xs">
-                  Amount (INR)
-                </Label>
-                <Input
-                  id="rc-amount"
-                  type="number"
-                  min={1}
-                  value={claimAmount}
-                  onChange={(e) => setClaimAmount(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs">Category</Label>
-                <Select
-                  value={claimCategory}
-                  onValueChange={(v) => setClaimCategory(v as FinanceCategory)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CATEGORY_OPTIONS.map((c) => (
-                      <SelectItem key={c.value} value={c.value}>
-                        {c.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs">Linked Event (Optional)</Label>
-                <Select value={claimEventId} onValueChange={setClaimEventId}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Club General</SelectItem>
-                    {(workspace?.options.events ?? []).map((ev) => (
-                      <SelectItem key={ev.id} value={ev.id}>
-                        {ev.title}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs">Linked Procurement (Optional)</Label>
-                <Select value={claimProcId} onValueChange={setClaimProcId}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Not linked</SelectItem>
-                    {(workspace?.options.procurements ?? []).map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.title} ({p.itemName})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="rc-upi" className="text-xs">
-                  UPI ID / Payout Hint
-                </Label>
-                <Input
-                  id="rc-upi"
-                  value={claimUpi}
-                  onChange={(e) => setClaimUpi(e.target.value)}
-                  placeholder="name@okaxis"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="rc-receipt" className="text-xs">
-                  Receipt Link (Drive / PDF URL)
-                </Label>
-                <Input
-                  id="rc-receipt"
-                  type="url"
-                  value={claimReceipt}
-                  onChange={(e) => setClaimReceipt(e.target.value)}
-                  placeholder="https://drive.google.com/..."
-                />
-              </div>
-
-              <div className="space-y-1 sm:col-span-2">
-                <Label htmlFor="rc-notes" className="text-xs">
-                  Notes
-                </Label>
-                <Input
-                  id="rc-notes"
-                  value={claimNotes}
-                  onChange={(e) => setClaimNotes(e.target.value)}
-                  placeholder="Optional breakdown"
-                />
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setClaimDialogOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busyKey === "claim-create"}>
-                {busyKey === "claim-create" ? "Submitting..." : "Submit Claim"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <SubmitReimbursementDialog
+        open={claimDialogOpen}
+        onOpenChange={setClaimDialogOpen}
+        events={workspace?.options.events ?? []}
+        procurements={workspace?.options.procurements ?? []}
+        showProcurementField
+        busy={busyKey === "claim-create"}
+        onSubmit={handleSubmitClaim}
+      />
 
       <Dialog open={txDialogOpen} onOpenChange={setTxDialogOpen}>
         <DialogContent className="sm:max-w-lg">
