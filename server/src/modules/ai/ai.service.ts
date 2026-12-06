@@ -171,6 +171,80 @@ function sanitizeSkillResourcesArray(
   return cleaned
 }
 
+function sanitizeSkipQuestionsArray(
+  raw: unknown,
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) return []
+  const cleaned: Array<Record<string, unknown>> = []
+  for (let i = 0; i < Math.min(raw.length, 8); i += 1) {
+    const item = raw[i]
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const prompt =
+      typeof rec["prompt"] === "string"
+        ? rec["prompt"].trim().slice(0, 1000)
+        : ""
+    const rawOpts = Array.isArray(rec["options"]) ? rec["options"] : []
+    const options = rawOpts
+      .filter((o): o is string => typeof o === "string")
+      .map((o) => o.trim().slice(0, 260))
+      .filter(Boolean)
+      .slice(0, 5)
+    if (!prompt || options.length < 2) continue
+    const rawIdx = Number(rec["correctIndex"] ?? 0)
+    const correctIndex =
+      Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < options.length
+        ? rawIdx
+        : 0
+    cleaned.push({
+      prompt,
+      options,
+      correctIndex,
+      explanation:
+        typeof rec["explanation"] === "string"
+          ? rec["explanation"].trim().slice(0, 500)
+          : "",
+    })
+  }
+  return cleaned
+}
+
+function sanitizeSkipChallengesArray(
+  raw: unknown,
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) return []
+  const cleaned: Array<Record<string, unknown>> = []
+  for (let i = 0; i < Math.min(raw.length, 5); i += 1) {
+    const item = raw[i]
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const title =
+      typeof rec["title"] === "string" ? rec["title"].trim().slice(0, 140) : ""
+    const externalId =
+      typeof rec["externalId"] === "string"
+        ? rec["externalId"].replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 40)
+        : ""
+    if (!title || !externalId) continue
+    let url = typeof rec["url"] === "string" ? rec["url"].trim().slice(0, 400) : ""
+    if (!/^https?:\/\//i.test(url)) {
+      const m = externalId.match(/^(\d+)([A-Z]\d*)$/)
+      url = m
+        ? `https://codeforces.com/problemset/problem/${m[1]}/${m[2]}`
+        : "https://codeforces.com/problemset"
+    }
+    cleaned.push({
+      title,
+      externalId,
+      url,
+      difficulty:
+        typeof rec["difficulty"] === "string"
+          ? rec["difficulty"].trim().slice(0, 40)
+          : "",
+    })
+  }
+  return cleaned
+}
+
 function sanitizeFieldValue(
   spec: AiBlueprintFieldSpec,
   raw: unknown,
@@ -218,6 +292,14 @@ function sanitizeFieldValue(
     }
     case "skill_resources": {
       const rows = sanitizeSkillResourcesArray(raw)
+      return rows.length > 0 ? rows : undefined
+    }
+    case "skip_questions": {
+      const rows = sanitizeSkipQuestionsArray(raw)
+      return rows.length > 0 ? rows : undefined
+    }
+    case "skip_challenges": {
+      const rows = sanitizeSkipChallengesArray(raw)
       return rows.length > 0 ? rows : undefined
     }
   }

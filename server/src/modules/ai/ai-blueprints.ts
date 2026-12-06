@@ -16,6 +16,7 @@ export const AI_AUTOFILL_FORM_KEYS = [
   "academy_contest",
   "academy_announce",
   "skill_node",
+  "skill_skip_test",
   "inventory_item",
   "inventory_checkout",
   "vendor",
@@ -51,6 +52,8 @@ export interface AiBlueprintFieldSpec {
     | "form_fields"
     | "skill_problems"
     | "skill_resources"
+    | "skip_questions"
+    | "skip_challenges"
   description: string
   enumValues?: readonly string[]
 }
@@ -858,6 +861,94 @@ export const AI_FORM_BLUEPRINTS: Record<AiFormKey, AiFormBlueprint> = {
           },
         ],
         problems,
+      }
+    },
+  },
+
+  skill_skip_test: {
+    label: "Academy Skill Topic Skip Test (MCQs + CF Challenge)",
+    instructions:
+      "Generate 3 challenging conceptual/complexity/output-prediction MCQs [{prompt, options: [4 strings], correctIndex (0-3), explanation}] and 1 alternate Codeforces challenge problem [{title, externalId (CF code like 1352C), url, difficulty}] not identical to the main checklist.",
+    fields: {
+      questions: {
+        type: "skip_questions",
+        description:
+          "Array of { prompt, options: string[4], correctIndex: 0..3, explanation }",
+      },
+      challenges: {
+        type: "skip_challenges",
+        description:
+          "Array of { title, externalId, url, difficulty } alternate Codeforces problems",
+      },
+    },
+    localFallback: ({ prompt, context }) => {
+      const topicTitle =
+        cleanStr(context["title"]) ||
+        firstHeadline(prompt, "Competitive Programming Topic", 64)
+      const lower = `${topicTitle} ${prompt}`.toLowerCase()
+
+      const cfMatch = prompt.match(/\b([1-9][0-9]{2,3}[A-Za-z][0-9]?)\b/)
+      const challengeCode = cfMatch?.[1]?.toUpperCase() ?? (
+        lower.includes("segment") || lower.includes("range")
+          ? "356A"
+          : lower.includes("dp")
+            ? "698A"
+            : lower.includes("graph")
+              ? "977E"
+              : "1133C"
+      )
+      const m = challengeCode.match(/^(\d+)([A-Z]\d*)$/)
+      const challengeUrl = m
+        ? `https://codeforces.com/problemset/problem/${m[1]}/${m[2]}`
+        : "https://codeforces.com/problemset"
+
+      return {
+        questions: [
+          {
+            prompt: `For ${topicTitle}, which asymptotic bound safely passes N <= 2e5 within a 1.0s Codeforces limit?`,
+            options: [
+              "O(N^2)",
+              "O(N log N) or O(N)",
+              "O(2^N)",
+              "O(N * sqrt(N) * log^2 N)",
+            ],
+            correctIndex: 1,
+            explanation:
+              "With ~10^8 ops/sec, N <= 2e5 requires O(N) or O(N log N) transitions with low constant factor.",
+          },
+          {
+            prompt: `Which bug most frequently causes Wrong Answer on corner cases in ${topicTitle}?`,
+            options: [
+              "Using 64-bit integers instead of 32-bit floats",
+              "32-bit int overflow, off-by-one boundary indices, or uninitialized sentinel values",
+              "Reading fast I/O with std::cin.tie(nullptr)",
+              "Declaring static global arrays cleanly",
+            ],
+            correctIndex: 1,
+            explanation:
+              "Overflow in intermediate sums/products and inclusive vs exclusive endpoints account for the majority of contest WAs.",
+          },
+          {
+            prompt: `Before submitting a solution for ${topicTitle}, what invariant should you stress-test first?`,
+            options: [
+              "Only N = 10^5 random tests",
+              "Minimum boundary cases (N=1, all equal, all zero, sorted/reverse) plus brute-force comparison on small N",
+              "Compiler flag changes",
+              "Removing edge weights",
+            ],
+            correctIndex: 1,
+            explanation:
+              "Small adversarial boundaries (N=1, duplicates, extrema) plus randomized stress against a trivial brute force catches subtle flaws immediately.",
+          },
+        ],
+        challenges: [
+          {
+            title: `${topicTitle} Verification Problem (${challengeCode})`,
+            externalId: challengeCode,
+            url: challengeUrl,
+            difficulty: "1300–1600",
+          },
+        ],
       }
     },
   },

@@ -375,6 +375,12 @@ enum SkillNodeProgressStatus {
   SKIPPED_BY_TEST
 }
 
+enum SkillSkipAttemptStatus {
+  ACTIVE
+  PASSED
+  FAILED
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -457,6 +463,7 @@ model User {
   skillNodesCreated         SkillNode[]                @relation("SkillNodeCreatedBy")
   skillNodeProgresses       MemberSkillNodeProgress[]
   skillProblemCompletions   MemberSkillProblemCompletion[]
+  skillSkipAttempts         SkillSkipAttempt[]
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -1453,10 +1460,13 @@ model SkillNode {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  outgoingEdges SkillEdge[]               @relation("SkillEdgeFrom")
-  incomingEdges SkillEdge[]               @relation("SkillEdgeTo")
-  problems      SkillNodeProblem[]
-  progresses    MemberSkillNodeProgress[]
+  outgoingEdges  SkillEdge[]                   @relation("SkillEdgeFrom")
+  incomingEdges  SkillEdge[]                   @relation("SkillEdgeTo")
+  problems       SkillNodeProblem[]
+  progresses     MemberSkillNodeProgress[]
+  skipQuestions  SkillSkipQuestion[]
+  skipChallenges SkillSkipChallengeProblem[]
+  skipAttempts   SkillSkipAttempt[]
 
   @@index([tier, posY])
 }
@@ -1518,4 +1528,60 @@ model MemberSkillProblemCompletion {
 
   @@unique([userId, problemId])
   @@index([userId])
+}
+
+model SkillSkipQuestion {
+  id           String    @id @default(cuid())
+  nodeId       String
+  node         SkillNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  prompt       String
+  options      Json
+  correctIndex Int
+  explanation  String?
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+
+  @@index([nodeId, sortOrder])
+}
+
+model SkillSkipChallengeProblem {
+  id         String             @id @default(cuid())
+  nodeId     String
+  node       SkillNode          @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  title      String
+  externalId String
+  url        String
+  difficulty String?
+  createdAt  DateTime           @default(now())
+  attempts   SkillSkipAttempt[]
+
+  @@index([nodeId])
+}
+
+model SkillSkipAttempt {
+  id                  String                     @id @default(cuid())
+  userId              String
+  user                User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nodeId              String
+  node                SkillNode                  @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  status              SkillSkipAttemptStatus     @default(ACTIVE)
+  challengeProblemId  String?
+  challengeProblem    SkillSkipChallengeProblem? @relation(fields: [challengeProblemId], references: [id], onDelete: SetNull)
+  challengeExternalId String?
+  challengeTitle      String?
+  challengeUrl        String?
+  questionOrderIds    Json                       @default("[]")
+  mcqAnswers          Json?
+  mcqScore            Int?
+  mcqTotal            Int?
+  cfVerified          Boolean                    @default(false)
+  durationMinutes     Int                        @default(35)
+  startedAt           DateTime                   @default(now())
+  expiresAt           DateTime
+  submittedAt         DateTime?
+  cooldownUntil       DateTime?
+  failureReason       String?
+
+  @@index([userId, nodeId, startedAt])
+  @@index([nodeId, status])
 }

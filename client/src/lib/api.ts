@@ -4255,6 +4255,7 @@ export type AiFormKey =
   | "academy_contest"
   | "academy_announce"
   | "skill_node"
+  | "skill_skip_test"
   | "inventory_item"
   | "inventory_checkout"
   | "vendor"
@@ -4546,6 +4547,19 @@ export interface SkillTreeNodeRecord {
   completedAt: string | null
   skippedAt: string | null
   problems: SkillTreeProblemRecord[]
+  skipTest?: {
+    questionCount: number
+    challengeCount: number
+    available: boolean
+    durationMinutes: number
+    activeAttempt: {
+      id: string
+      startedAt: string
+      expiresAt: string
+    } | null
+    cooldownUntil: string | null
+    lastAttemptStatus: "ACTIVE" | "PASSED" | "FAILED" | null
+  }
 }
 
 export interface SkillTreeEdgeRecord {
@@ -4716,6 +4730,175 @@ export async function resetSkillTreeToDefaults(
     {
       method: "POST",
       body: JSON.stringify({ mode }),
+    },
+  )
+}
+
+export interface SkipTestEditorQuestion {
+  id?: string
+  prompt: string
+  options: string[]
+  correctIndex: number
+  explanation?: string
+}
+
+export interface SkipTestEditorChallenge {
+  id?: string
+  title: string
+  externalId: string
+  url?: string
+  difficulty?: string
+}
+
+export interface SkipTestEditorConfigResponse {
+  node: { id: string; title: string; slug: string }
+  questions: SkipTestEditorQuestion[]
+  challenges: SkipTestEditorChallenge[]
+}
+
+export interface MemberSkipTestStateResponse {
+  node: {
+    id: string
+    title: string
+    category: string
+    summary: string | null
+  }
+  durationMinutes: number
+  cfHandle: string | null
+  questionPoolCount: number
+  challengePoolCount: number
+  available: boolean
+  cooldownUntil: string | null
+  activeAttempt: {
+    id: string
+    startedAt: string
+    expiresAt: string
+    durationMinutes: number
+    challenge: {
+      externalId: string
+      title: string
+      url: string
+    }
+    questions: Array<{
+      id: string
+      prompt: string
+      options: string[]
+    }>
+    requiredMcqScore: number
+  } | null
+  lastAttempt: {
+    id: string
+    status: "ACTIVE" | "PASSED" | "FAILED"
+    mcqScore: number
+    mcqTotal: number
+    cfVerified: boolean
+    failureReason: string | null
+    submittedAt: string | null
+    cooldownUntil: string | null
+  } | null
+}
+
+export interface CheckSkipTestCfResponse {
+  cfVerified: boolean
+  olderSolveDetected: boolean
+  challengeExternalId: string
+  startedAtSec: number
+  latestSubmissionSec: number | null
+  message: string
+}
+
+export interface SubmitSkipTestResponse {
+  passed: boolean
+  attempt: {
+    id: string
+    status: "ACTIVE" | "PASSED" | "FAILED"
+    mcqScore: number
+    mcqTotal: number
+    requiredMcqScore: number
+    cfVerified: boolean
+    failureReason: string | null
+    submittedAt: string
+    cooldownUntil: string | null
+  }
+  review: Array<{
+    questionId: string
+    prompt: string
+    options: string[]
+    selectedIndex: number | null
+    correctIndex: number
+    isCorrect: boolean
+    explanation: string
+  }>
+  tree: AcademySkillTreeResponse
+}
+
+export async function getSkipTestConfig(
+  nodeId: string,
+  signal?: AbortSignal,
+): Promise<SkipTestEditorConfigResponse> {
+  return apiFetch<SkipTestEditorConfigResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}/skip-config`,
+    { signal },
+  )
+}
+
+export async function saveSkipTestConfig(
+  nodeId: string,
+  input: {
+    questions: SkipTestEditorQuestion[]
+    challenges: SkipTestEditorChallenge[]
+  },
+): Promise<SkipTestEditorConfigResponse> {
+  return apiFetch<SkipTestEditorConfigResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}/skip-config`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function getMemberSkipTestState(
+  nodeId: string,
+  signal?: AbortSignal,
+): Promise<MemberSkipTestStateResponse> {
+  return apiFetch<MemberSkipTestStateResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}/skip-test`,
+    { signal },
+  )
+}
+
+export async function startMemberSkipTest(
+  nodeId: string,
+): Promise<MemberSkipTestStateResponse> {
+  return apiFetch<MemberSkipTestStateResponse>(
+    `/api/academy/skill-tree/nodes/${nodeId}/skip-test/start`,
+    {
+      method: "POST",
+    },
+  )
+}
+
+export async function checkSkipTestCodeforces(
+  attemptId: string,
+): Promise<CheckSkipTestCfResponse> {
+  return apiFetch<CheckSkipTestCfResponse>(
+    `/api/academy/skill-tree/skip-attempts/${attemptId}/check-cf`,
+    {
+      method: "POST",
+    },
+  )
+}
+
+export async function submitMemberSkipTest(
+  attemptId: string,
+  answers: Array<{ questionId: string; selectedIndex: number }>,
+): Promise<SubmitSkipTestResponse> {
+  return apiFetch<SubmitSkipTestResponse>(
+    `/api/academy/skill-tree/skip-attempts/${attemptId}/submit`,
+    {
+      method: "POST",
+      body: JSON.stringify({ answers }),
     },
   )
 }

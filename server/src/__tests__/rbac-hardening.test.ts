@@ -7,6 +7,7 @@ import {
   FormSubmissionStatus,
   SkillNodeProgressStatus,
   SkillProblemPlatform,
+  SkillSkipAttemptStatus,
 } from "../generated/prisma/client.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
@@ -115,7 +116,11 @@ const testState = vi.hoisted(() => ({
   skillEdges: [] as Array<Record<string, unknown>>,
   skillNodeProgresses: [] as Array<Record<string, unknown>>,
   skillProblemCompletions: [] as Array<Record<string, unknown>>,
+  skillSkipQuestions: [] as Array<Record<string, unknown>>,
+  skillSkipChallenges: [] as Array<Record<string, unknown>>,
+  skillSkipAttempts: [] as Array<Record<string, unknown>>,
   cfSolvedCodes: new Set<string>(),
+  cfLatestAcceptedAtSecByCode: new Map<string, number>(),
   lcSolvedSlugs: new Set<string>(),
 }))
 
@@ -230,7 +235,7 @@ vi.mock("../modules/academy/codeforces-client.js", async (importOriginal) => {
     ...actual,
     fetchCodeforcesAcceptedSubmissions: vi.fn(async () => ({
       solvedCodes: new Set(testState.cfSolvedCodes),
-      latestAcceptedAtSecByCode: new Map<string, number>(),
+      latestAcceptedAtSecByCode: new Map(testState.cfLatestAcceptedAtSecByCode),
     })),
   }
 })
@@ -1431,6 +1436,193 @@ vi.mock("../lib/prisma.js", () => ({
           },
         ),
       },
+      skillSkipQuestion: {
+        count: vi.fn(async () => testState.skillSkipQuestions.length),
+        findMany: vi.fn(
+          async (args?: {
+            where?: { nodeId?: string; id?: { in?: string[] } }
+          }) =>
+            testState.skillSkipQuestions
+              .filter((q) => {
+                const w = args?.where
+                if (!w) return true
+                if (w.nodeId && q["nodeId"] !== w.nodeId) return false
+                if (w.id?.in && !w.id.in.includes(String(q["id"]))) return false
+                return true
+              })
+              .sort(
+                (a, b) => Number(a["sortOrder"] ?? 0) - Number(b["sortOrder"] ?? 0),
+              ),
+        ),
+        createMany: vi.fn(
+          async ({
+            data,
+          }: {
+            data: Array<Record<string, unknown>>
+          }) => {
+            for (const row of data) {
+              testState.skillSkipQuestions.push({
+                id: `skq-${testState.skillSkipQuestions.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+                nodeId: String(row["nodeId"]),
+                prompt: String(row["prompt"]),
+                options: row["options"] ?? [],
+                correctIndex: Number(row["correctIndex"] ?? 0),
+                explanation: (row["explanation"] as string | null) ?? null,
+                sortOrder: Number(row["sortOrder"] ?? 0),
+                createdAt: new Date(),
+              })
+            }
+            return { count: data.length }
+          },
+        ),
+        deleteMany: vi.fn(
+          async (args?: { where?: { nodeId?: string } }) => {
+            const nodeId = args?.where?.nodeId
+            testState.skillSkipQuestions = nodeId
+              ? testState.skillSkipQuestions.filter(
+                  (q) => q["nodeId"] !== nodeId,
+                )
+              : []
+            return { count: 1 }
+          },
+        ),
+      },
+      skillSkipChallengeProblem: {
+        count: vi.fn(async () => testState.skillSkipChallenges.length),
+        findMany: vi.fn(
+          async (args?: { where?: { nodeId?: string } }) =>
+            testState.skillSkipChallenges.filter(
+              (c) => !args?.where?.nodeId || c["nodeId"] === args.where.nodeId,
+            ),
+        ),
+        createMany: vi.fn(
+          async ({
+            data,
+          }: {
+            data: Array<Record<string, unknown>>
+          }) => {
+            for (const row of data) {
+              testState.skillSkipChallenges.push({
+                id: `skch-${testState.skillSkipChallenges.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+                nodeId: String(row["nodeId"]),
+                title: String(row["title"]),
+                externalId: String(row["externalId"]),
+                url: String(row["url"]),
+                difficulty: (row["difficulty"] as string | null) ?? null,
+                createdAt: new Date(),
+              })
+            }
+            return { count: data.length }
+          },
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `skch-${testState.skillSkipChallenges.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+            nodeId: String(data["nodeId"]),
+            title: String(data["title"]),
+            externalId: String(data["externalId"]),
+            url: String(data["url"]),
+            difficulty: (data["difficulty"] as string | null) ?? null,
+            createdAt: new Date(),
+          }
+          testState.skillSkipChallenges.push(created)
+          return created
+        }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.skillSkipChallenges.findIndex(
+              (c) => c["id"] === where.id,
+            )
+            if (idx < 0) return null
+            testState.skillSkipChallenges[idx] = {
+              ...testState.skillSkipChallenges[idx],
+              ...data,
+            }
+            return testState.skillSkipChallenges[idx]
+          },
+        ),
+        deleteMany: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { nodeId: string; id?: { notIn?: string[] } }
+          }) => {
+            const keep = where.id?.notIn ? new Set(where.id.notIn) : null
+            testState.skillSkipChallenges =
+              testState.skillSkipChallenges.filter(
+                (c) =>
+                  c["nodeId"] !== where.nodeId ||
+                  Boolean(keep && keep.has(String(c["id"]))),
+              )
+            return { count: 1 }
+          },
+        ),
+      },
+      skillSkipAttempt: {
+        findMany: vi.fn(
+          async (args?: {
+            where?: { userId?: string; nodeId?: string; status?: string }
+          }) =>
+            testState.skillSkipAttempts
+              .filter((a) => {
+                const w = args?.where
+                if (!w) return true
+                if (w.userId && a["userId"] !== w.userId) return false
+                if (w.nodeId && a["nodeId"] !== w.nodeId) return false
+                if (w.status && a["status"] !== w.status) return false
+                return true
+              })
+              .sort(
+                (a, b) =>
+                  (b["startedAt"] as Date).getTime() -
+                  (a["startedAt"] as Date).getTime(),
+              ),
+        ),
+        findUnique: vi.fn(
+          async ({ where }: { where: { id: string } }) =>
+            testState.skillSkipAttempts.find((a) => a["id"] === where.id) ??
+            null,
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = {
+            id: `skatt-${testState.skillSkipAttempts.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+            mcqAnswers: null,
+            mcqScore: null,
+            cfVerified: false,
+            submittedAt: null,
+            cooldownUntil: null,
+            failureReason: null,
+            ...data,
+          }
+          testState.skillSkipAttempts.push(created)
+          return created
+        }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.skillSkipAttempts.findIndex(
+              (a) => a["id"] === where.id,
+            )
+            if (idx < 0) return null
+            testState.skillSkipAttempts[idx] = {
+              ...testState.skillSkipAttempts[idx],
+              ...data,
+            }
+            return testState.skillSkipAttempts[idx]
+          },
+        ),
+      },
       auditLog: {
         create: vi.fn(async () => ({ id: "audit-1" })),
       },
@@ -1534,7 +1726,11 @@ describe("Workspace RBAC & Hardening", () => {
     testState.skillEdges = []
     testState.skillNodeProgresses = []
     testState.skillProblemCompletions = []
+    testState.skillSkipQuestions = []
+    testState.skillSkipChallenges = []
+    testState.skillSkipAttempts = []
     testState.cfSolvedCodes = new Set()
+    testState.cfLatestAcceptedAtSecByCode = new Map()
     testState.lcSolvedSlugs = new Set()
     testState.aiSetting = null
     testState.mailSetting = null
@@ -3829,5 +4025,297 @@ describe("Workspace RBAC & Hardening", () => {
     expect(Array.isArray(aiFields["problems"])).toBe(true)
     const aiProbs = aiFields["problems"] as Array<Record<string, unknown>>
     expect(aiProbs.some((p) => p["externalId"] === "1352A")).toBe(true)
+  })
+
+  it("enforces hybrid skip-topic test authoring RBAC, post-start CF verification, 24h cooldowns, and DAG unlock on pass", async () => {
+    const noCfMember = makeUser({
+      id: "skip-no-cf",
+      email: "nocf@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: null,
+    })
+    const testerA = makeUser({
+      id: "skip-tester-a",
+      email: "testera@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: "tester_a_cf",
+    })
+    const testerB = makeUser({
+      id: "skip-tester-b",
+      email: "testerb@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: "tester_b_cf",
+    })
+    const lead = makeUser({
+      id: "skip-lead",
+      email: "skiplead@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+      permissions: ["academy:manage_curriculum"],
+    })
+    testState.sessions.set("tok-skip-nocf", noCfMember)
+    testState.sessions.set("tok-skip-a", testerA)
+    testState.sessions.set("tok-skip-b", testerB)
+    testState.sessions.set("tok-skip-lead", lead)
+
+    testState.skillNodes.push(
+      {
+        id: "sk-node-root",
+        slug: "custom-prefix",
+        title: "Prefix & Arrays",
+        category: "Foundations",
+        summary: "Prefix basics",
+        guideMarkdown: "Notes",
+        tier: 1,
+        posX: 40,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "sk-node-child",
+        slug: "custom-dp",
+        title: "Dynamic Programming",
+        category: "Dynamic Programming",
+        summary: "Requires Prefix & Arrays",
+        guideMarkdown: "Notes",
+        tier: 2,
+        posX: 340,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    )
+    testState.skillEdges.push({
+      id: "sk-edge-1",
+      fromNodeId: "sk-node-root",
+      toNodeId: "sk-node-child",
+      createdAt: new Date(),
+    })
+
+    // 1. Plain member blocked from authoring endpoints; lead saves MCQs + CF challenge
+    const memberEditBlock = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-config",
+      {
+        method: "PUT",
+        token: "tok-skip-a",
+        body: { questions: [], challenges: [] },
+      },
+    )
+    expect(memberEditBlock.status).toBe(403)
+
+    const saveConfig = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-config",
+      {
+        method: "PUT",
+        token: "tok-skip-lead",
+        body: {
+          questions: [
+            {
+              prompt: "Complexity of range sum query with prefix array?",
+              options: ["O(N)", "O(1)", "O(log N)", "O(N^2)"],
+              correctIndex: 1,
+              explanation: "pref[r] - pref[l-1] is O(1).",
+            },
+            {
+              prompt: "Space required for 1D prefix array of length N?",
+              options: ["O(1)", "O(log N)", "O(N)", "O(N^2)"],
+              correctIndex: 2,
+              explanation: "Linear prefix buffer of size N+1.",
+            },
+          ],
+          challenges: [
+            {
+              title: "Kuriyama Mirai's Stones",
+              externalId: "433b",
+              difficulty: "1200",
+            },
+          ],
+        },
+      },
+    )
+    expect(saveConfig.status).toBe(200)
+    const savedChallenges = saveConfig.data?.["challenges"] as Array<
+      Record<string, unknown>
+    >
+    expect(savedChallenges[0]?.["externalId"]).toBe("433B")
+    expect(savedChallenges[0]?.["url"]).toBe(
+      "https://codeforces.com/problemset/problem/433/B",
+    )
+
+    // 2. AI Autofill drafts skip-test MCQs & CF challenge
+    const aiSkipRes = await apiRequest("/api/ai/autofill", {
+      method: "POST",
+      token: "tok-skip-lead",
+      body: {
+        formKey: "skill_skip_test",
+        prompt: "Binary search topic with CF 1352C",
+        context: { title: "Binary Search" },
+        preferLocalOnly: true,
+      },
+    })
+    expect(aiSkipRes.status).toBe(200)
+    const aiSkipFields = aiSkipRes.data?.["fields"] as Record<string, unknown>
+    expect(Array.isArray(aiSkipFields["questions"])).toBe(true)
+    const aiChs = aiSkipFields["challenges"] as Array<Record<string, unknown>>
+    expect(aiChs[0]?.["externalId"]).toBe("1352C")
+
+    // 3. Guards: missing CF handle -> 400; LOCKED node -> 409
+    const noCfStart = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-test/start",
+      { method: "POST", token: "tok-skip-nocf" },
+    )
+    expect(noCfStart.status).toBe(400)
+
+    const lockedStart = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-child/skip-test/start",
+      { method: "POST", token: "tok-skip-a" },
+    )
+    expect(lockedStart.status).toBe(409)
+
+    // 4. Tester A starts attempt; correctIndex must NOT be leaked in payload
+    const startA = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-test/start",
+      { method: "POST", token: "tok-skip-a" },
+    )
+    expect(startA.status).toBe(201)
+    const activeA = startA.data?.["activeAttempt"] as Record<string, unknown>
+    expect(activeA).toBeTruthy()
+    const attemptAId = String(activeA["id"])
+    const startedSecA = Math.floor(
+      new Date(String(activeA["startedAt"])).getTime() / 1000,
+    )
+    const questionsA = activeA["questions"] as Array<Record<string, unknown>>
+    expect(questionsA).toHaveLength(2)
+    expect(questionsA[0]?.["correctIndex"]).toBeUndefined()
+    expect(questionsA[0]?.["explanation"]).toBeUndefined()
+
+    // 5. Old CF AC (solved BEFORE startedAt) fails check-cf and triggers 24h cooldown on submit
+    testState.cfSolvedCodes = new Set(["433B"])
+    testState.cfLatestAcceptedAtSecByCode = new Map([
+      ["433B", startedSecA - 300],
+    ])
+
+    const probeOld = await apiRequest(
+      `/api/academy/skill-tree/skip-attempts/${attemptAId}/check-cf`,
+      { method: "POST", token: "tok-skip-a" },
+    )
+    expect(probeOld.status).toBe(200)
+    expect(probeOld.data?.["cfVerified"]).toBe(false)
+    expect(probeOld.data?.["olderSolveDetected"]).toBe(true)
+
+    const qByPromptA = new Map(
+      questionsA.map((q) => [String(q["prompt"]), String(q["id"])]),
+    )
+    const submitFailA = await apiRequest(
+      `/api/academy/skill-tree/skip-attempts/${attemptAId}/submit`,
+      {
+        method: "POST",
+        token: "tok-skip-a",
+        body: {
+          answers: [
+            {
+              questionId: qByPromptA.get(
+                "Complexity of range sum query with prefix array?",
+              ),
+              selectedIndex: 1,
+            },
+            {
+              questionId: qByPromptA.get(
+                "Space required for 1D prefix array of length N?",
+              ),
+              selectedIndex: 2,
+            },
+          ],
+        },
+      },
+    )
+    expect(submitFailA.status).toBe(200)
+    expect(submitFailA.data?.["passed"]).toBe(false)
+    const attARes = submitFailA.data?.["attempt"] as Record<string, unknown>
+    expect(attARes["status"]).toBe(SkillSkipAttemptStatus.FAILED)
+    expect(attARes["cfVerified"]).toBe(false)
+    expect(attARes["cooldownUntil"]).toBeTruthy()
+
+    // Retry blocked with 429 during 24h cooldown
+    const cooldownBlock = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-test/start",
+      { method: "POST", token: "tok-skip-a" },
+    )
+    expect(cooldownBlock.status).toBe(429)
+
+    // 6. Tester B solves MCQs AND lands a fresh CF AC AFTER startedAt -> SKIPPED_BY_TEST unlocks child!
+    const startB = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-test/start",
+      { method: "POST", token: "tok-skip-b" },
+    )
+    expect(startB.status).toBe(201)
+    const activeB = startB.data?.["activeAttempt"] as Record<string, unknown>
+    const attemptBId = String(activeB["id"])
+    const startedSecB = Math.floor(
+      new Date(String(activeB["startedAt"])).getTime() / 1000,
+    )
+    const questionsB = activeB["questions"] as Array<Record<string, unknown>>
+    const qByPromptB = new Map(
+      questionsB.map((q) => [String(q["prompt"]), String(q["id"])]),
+    )
+
+    testState.cfLatestAcceptedAtSecByCode = new Map([
+      ["433B", startedSecB + 30],
+    ])
+
+    const probeFresh = await apiRequest(
+      `/api/academy/skill-tree/skip-attempts/${attemptBId}/check-cf`,
+      { method: "POST", token: "tok-skip-b" },
+    )
+    expect(probeFresh.status).toBe(200)
+    expect(probeFresh.data?.["cfVerified"]).toBe(true)
+
+    const submitPassB = await apiRequest(
+      `/api/academy/skill-tree/skip-attempts/${attemptBId}/submit`,
+      {
+        method: "POST",
+        token: "tok-skip-b",
+        body: {
+          answers: [
+            {
+              questionId: qByPromptB.get(
+                "Complexity of range sum query with prefix array?",
+              ),
+              selectedIndex: 1,
+            },
+            {
+              questionId: qByPromptB.get(
+                "Space required for 1D prefix array of length N?",
+              ),
+              selectedIndex: 2,
+            },
+          ],
+        },
+      },
+    )
+    expect(submitPassB.status).toBe(200)
+    expect(submitPassB.data?.["passed"]).toBe(true)
+    const treeB = submitPassB.data?.["tree"] as {
+      nodes: Array<Record<string, unknown>>
+    }
+    const rootAfterPass = treeB.nodes.find((n) => n["id"] === "sk-node-root")
+    const childAfterPass = treeB.nodes.find((n) => n["id"] === "sk-node-child")
+    expect(rootAfterPass?.["status"]).toBe(
+      SkillNodeProgressStatus.SKIPPED_BY_TEST,
+    )
+    expect(childAfterPass?.["status"]).toBe(SkillNodeProgressStatus.UNLOCKED)
+
+    // Cannot retake skip test after bypassing
+    const retakeBlocked = await apiRequest(
+      "/api/academy/skill-tree/nodes/sk-node-root/skip-test/start",
+      { method: "POST", token: "tok-skip-b" },
+    )
+    expect(retakeBlocked.status).toBe(400)
   })
 })
