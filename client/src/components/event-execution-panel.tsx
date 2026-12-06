@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertCircle,
   AlertTriangle,
+  Award,
   CheckCircle2,
   Clock,
   Download,
@@ -28,6 +29,7 @@ import {
   EventPassQrDialog,
   EventQrScannerDialog,
 } from "@/components/event-qr-dialogs"
+import { IssueCertificatesDialog } from "@/components/issue-certificates-dialog"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -128,6 +130,7 @@ export function EventExecutionPanel({
     return new URLSearchParams(window.location.search).get("scan")?.trim() || null
   })
   const [scannerOpen, setScannerOpen] = useState(() => Boolean(initialScanCode))
+  const [certDialogOpen, setCertDialogOpen] = useState(false)
   const [qrPassTarget, setQrPassTarget] = useState<EventCheckinRecord | null>(
     null,
   )
@@ -612,6 +615,16 @@ export function EventExecutionPanel({
                 >
                   <Plus className="size-3.5" />
                   Walk-In / Check In
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs"
+                  onClick={() => setCertDialogOpen(true)}
+                >
+                  <Award className="size-3.5" />
+                  Issue Certificates
                 </Button>
               </>
             )}
@@ -1289,6 +1302,16 @@ export function EventExecutionPanel({
         initialCode={initialScanCode}
         onCheckedIn={(next, msg) => applyWorkspace(next, msg, true)}
       />
+
+      {certDialogOpen && (
+        <IssueCertificatesDialog
+          mode="event"
+          targetId={event.id}
+          targetTitle={event.title}
+          open={certDialogOpen}
+          onOpenChange={setCertDialogOpen}
+        />
+      )}
     </div>
   )
 }

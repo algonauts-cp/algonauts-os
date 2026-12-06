@@ -179,6 +179,9 @@ export interface ResolvedMailRecipient {
   email: string
   name: string | null
   passCode: string | null
+  linkUrl?: string | null
+  subjectOverride?: string
+  bodyMarkdownOverride?: string
 }
 
 const EMAIL_VALIDATOR = z.string().trim().email().max(160)
@@ -930,17 +933,18 @@ async function sendBatchWithLogging(params: {
     const chunk = params.recipients.slice(i, i + CHUNK_SIZE)
     const outcomes = await Promise.allSettled(
       chunk.map(async (recipient) => {
+        const resolvedLinkUrl = recipient.linkUrl ?? params.linkUrl
         const rendered = renderClubEmail({
-          subjectTemplate: params.subjectTemplate,
-          bodyMarkdown: params.bodyMarkdown,
+          subjectTemplate: recipient.subjectOverride ?? params.subjectTemplate,
+          bodyMarkdown: recipient.bodyMarkdownOverride ?? params.bodyMarkdown,
           variables: {
             name: recipient.name,
             email: recipient.email,
             event: params.eventTitle,
             passCode: recipient.passCode,
-            linkUrl: params.linkUrl,
+            linkUrl: resolvedLinkUrl,
           },
-          linkUrl: params.linkUrl,
+          linkUrl: resolvedLinkUrl,
           passCodeBadge: recipient.passCode,
           eventSummaryLine: params.eventSummaryLine,
         })
@@ -1259,5 +1263,46 @@ export async function sendAutomatedPassConfirmation(params: {
   } catch (err) {
     // Registration must stay atomic even if an external mail API fails temporarily.
     console.warn("[club-mailer] automated pass confirmation skipped:", err)
+  }
+}
+
+/** Sends certificate verification emails non-blockingly when organizers enable notification on issue. */
+export async function sendCertificateIssuedEmails(params: {
+  actorUserId: string
+  eventId: string | null
+  citationTitle: string
+  recipients: Array<{
+    email: string
+    name: string
+    certCode: string
+    roleTitle: string
+    verifyUrl: string
+  }>
+}): Promise<void> {
+  if (params.recipients.length === 0) {
+    return
+  }
+
+  try {
+    await sendBatchWithLogging({
+      kind: MailDispatchKind.TRANSACTIONAL,
+      actorUserId: params.actorUserId,
+      eventId: params.eventId,
+      eventTitle: params.citationTitle,
+      formId: null,
+      audienceSummary: `Certificate delivery (${params.recipients.length} recipient${params.recipients.length === 1 ? "" : "s"})`,
+      recipients: params.recipients.map((r) => ({
+        email: r.email.trim().toLowerCase(),
+        name: r.name,
+        passCode: null,
+        linkUrl: r.verifyUrl,
+        subjectOverride: `Certificate Issued: ${params.citationTitle} (${r.certCode})`,
+        bodyMarkdownOverride: `Hi {{name}},\n\nCongratulations! Your Algonauts Programming Club certificate for **${params.citationTitle}** (${r.roleTitle}) has been issued.\n\nCertificate Code: **${r.certCode}**\n\nOpen the verification link below anytime to view, print, or save a PDF copy.`,
+      })),
+      subjectTemplate: `Certificate Issued: ${params.citationTitle}`,
+      bodyMarkdown: `Hi {{name}},\n\nYour certificate for **${params.citationTitle}** is ready.`,
+    })
+  } catch (err) {
+    console.warn("[club-mailer] certificate email dispatch skipped:", err)
   }
 }

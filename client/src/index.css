@@ -142,3 +142,18 @@
     @apply font-sans;
   }
 }
+
+@media print {
+  .print-hidden {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
+  .certificate-print-sheet {
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

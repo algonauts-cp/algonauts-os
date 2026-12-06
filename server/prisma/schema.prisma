@@ -353,6 +353,13 @@ enum EventLogisticsStatus {
   DEPLOYED
 }
 
+enum CertificateKind {
+  PARTICIPATION
+  MERIT_WINNER
+  ORGANIZER_ROLE
+  SKILL_TRACK
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String
@@ -430,6 +437,8 @@ model User {
   reviewedReimbursements    ReimbursementClaim[]       @relation("ReimbursementReviewedBy")
   assignedEventLogistics    EventLogisticsItem[]       @relation("EventLogisticsAssignee")
   createdEventLogistics     EventLogisticsItem[]       @relation("EventLogisticsCreatedBy")
+  certificatesReceived      Certificate[]              @relation("CertificateRecipient")
+  certificatesIssued        Certificate[]              @relation("CertificateIssuedBy")
 
   @@index([isActive, name])
   @@index([graduationYear])
@@ -720,6 +729,7 @@ model AcademyContest {
   updatedAt         DateTime        @updatedAt
 
   participations ContestParticipation[]
+  certificates   Certificate[]
 
   @@index([startsAt, status])
 }
@@ -891,6 +901,7 @@ model Event {
   mailDispatches      MailDispatchLog[]
   financeTransactions FinanceTransaction[]
   reimbursements      ReimbursementClaim[]
+  certificates        Certificate[]
 
   @@index([status, startsAt])
   @@index([leadUserId])
@@ -1373,4 +1384,35 @@ model ReimbursementClaim {
   @@index([status, createdAt])
   @@index([claimantUserId, status])
   @@index([eventId])
+}
+
+model Certificate {
+  id             String          @id @default(cuid())
+  certCode       String          @unique
+  kind           CertificateKind @default(PARTICIPATION)
+  recipientName  String
+  recipientEmail String
+  userId         String?
+  user           User?           @relation("CertificateRecipient", fields: [userId], references: [id], onDelete: SetNull)
+  eventId        String?
+  event          Event?          @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  contestId      String?
+  contest        AcademyContest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  title          String
+  roleTitle      String
+  signatoryName  String?
+  signatoryTitle String?
+  notes          String?
+  issuedAt       DateTime        @default(now())
+  issuedByUserId String?
+  issuedBy       User?           @relation("CertificateIssuedBy", fields: [issuedByUserId], references: [id], onDelete: SetNull)
+  revokedAt      DateTime?
+  revokedReason  String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([recipientEmail])
+  @@index([userId, issuedAt])
+  @@index([eventId])
+  @@index([contestId])
 }

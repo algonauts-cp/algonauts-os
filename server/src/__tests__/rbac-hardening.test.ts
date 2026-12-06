@@ -107,6 +107,7 @@ const testState = vi.hoisted(() => ({
   forms: [] as Array<Record<string, unknown>>,
   formSubmissions: [] as Array<Record<string, unknown>>,
   reimbursementClaims: [] as Array<Record<string, unknown>>,
+  certificates: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -365,6 +366,149 @@ vi.mock("../lib/prisma.js", () => ({
       academyContest: {
         count: vi.fn(async () => 0),
         findMany: vi.fn(async () => []),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "contest-cert-1"
+            ? {
+                id: "contest-cert-1",
+                title: "Algonauts Mashup #7",
+                platform: "CODEFORCES",
+                startsAt: new Date("2026-12-01T12:00:00.000Z"),
+                participations: [
+                  {
+                    userId: "u-top-1",
+                    participated: true,
+                    rank: 1,
+                    problemsSolved: 5,
+                    user: {
+                      id: "u-top-1",
+                      name: "Top Coder",
+                      email: "topcoder@adypu.edu.in",
+                      cfHandle: "topcoder",
+                    },
+                  },
+                ],
+              }
+            : null,
+        ),
+      },
+      certificate: {
+        findMany: vi.fn(
+          async (args?: {
+            where?: {
+              eventId?: string
+              contestId?: string
+              revokedAt?: null
+              recipientEmail?: { in?: string[] }
+              OR?: Array<{ userId?: string; recipientEmail?: string }>
+            }
+          }) => {
+            const w = args?.where
+            return testState.certificates.filter((cert) => {
+              if (!w) return true
+              if (w.eventId && cert["eventId"] !== w.eventId) return false
+              if (w.contestId && cert["contestId"] !== w.contestId) return false
+              if (w.revokedAt === null && cert["revokedAt"] !== null) {
+                return false
+              }
+              if (
+                w.recipientEmail?.in &&
+                !w.recipientEmail.in.includes(
+                  String(cert["recipientEmail"]).toLowerCase(),
+                )
+              ) {
+                return false
+              }
+              if (w.OR) {
+                const matchOr = w.OR.some(
+                  (clause) =>
+                    (clause.userId && cert["userId"] === clause.userId) ||
+                    (clause.recipientEmail &&
+                      String(cert["recipientEmail"]).toLowerCase() ===
+                        clause.recipientEmail.toLowerCase()),
+                )
+                if (!matchOr) return false
+              }
+              return true
+            })
+          },
+        ),
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { id?: string; certCode?: string }
+          }) =>
+            testState.certificates.find(
+              (c) =>
+                (where.id && c["id"] === where.id) ||
+                (where.certCode && c["certCode"] === where.certCode),
+            ) ?? null,
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const ev = data["eventId"]
+            ? testState.portalEvents.find((e) => e["id"] === data["eventId"])
+            : null
+          const created = {
+            id: `cert-${testState.certificates.length + 1}`,
+            certCode: String(data["certCode"]),
+            kind: String(data["kind"]),
+            recipientName: String(data["recipientName"]),
+            recipientEmail: String(data["recipientEmail"]),
+            userId: (data["userId"] as string | null) ?? null,
+            eventId: (data["eventId"] as string | null) ?? null,
+            contestId: (data["contestId"] as string | null) ?? null,
+            title: String(data["title"]),
+            roleTitle: String(data["roleTitle"]),
+            signatoryName: (data["signatoryName"] as string | null) ?? null,
+            signatoryTitle: (data["signatoryTitle"] as string | null) ?? null,
+            notes: (data["notes"] as string | null) ?? null,
+            issuedAt: new Date(),
+            issuedByUserId: (data["issuedByUserId"] as string | null) ?? null,
+            issuedBy: { id: "u-org", name: "Event Organizer" },
+            revokedAt: null,
+            revokedReason: null,
+            event: ev
+              ? {
+                  id: String(ev["id"]),
+                  title: String(ev["title"]),
+                  startsAt: (ev["startsAt"] as Date) ?? new Date(),
+                  venueSummary: (ev["venueSummary"] as string | null) ?? null,
+                }
+              : null,
+            contest:
+              data["contestId"] === "contest-cert-1"
+                ? {
+                    id: "contest-cert-1",
+                    title: "Algonauts Mashup #7",
+                    platform: "CODEFORCES",
+                    startsAt: new Date("2026-12-01T12:00:00.000Z"),
+                  }
+                : null,
+          }
+          testState.certificates.unshift(created)
+          return created
+        }),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string }
+            data: Record<string, unknown>
+          }) => {
+            const idx = testState.certificates.findIndex(
+              (c) => c["id"] === where.id,
+            )
+            if (idx >= 0) {
+              testState.certificates[idx] = {
+                ...testState.certificates[idx],
+                ...data,
+              }
+              return testState.certificates[idx]
+            }
+            return null
+          },
+        ),
       },
       financeTransaction: {
         findMany: vi.fn(async () => []),
@@ -588,14 +732,21 @@ vi.mock("../lib/prisma.js", () => ({
       eventCheckin: {
         findMany: vi.fn(
           async (args?: {
-            where?: { participantEmail?: string; eventId?: string }
+            where?: {
+              participantEmail?: string
+              eventId?: string
+              status?: string
+              id?: { in?: string[] }
+            }
           }) => {
             const w = args?.where
             return testState.portalCheckins.filter(
               (c) =>
                 (!w?.participantEmail ||
                   c["participantEmail"] === w.participantEmail) &&
-                (!w?.eventId || c["eventId"] === w.eventId),
+                (!w?.eventId || c["eventId"] === w.eventId) &&
+                (!w?.status || c["status"] === w.status) &&
+                (!w?.id?.in || w.id.in.includes(String(c["id"]))),
             )
           },
         ),
@@ -960,6 +1111,7 @@ describe("Workspace RBAC & Hardening", () => {
     testState.forms = []
     testState.formSubmissions = []
     testState.reimbursementClaims = []
+    testState.certificates = []
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -2536,5 +2688,209 @@ describe("Workspace RBAC & Hardening", () => {
       Record<string, unknown>
     >
     expect(remainingClaims.map((c) => c["id"])).toEqual(["claim-approved-mine"])
+  })
+
+  it("issues verifiable certificates for checked-in event attendees & contest winners, protects emails on public verify, and supports revocation", async () => {
+    const startsAt = new Date("2026-12-01T10:00:00.000Z")
+    const endsAt = new Date("2026-12-01T14:00:00.000Z")
+    testState.portalEvents = [
+      {
+        id: "evt-cert-1",
+        slug: "winter-hack",
+        title: "Winter Hack 2026",
+        status: "COMPLETED",
+        venueSummary: "Auditorium A",
+        startsAt,
+        endsAt,
+        leadUserId: null,
+        roster: [],
+      },
+    ]
+    testState.portalCheckins = [
+      {
+        id: "chk-ci-1",
+        eventId: "evt-cert-1",
+        passCode: "ALG-001",
+        participantName: "Aarav Sharma",
+        participantEmail: "aarav@adypu.edu.in",
+        status: "CHECKED_IN",
+        checkedInAt: startsAt,
+        rollNumber: "25B01",
+        batch: "2025-29",
+        teamOrHandle: null,
+      },
+      {
+        id: "chk-noshow",
+        eventId: "evt-cert-1",
+        passCode: "ALG-002",
+        participantName: "Skipper",
+        participantEmail: "skipper@adypu.edu.in",
+        status: "REGISTERED",
+        checkedInAt: null,
+        rollNumber: "25B02",
+        batch: "2025-29",
+        teamOrHandle: null,
+      },
+    ]
+
+    testState.sessions.set(
+      "tok-aarav",
+      makeUser({
+        id: "u-aarav",
+        name: "Aarav Sharma",
+        email: "aarav@adypu.edu.in",
+        baseRole: BaseRole.MEMBER,
+        permissions: [],
+      }),
+    )
+    testState.sessions.set(
+      "tok-ev-org",
+      makeUser({
+        id: "u-org",
+        name: "Event Organizer",
+        email: "org@adypu.edu.in",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["view:events", "events:create"],
+      }),
+    )
+    testState.sessions.set(
+      "tok-ac-org",
+      makeUser({
+        id: "u-ac-org",
+        name: "Academy Lead",
+        email: "academy@adypu.edu.in",
+        baseRole: BaseRole.MEMBER,
+        permissions: ["academy:manage_contests"],
+      }),
+    )
+
+    // 1. Plain MEMBER cannot issue event or contest certificates
+    const blockedIssue = await apiRequest(
+      "/api/certificates/event/evt-cert-1/issue",
+      {
+        method: "POST",
+        token: "tok-aarav",
+        body: { roleTitle: "Participant" },
+      },
+    )
+    expect(blockedIssue.status).toBe(403)
+
+    const blockedContestIssue = await apiRequest(
+      "/api/certificates/contest/contest-cert-1/issue",
+      {
+        method: "POST",
+        token: "tok-aarav",
+        body: { defaultRoleTitle: "Winner" },
+      },
+    )
+    expect(blockedContestIssue.status).toBe(403)
+
+    // 2. Event organizer issues certificates strictly to CHECKED_IN attendees + external guest
+    const issued = await apiRequest("/api/certificates/event/evt-cert-1/issue", {
+      method: "POST",
+      token: "tok-ev-org",
+      body: {
+        roleTitle: "Participant",
+        kind: "PARTICIPATION",
+        includeAllCheckedIn: true,
+        customRecipients: [
+          {
+            name: "Guest Judge",
+            email: "judge@external.org",
+            roleTitle: "Guest Judge",
+            kind: "ORGANIZER_ROLE",
+          },
+        ],
+        sendEmail: true,
+      },
+    })
+    expect(issued.status).toBe(201)
+    expect(issued.data?.["issuedCount"]).toBe(2)
+    expect(testState.certificates.map((c) => c["recipientName"])).toEqual(
+      expect.arrayContaining(["Aarav Sharma", "Guest Judge"]),
+    )
+    expect(
+      testState.certificates.some((c) => c["recipientName"] === "Skipper"),
+    ).toBe(false)
+
+    // 3. Re-issuing skips duplicates cleanly
+    const dupIssue = await apiRequest(
+      "/api/certificates/event/evt-cert-1/issue",
+      {
+        method: "POST",
+        token: "tok-ev-org",
+        body: {
+          roleTitle: "Participant",
+          includeAllCheckedIn: true,
+        },
+      },
+    )
+    expect(dupIssue.status).toBe(201)
+    expect(dupIssue.data?.["issuedCount"]).toBe(0)
+    expect(dupIssue.data?.["skippedDuplicates"]).toBe(1)
+
+    // 4. Member sees their certificate in /api/certificates/mine
+    const mine = await apiRequest("/api/certificates/mine", {
+      token: "tok-aarav",
+    })
+    expect(mine.status).toBe(200)
+    const myCerts = mine.data?.["certificates"] as Array<Record<string, unknown>>
+    expect(myCerts).toHaveLength(1)
+    const aaravCertCode = String(myCerts[0]?.["certCode"])
+    const aaravCertId = String(myCerts[0]?.["id"])
+
+    // 5. Public verification works unauthenticated and masks recipientEmail
+    const verifyOk = await apiRequest(`/api/certificates/verify/${aaravCertCode}`)
+    expect(verifyOk.status).toBe(200)
+    const verifiedCert = verifyOk.data?.["certificate"] as Record<
+      string,
+      unknown
+    >
+    expect(verifiedCert["status"]).toBe("VALID")
+    expect(verifiedCert["recipientName"]).toBe("Aarav Sharma")
+    expect(verifiedCert["recipientEmail"]).toBeNull()
+
+    // 6. Contest merit winner auto-titling + organizer revocation reflection
+    const contestIssued = await apiRequest(
+      "/api/certificates/contest/contest-cert-1/issue",
+      {
+        method: "POST",
+        token: "tok-ac-org",
+        body: {
+          defaultRoleTitle: "Participant",
+          kind: "MERIT_WINNER",
+          topRanksCount: 3,
+        },
+      },
+    )
+    expect(contestIssued.status).toBe(201)
+    expect(contestIssued.data?.["issuedCount"]).toBe(1)
+    const winnerCert = testState.certificates.find(
+      (c) => c["contestId"] === "contest-cert-1",
+    )
+    expect(winnerCert?.["roleTitle"]).toBe("1st Place")
+
+    const revoked = await apiRequest(
+      `/api/certificates/${aaravCertId}/revoke`,
+      {
+        method: "POST",
+        token: "tok-ev-org",
+        body: { reason: "Issued under wrong category" },
+      },
+    )
+    expect(revoked.status).toBe(200)
+
+    const verifyRevoked = await apiRequest(
+      `/api/certificates/verify/${aaravCertCode}`,
+    )
+    expect(verifyRevoked.status).toBe(200)
+    const verifiedRevokedCert = verifyRevoked.data?.["certificate"] as Record<
+      string,
+      unknown
+    >
+    expect(verifiedRevokedCert["status"]).toBe("REVOKED")
+    expect(verifiedRevokedCert["revokedReason"]).toBe(
+      "Issued under wrong category",
+    )
   })
 })

@@ -4302,3 +4302,194 @@ export async function autofillFormWithAi(input: {
     }),
   })
 }
+
+export type CertificateKind =
+  | "PARTICIPATION"
+  | "MERIT_WINNER"
+  | "ORGANIZER_ROLE"
+  | "SKILL_TRACK"
+
+export type CertificateStatus = "VALID" | "REVOKED"
+
+export interface CertificateRecord {
+  id: string
+  certCode: string
+  kind: CertificateKind
+  status: CertificateStatus
+  recipientName: string
+  recipientEmail: string | null
+  userId: string | null
+  title: string
+  roleTitle: string
+  signatoryName: string | null
+  signatoryTitle: string | null
+  notes: string | null
+  issuedAt: string
+  issuedBy: { id: string; name: string } | null
+  revokedAt: string | null
+  revokedReason: string | null
+  event: {
+    id: string
+    title: string
+    startsAt: string
+    venueSummary: string | null
+  } | null
+  contest: {
+    id: string
+    title: string
+    platform: string
+    startsAt: string
+  } | null
+}
+
+export interface EventCertificatesWorkspaceResponse {
+  event: {
+    id: string
+    title: string
+    startsAt: string
+    venueSummary: string | null
+  }
+  eligibleCheckins: Array<{
+    id: string
+    passCode: string
+    participantName: string
+    participantEmail: string
+    rollNumber: string | null
+    batch: string | null
+    teamOrHandle: string | null
+    alreadyIssued: boolean
+  }>
+  certificates: CertificateRecord[]
+  issuedCount?: number
+  skippedDuplicates?: number
+}
+
+export interface ContestCertificatesWorkspaceResponse {
+  contest: {
+    id: string
+    title: string
+    platform: string
+    startsAt: string
+  }
+  eligibleParticipations: Array<{
+    userId: string
+    name: string
+    email: string
+    cfHandle: string | null
+    rank: number | null
+    problemsSolved: number
+    alreadyIssued: boolean
+  }>
+  certificates: CertificateRecord[]
+  issuedCount?: number
+  skippedDuplicates?: number
+}
+
+export async function verifyPublicCertificate(
+  certCode: string,
+  signal?: AbortSignal,
+): Promise<{ certificate: CertificateRecord }> {
+  return apiFetch<{ certificate: CertificateRecord }>(
+    `/api/certificates/verify/${encodeURIComponent(certCode)}`,
+    { signal },
+  )
+}
+
+export async function listMyCertificates(
+  signal?: AbortSignal,
+): Promise<{ certificates: CertificateRecord[] }> {
+  return apiFetch<{ certificates: CertificateRecord[] }>("/api/certificates/mine", {
+    signal,
+  })
+}
+
+export async function getEventCertificatesWorkspace(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventCertificatesWorkspaceResponse> {
+  return apiFetch<EventCertificatesWorkspaceResponse>(
+    `/api/certificates/event/${eventId}`,
+    { signal },
+  )
+}
+
+export async function issueEventCertificates(
+  eventId: string,
+  input: {
+    title?: string
+    roleTitle: string
+    kind: CertificateKind
+    signatoryName?: string | null
+    signatoryTitle?: string | null
+    notes?: string | null
+    checkinIds?: string[]
+    includeAllCheckedIn?: boolean
+    customRecipients?: Array<{
+      name: string
+      email: string
+      roleTitle?: string
+      kind?: CertificateKind
+    }>
+    sendEmail?: boolean
+  },
+): Promise<EventCertificatesWorkspaceResponse> {
+  return apiFetch<EventCertificatesWorkspaceResponse>(
+    `/api/certificates/event/${eventId}/issue`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function getContestCertificatesWorkspace(
+  contestId: string,
+  signal?: AbortSignal,
+): Promise<ContestCertificatesWorkspaceResponse> {
+  return apiFetch<ContestCertificatesWorkspaceResponse>(
+    `/api/certificates/contest/${contestId}`,
+    { signal },
+  )
+}
+
+export async function issueContestCertificates(
+  contestId: string,
+  input: {
+    title?: string
+    defaultRoleTitle: string
+    kind: CertificateKind
+    signatoryName?: string | null
+    signatoryTitle?: string | null
+    notes?: string | null
+    participantUserIds?: string[]
+    topRanksCount?: number | null
+    customRecipients?: Array<{
+      name: string
+      email: string
+      roleTitle?: string
+      kind?: CertificateKind
+    }>
+    sendEmail?: boolean
+  },
+): Promise<ContestCertificatesWorkspaceResponse> {
+  return apiFetch<ContestCertificatesWorkspaceResponse>(
+    `/api/certificates/contest/${contestId}/issue`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function revokeCertificate(
+  certificateId: string,
+  reason: string,
+): Promise<{ certificate: CertificateRecord }> {
+  return apiFetch<{ certificate: CertificateRecord }>(
+    `/api/certificates/${certificateId}/revoke`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  )
+}
