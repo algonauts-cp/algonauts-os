@@ -14,6 +14,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  Receipt,
   ScrollText,
   Search,
   ShieldCheck,
@@ -45,6 +46,7 @@ import {
   MemberEventsView,
   MemberPassesOverviewCard,
 } from "@/components/member-events-view"
+import { MyReimbursementsView } from "@/components/my-reimbursements-view"
 import { MembersView } from "@/components/members-view"
 import { MyWorkflowTasksCard } from "@/components/my-workflow-tasks-card"
 import { ProfileView } from "@/components/profile-view"
@@ -77,6 +79,7 @@ import { canAccessWorkspace, formatRoleLabel, getInitials } from "@/lib/roles"
 type WorkspaceTab =
   | "overview"
   | "member-events"
+  | "my-claims"
   | "members"
   | "departments"
   | "meetings"
@@ -103,6 +106,7 @@ type EventSubTab =
 const VALID_TABS: readonly WorkspaceTab[] = [
   "overview",
   "member-events",
+  "my-claims",
   "members",
   "departments",
   "meetings",
@@ -368,6 +372,13 @@ export function WorkspaceShell({
       label: "Events & Passes",
       group: "Core",
       icon: Ticket,
+      visible: true,
+    },
+    {
+      id: "my-claims",
+      label: "Reimbursements",
+      group: "Core",
+      icon: Receipt,
       visible: true,
     },
     {
@@ -820,6 +831,14 @@ export function WorkspaceShell({
                         type="button"
                         variant="outline"
                         size="sm"
+                        onClick={() => navigateToTab("my-claims")}
+                      >
+                        Reimbursements
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => navigateToTab("academy")}
                       >
                         Academy
@@ -1041,6 +1060,8 @@ export function WorkspaceShell({
             )}
 
             {effectiveTab === "member-events" && <MemberEventsView />}
+
+            {effectiveTab === "my-claims" && <MyReimbursementsView />}
 
             {effectiveTab === "members" && canViewMembers && (
               <MembersView
