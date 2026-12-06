@@ -23,6 +23,7 @@ import {
   ContestEditorDialog,
   ContestParticipationDialog,
 } from "@/components/academy-dialogs"
+import { AcademySkillTreeView } from "@/components/academy-skill-tree"
 import { IssueCertificatesDialog } from "@/components/issue-certificates-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -71,7 +72,7 @@ import {
   updateAcademyContest,
 } from "@/lib/api"
 
-type AcademySubTab = "leaderboard" | "contests" | "insights"
+type AcademySubTab = "leaderboard" | "skill-tree" | "contests" | "insights"
 type ContestFilter = "all" | "upcoming" | "completed"
 
 function formatContestRange(
@@ -484,6 +485,7 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
             label: "Codeforces Leaderboard",
             count: leaderboard.length,
           },
+          { id: "skill-tree", label: "Skill Tree" },
           {
             id: "contests",
             label: "Contests & Results",
@@ -492,6 +494,8 @@ export function AcademyView({ actor }: { actor: AuthUser }) {
           { id: "insights", label: "Batch Growth Insights" },
         ]}
       />
+
+      {subTab === "skill-tree" && <AcademySkillTreeView />}
 
       {subTab === "leaderboard" && (
         <div className="space-y-4">

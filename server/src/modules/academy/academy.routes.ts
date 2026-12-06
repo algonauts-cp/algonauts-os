@@ -29,6 +29,12 @@ import {
   upsertContestParticipations,
   upsertParticipationSchema,
 } from "./academy.service.js"
+import {
+  getAcademySkillTree,
+  toggleProblemSchema,
+  toggleSkillProblemCompletion,
+  verifySkillNodeProblems,
+} from "./skill-tree.service.js"
 
 export const academyRouter = Router()
 
@@ -301,6 +307,55 @@ academyRouter.post(
         input: parsed.data,
       })
       res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.get("/skill-tree", async (req: Request, res: Response, next) => {
+  try {
+    res.json(await getAcademySkillTree(req.authUser!))
+  } catch (error) {
+    handleRouteError(error, res, next)
+  }
+})
+
+academyRouter.post(
+  "/skill-tree/problems/:problemId/toggle",
+  async (req: Request, res: Response, next) => {
+    const parsed = toggleProblemSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid problem toggle payload.",
+      })
+      return
+    }
+    try {
+      res.json(
+        await toggleSkillProblemCompletion({
+          actor: req.authUser!,
+          problemId: getParam(req, "problemId"),
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/nodes/:nodeId/verify",
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await verifySkillNodeProblems({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+        }),
+      )
     } catch (error) {
       handleRouteError(error, res, next)
     }

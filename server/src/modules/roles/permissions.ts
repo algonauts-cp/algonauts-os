@@ -128,6 +128,15 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    key: "academy:manage_curriculum",
+    label: "Manage Academy Skill Tree & Skip Tests",
+    category: "Academy",
+    description:
+      "Author and edit Skill Tree topic nodes, prerequisite DAG edges, curated problems, and skip-topic mastery tests.",
+    adminOnly: false,
+    isSensitive: false,
+  },
+  {
     key: "events:create",
     label: "Create & Manage Events",
     category: "Events",

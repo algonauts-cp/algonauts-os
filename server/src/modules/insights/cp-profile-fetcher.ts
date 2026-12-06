@@ -564,6 +564,64 @@ export async function fetchLeetCodeProfile(
   }
 }
 
+export async function fetchLeetCodeRecentAcceptedSlugs(
+  handle: string | null | undefined,
+): Promise<{ ok: boolean; slugs: Set<string>; error?: string }> {
+  const clean = handle?.trim()
+  if (!clean) {
+    return { ok: false, slugs: new Set(), error: "No LeetCode handle linked." }
+  }
+
+  try {
+    const query = `
+      query recentAcSubmissions($username: String!, $limit: Int!) {
+        recentAcSubmissionList(username: $username, limit: $limit) {
+          titleSlug
+          timestamp
+        }
+      }
+    `
+    const res = await fetchWithTimeout(LEETCODE_GRAPHQL_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Origin: "https://leetcode.com",
+        Referer: "https://leetcode.com/",
+        "User-Agent": BROWSER_USER_AGENT,
+      },
+      body: JSON.stringify({ query, variables: { username: clean, limit: 25 } }),
+    })
+
+    if (!res.ok) {
+      throw new Error(`LeetCode HTTP ${res.status}`)
+    }
+
+    const json = (await res.json()) as {
+      data?: {
+        recentAcSubmissionList?: Array<{
+          titleSlug?: string
+          timestamp?: string
+        }> | null
+      }
+    }
+
+    const list = json.data?.recentAcSubmissionList ?? []
+    const slugs = new Set(
+      list
+        .map((item) => item.titleSlug?.trim().toLowerCase())
+        .filter((s): s is string => Boolean(s)),
+    )
+    return { ok: true, slugs }
+  } catch (err) {
+    return {
+      ok: false,
+      slugs: new Set(),
+      error: err instanceof Error ? err.message : "LeetCode verification failed",
+    }
+  }
+}
+
 export async function fetchCodeChefProfile(
   handle: string | null | undefined,
 ): Promise<CodeChefLiveSnapshot> {

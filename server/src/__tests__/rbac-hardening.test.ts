@@ -5,6 +5,8 @@ import {
   BaseRole,
   EventLogisticsStatus,
   FormSubmissionStatus,
+  SkillNodeProgressStatus,
+  SkillProblemPlatform,
 } from "../generated/prisma/client.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
@@ -108,6 +110,13 @@ const testState = vi.hoisted(() => ({
   formSubmissions: [] as Array<Record<string, unknown>>,
   reimbursementClaims: [] as Array<Record<string, unknown>>,
   certificates: [] as Array<Record<string, unknown>>,
+  skillNodes: [] as Array<Record<string, unknown>>,
+  skillNodeProblems: [] as Array<Record<string, unknown>>,
+  skillEdges: [] as Array<Record<string, unknown>>,
+  skillNodeProgresses: [] as Array<Record<string, unknown>>,
+  skillProblemCompletions: [] as Array<Record<string, unknown>>,
+  cfSolvedCodes: new Set<string>(),
+  lcSolvedSlugs: new Set<string>(),
 }))
 
 vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
@@ -208,7 +217,23 @@ vi.mock("../modules/insights/cp-profile-fetcher.js", () => ({
       },
     }),
   ),
+  fetchLeetCodeRecentAcceptedSlugs: vi.fn(async () => ({
+    ok: true,
+    slugs: new Set(testState.lcSolvedSlugs),
+  })),
 }))
+
+vi.mock("../modules/academy/codeforces-client.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../modules/academy/codeforces-client.js")>()
+  return {
+    ...actual,
+    fetchCodeforcesAcceptedSubmissions: vi.fn(async () => ({
+      solvedCodes: new Set(testState.cfSolvedCodes),
+      latestAcceptedAtSecByCode: new Map<string, number>(),
+    })),
+  }
+})
 
 vi.mock("../config/env.js", () => ({
   env: {
@@ -1014,6 +1039,259 @@ vi.mock("../lib/prisma.js", () => ({
           }),
         ),
       },
+      skillNode: {
+        count: vi.fn(async () => testState.skillNodes.length),
+        findMany: vi.fn(
+          async (args?: {
+            where?: { isPublished?: boolean }
+            include?: { problems?: unknown }
+          }) => {
+            const rows = args?.where?.isPublished
+              ? testState.skillNodes.filter((n) => n["isPublished"] !== false)
+              : testState.skillNodes
+            return rows.map((n) => ({
+              ...n,
+              problems: testState.skillNodeProblems
+                .filter((p) => p["nodeId"] === n["id"])
+                .sort(
+                  (a, b) =>
+                    Number(a["sortOrder"] ?? 0) - Number(b["sortOrder"] ?? 0),
+                ),
+            }))
+          },
+        ),
+        findUnique: vi.fn(
+          async ({
+            where,
+            include,
+          }: {
+            where: { id: string }
+            include?: { problems?: unknown }
+          }) => {
+            const node = testState.skillNodes.find((n) => n["id"] === where.id)
+            if (!node) return null
+            if (!include?.problems) return node
+            return {
+              ...node,
+              problems: testState.skillNodeProblems
+                .filter((p) => p["nodeId"] === node["id"])
+                .sort(
+                  (a, b) =>
+                    Number(a["sortOrder"] ?? 0) - Number(b["sortOrder"] ?? 0),
+                ),
+            }
+          },
+        ),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const id = `snode-${testState.skillNodes.length + 1}`
+          const created = {
+            id,
+            slug: String(data["slug"]),
+            title: String(data["title"]),
+            category: String(data["category"] ?? "FOUNDATIONS"),
+            summary: String(data["summary"] ?? ""),
+            guideMarkdown: String(data["guideMarkdown"] ?? ""),
+            tier: Number(data["tier"] ?? 0),
+            posX: Number(data["posX"] ?? 0),
+            posY: Number(data["posY"] ?? 0),
+            minRequiredCount:
+              (data["minRequiredCount"] as number | null | undefined) ?? null,
+            resources: data["resources"] ?? [],
+            isPublished: data["isPublished"] !== false,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }
+          testState.skillNodes.push(created)
+          const nested = data["problems"] as
+            | { create?: Array<Record<string, unknown>> }
+            | undefined
+          if (nested?.create) {
+            for (const prob of nested.create) {
+              testState.skillNodeProblems.push({
+                id: `sprob-${testState.skillNodeProblems.length + 1}`,
+                nodeId: id,
+                title: String(prob["title"]),
+                platform: String(prob["platform"]),
+                externalId: String(prob["externalId"]),
+                url: String(prob["url"]),
+                difficulty: (prob["difficulty"] as string | null) ?? null,
+                required: prob["required"] !== false,
+                sortOrder: Number(prob["sortOrder"] ?? 0),
+                createdAt: new Date(),
+              })
+            }
+          }
+          return created
+        }),
+      },
+      skillEdge: {
+        findMany: vi.fn(async () => testState.skillEdges),
+        createMany: vi.fn(
+          async ({
+            data,
+          }: {
+            data: Array<{ fromNodeId: string; toNodeId: string }>
+          }) => {
+            for (const row of data) {
+              const dup = testState.skillEdges.some(
+                (e) =>
+                  e["fromNodeId"] === row.fromNodeId &&
+                  e["toNodeId"] === row.toNodeId,
+              )
+              if (!dup) {
+                testState.skillEdges.push({
+                  id: `sedge-${testState.skillEdges.length + 1}`,
+                  fromNodeId: row.fromNodeId,
+                  toNodeId: row.toNodeId,
+                  createdAt: new Date(),
+                })
+              }
+            }
+            return { count: data.length }
+          },
+        ),
+      },
+      skillNodeProblem: {
+        findUnique: vi.fn(
+          async ({ where }: { where: { id: string } }) => {
+            const prob = testState.skillNodeProblems.find(
+              (p) => p["id"] === where.id,
+            )
+            if (!prob) return null
+            const node = testState.skillNodes.find(
+              (n) => n["id"] === prob["nodeId"],
+            )
+            return {
+              ...prob,
+              node: node
+                ? {
+                    id: String(node["id"]),
+                    title: String(node["title"]),
+                    isPublished: node["isPublished"] !== false,
+                  }
+                : null,
+            }
+          },
+        ),
+      },
+      memberSkillNodeProgress: {
+        findMany: vi.fn(
+          async (args?: { where?: { userId?: string } }) =>
+            testState.skillNodeProgresses.filter(
+              (p) => !args?.where?.userId || p["userId"] === args.where.userId,
+            ),
+        ),
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { userId_nodeId: { userId: string; nodeId: string } }
+          }) =>
+            testState.skillNodeProgresses.find(
+              (p) =>
+                p["userId"] === where.userId_nodeId.userId &&
+                p["nodeId"] === where.userId_nodeId.nodeId,
+            ) ?? null,
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+            update,
+          }: {
+            where: { userId_nodeId: { userId: string; nodeId: string } }
+            create: Record<string, unknown>
+            update: Record<string, unknown>
+          }) => {
+            const idx = testState.skillNodeProgresses.findIndex(
+              (p) =>
+                p["userId"] === where.userId_nodeId.userId &&
+                p["nodeId"] === where.userId_nodeId.nodeId,
+            )
+            if (idx >= 0) {
+              testState.skillNodeProgresses[idx] = {
+                ...testState.skillNodeProgresses[idx],
+                ...update,
+              }
+              return testState.skillNodeProgresses[idx]
+            }
+            const created = {
+              id: `snprog-${testState.skillNodeProgresses.length + 1}`,
+              ...create,
+            }
+            testState.skillNodeProgresses.push(created)
+            return created
+          },
+        ),
+      },
+      memberSkillProblemCompletion: {
+        findMany: vi.fn(
+          async (args?: {
+            where?: { userId?: string; problemId?: { in?: string[] } }
+          }) =>
+            testState.skillProblemCompletions.filter((c) => {
+              const w = args?.where
+              if (!w) return true
+              if (w.userId && c["userId"] !== w.userId) return false
+              if (
+                w.problemId?.in &&
+                !w.problemId.in.includes(String(c["problemId"]))
+              ) {
+                return false
+              }
+              return true
+            }),
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+            update,
+          }: {
+            where: { userId_problemId: { userId: string; problemId: string } }
+            create: Record<string, unknown>
+            update: Record<string, unknown>
+          }) => {
+            const idx = testState.skillProblemCompletions.findIndex(
+              (c) =>
+                c["userId"] === where.userId_problemId.userId &&
+                c["problemId"] === where.userId_problemId.problemId,
+            )
+            if (idx >= 0) {
+              testState.skillProblemCompletions[idx] = {
+                ...testState.skillProblemCompletions[idx],
+                ...update,
+              }
+              return testState.skillProblemCompletions[idx]
+            }
+            const created = {
+              id: `spcomp-${testState.skillProblemCompletions.length + 1}`,
+              submissionUrl: null,
+              verifiedAt: new Date(),
+              ...create,
+            }
+            testState.skillProblemCompletions.push(created)
+            return created
+          },
+        ),
+        deleteMany: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { userId: string; problemId: string }
+          }) => {
+            testState.skillProblemCompletions =
+              testState.skillProblemCompletions.filter(
+                (c) =>
+                  !(
+                    c["userId"] === where.userId &&
+                    c["problemId"] === where.problemId
+                  ),
+              )
+            return { count: 1 }
+          },
+        ),
+      },
       auditLog: {
         create: vi.fn(async () => ({ id: "audit-1" })),
       },
@@ -1064,13 +1342,13 @@ function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
     isAdmin,
     allowPersonalEmail: false,
     isActive: true,
-    graduationYear: 2028,
-    batch: "A",
-    cfHandle: null,
-    leetcodeHandle: null,
-    codechefHandle: null,
-    githubHandle: null,
-    linkedinUrl: null,
+    graduationYear: overrides.graduationYear ?? 2028,
+    batch: overrides.batch ?? "A",
+    cfHandle: overrides.cfHandle ?? null,
+    leetcodeHandle: overrides.leetcodeHandle ?? null,
+    codechefHandle: overrides.codechefHandle ?? null,
+    githubHandle: overrides.githubHandle ?? null,
+    linkedinUrl: overrides.linkedinUrl ?? null,
     lastLoginAt: null,
     roles: overrides.roles ?? [],
     departments: overrides.departments ?? [],
@@ -1112,6 +1390,13 @@ describe("Workspace RBAC & Hardening", () => {
     testState.formSubmissions = []
     testState.reimbursementClaims = []
     testState.certificates = []
+    testState.skillNodes = []
+    testState.skillNodeProblems = []
+    testState.skillEdges = []
+    testState.skillNodeProgresses = []
+    testState.skillProblemCompletions = []
+    testState.cfSolvedCodes = new Set()
+    testState.lcSolvedSlugs = new Set()
     testState.aiSetting = null
     testState.mailSetting = null
   })
@@ -2892,5 +3177,253 @@ describe("Workspace RBAC & Hardening", () => {
     expect(verifiedRevokedCert["revokedReason"]).toBe(
       "Issued under wrong category",
     )
+  })
+
+  it("enforces multi-in-degree DAG locking, CF manual toggle blocking, and CF/LC auto-verification", async () => {
+    const member = makeUser({
+      id: "member-dag-1",
+      email: "aarav@adypu.edu.in",
+      name: "Aarav Sharma",
+      baseRole: BaseRole.MEMBER,
+      cfHandle: "aarav_cf",
+      leetcodeHandle: "aarav_lc",
+    })
+    testState.sessions.set("tok-dag-member", member)
+
+    testState.skillNodes.push(
+      {
+        id: "node-arrays",
+        slug: "arrays-prefix",
+        title: "Arrays & Prefix Sums",
+        category: "FOUNDATIONS",
+        summary: "Static range sums and linear scans",
+        guideMarkdown: "Master prefix sums first.",
+        tier: 0,
+        posX: 80,
+        posY: 120,
+        minRequiredCount: null,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+        updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        id: "node-recursion",
+        slug: "recursion-backtracking",
+        title: "Recursion & Backtracking",
+        category: "FOUNDATIONS",
+        summary: "Recursive state trees",
+        guideMarkdown: "Understand base cases.",
+        tier: 0,
+        posX: 80,
+        posY: 320,
+        minRequiredCount: null,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+        updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        id: "node-segtree",
+        slug: "segment-trees",
+        title: "Segment Trees",
+        category: "DATA_STRUCTURES",
+        summary: "Range queries and point updates",
+        guideMarkdown: "Combine arrays and divide-and-conquer recursion.",
+        tier: 1,
+        posX: 380,
+        posY: 220,
+        minRequiredCount: null,
+        resources: [],
+        isPublished: true,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+        updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+    )
+
+    testState.skillEdges.push(
+      {
+        id: "edge-arr-seg",
+        fromNodeId: "node-arrays",
+        toNodeId: "node-segtree",
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        id: "edge-rec-seg",
+        fromNodeId: "node-recursion",
+        toNodeId: "node-segtree",
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+    )
+
+    testState.skillNodeProblems.push(
+      {
+        id: "prob-arr-cf",
+        nodeId: "node-arrays",
+        title: "Odd One Out",
+        platform: SkillProblemPlatform.CODEFORCES,
+        externalId: "1915A",
+        url: "https://codeforces.com/problemset/problem/1915/A",
+        difficulty: "800",
+        required: true,
+        sortOrder: 0,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        id: "prob-arr-lc",
+        nodeId: "node-arrays",
+        title: "Two Sum",
+        platform: SkillProblemPlatform.LEETCODE,
+        externalId: "two-sum",
+        url: "https://leetcode.com/problems/two-sum/",
+        difficulty: "Easy",
+        required: true,
+        sortOrder: 1,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        id: "prob-rec-cses",
+        nodeId: "node-recursion",
+        title: "Creating Strings",
+        platform: SkillProblemPlatform.CSES,
+        externalId: "1622",
+        url: "https://cses.fi/problemset/task/1622",
+        difficulty: "Intro",
+        required: true,
+        sortOrder: 0,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        id: "prob-seg-cses",
+        nodeId: "node-segtree",
+        title: "Dynamic Range Sum Queries",
+        platform: SkillProblemPlatform.CSES,
+        externalId: "1648",
+        url: "https://cses.fi/problemset/task/1648",
+        difficulty: "Range Queries",
+        required: true,
+        sortOrder: 0,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+    )
+
+    // 1. Unauthenticated request blocked
+    const anonRes = await apiRequest("/api/academy/skill-tree")
+    expect(anonRes.status).toBe(401)
+
+    // 2. Initial DAG resolves roots UNLOCKED and multi-in-degree child LOCKED
+    const initialRes = await apiRequest("/api/academy/skill-tree", {
+      token: "tok-dag-member",
+    })
+    expect(initialRes.status).toBe(200)
+    const initialNodes = initialRes.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    const findNode = (nodes: Array<Record<string, unknown>>, id: string) =>
+      nodes.find((n) => n["id"] === id)
+
+    expect(findNode(initialNodes, "node-arrays")?.["status"]).toBe(
+      SkillNodeProgressStatus.UNLOCKED,
+    )
+    expect(findNode(initialNodes, "node-recursion")?.["status"]).toBe(
+      SkillNodeProgressStatus.UNLOCKED,
+    )
+    const initialSeg = findNode(initialNodes, "node-segtree")
+    expect(initialSeg?.["status"]).toBe(SkillNodeProgressStatus.LOCKED)
+    expect(initialSeg?.["blockingPrerequisiteIds"]).toEqual(
+      expect.arrayContaining(["node-arrays", "node-recursion"]),
+    )
+
+    // 3. Cannot manually toggle a Codeforces problem (must verify via API)
+    const manualCfToggle = await apiRequest(
+      "/api/academy/skill-tree/problems/prob-arr-cf/toggle",
+      {
+        method: "POST",
+        token: "tok-dag-member",
+        body: { completed: true },
+      },
+    )
+    expect(manualCfToggle.status).toBe(400)
+
+    // 4. Cannot toggle a problem inside a LOCKED node
+    const lockedToggle = await apiRequest(
+      "/api/academy/skill-tree/problems/prob-seg-cses/toggle",
+      {
+        method: "POST",
+        token: "tok-dag-member",
+        body: { completed: true },
+      },
+    )
+    expect(lockedToggle.status).toBe(409)
+
+    // 5. Completing only ONE parent (recursion) keeps multi-in-degree node (segtree) LOCKED
+    const toggleRec = await apiRequest(
+      "/api/academy/skill-tree/problems/prob-rec-cses/toggle",
+      {
+        method: "POST",
+        token: "tok-dag-member",
+        body: { completed: true, submissionUrl: "https://cses.fi/paste/ok" },
+      },
+    )
+    expect(toggleRec.status).toBe(200)
+    const nodesAfterRec = toggleRec.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(findNode(nodesAfterRec, "node-recursion")?.["status"]).toBe(
+      SkillNodeProgressStatus.COMPLETED,
+    )
+    const segAfterOneParent = findNode(nodesAfterRec, "node-segtree")
+    expect(segAfterOneParent?.["status"]).toBe(SkillNodeProgressStatus.LOCKED)
+    expect(segAfterOneParent?.["blockingPrerequisiteIds"]).toEqual([
+      "node-arrays",
+    ])
+
+    // 6. Auto-verify CF + LC problems on arrays unlocks segtree once ALL parents mastered
+    testState.cfSolvedCodes = new Set(["1915A"])
+    testState.lcSolvedSlugs = new Set(["two-sum"])
+
+    const verifyArrays = await apiRequest(
+      "/api/academy/skill-tree/nodes/node-arrays/verify",
+      {
+        method: "POST",
+        token: "tok-dag-member",
+      },
+    )
+    expect(verifyArrays.status).toBe(200)
+    const verification = verifyArrays.data?.["verification"] as Record<
+      string,
+      unknown
+    >
+    expect(verification["verifiedCount"]).toBe(2)
+
+    const nodesAfterBoth = verifyArrays.data?.["nodes"] as Array<
+      Record<string, unknown>
+    >
+    expect(findNode(nodesAfterBoth, "node-arrays")?.["status"]).toBe(
+      SkillNodeProgressStatus.COMPLETED,
+    )
+    const unlockedSeg = findNode(nodesAfterBoth, "node-segtree")
+    expect(unlockedSeg?.["status"]).toBe(SkillNodeProgressStatus.UNLOCKED)
+    expect(unlockedSeg?.["blockingPrerequisiteIds"]).toEqual([])
+  })
+
+  it("auto-seeds the default Algonauts CP DAG when skill tree tables are empty", async () => {
+    const member = makeUser({
+      id: "member-seed-1",
+      email: "seed@adypu.edu.in",
+      baseRole: BaseRole.MEMBER,
+    })
+    testState.sessions.set("tok-seed-member", member)
+
+    const res = await apiRequest("/api/academy/skill-tree", {
+      token: "tok-seed-member",
+    })
+    expect(res.status).toBe(200)
+    const summary = res.data?.["summary"] as Record<string, unknown>
+    expect(Number(summary["totalNodes"])).toBeGreaterThanOrEqual(20)
+    const nodes = res.data?.["nodes"] as Array<Record<string, unknown>>
+    const segTree = nodes.find((n) => n["slug"] === "segment-trees")
+    expect(segTree).toBeTruthy()
+    expect(segTree?.["status"]).toBe(SkillNodeProgressStatus.LOCKED)
   })
 })
