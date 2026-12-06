@@ -24,6 +24,7 @@ import {
 } from "lucide-react"
 import { SkillNodeCreateDialog } from "@/components/skill-node-create-dialog"
 import { SkillNodeEditorPanel } from "@/components/skill-node-editor-panel"
+import { SkillSkipTestDialog } from "@/components/skill-skip-test-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -143,6 +144,10 @@ export function AcademySkillTreeView() {
   const [editMode, setEditMode] = useState(false)
   const [editorBusy, setEditorBusy] = useState(false)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [skipDialogOpenForNode, setSkipDialogOpenForNode] = useState<{
+    id: string
+    title: string
+  } | null>(null)
   const [connectingFromNodeId, setConnectingFromNodeId] = useState<
     string | null
   >(null)
@@ -441,8 +446,34 @@ export function AcademySkillTreeView() {
 
   if (!tree) {
     return (
-      <div className="rounded-xl border border-dashed border-border p-10 text-center text-xs text-muted-foreground">
-        Could not load Skill Tree curriculum. Try refreshing.
+      <div className="space-y-3 rounded-xl border border-dashed border-border p-10 text-center text-xs text-muted-foreground">
+        <div className="flex flex-col items-center gap-2">
+          <AlertCircle className="size-5 text-destructive" />
+          <p className="font-medium text-foreground">
+            Could not load Skill Tree curriculum.
+          </p>
+          {banner?.message && (
+            <p className="max-w-md font-mono text-[11px] text-destructive">
+              {banner.message}
+            </p>
+          )}
+        </div>
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="gap-1.5 text-xs"
+            onClick={() => {
+              setLoading(true)
+              setBanner(null)
+              setReloadSeq((s) => s + 1)
+            }}
+          >
+            <RefreshCw className="size-3.5" />
+            <span>Retry Loading Skill Tree</span>
+          </Button>
+        </div>
       </div>
     )
   }
@@ -1189,6 +1220,7 @@ export function AcademySkillTreeView() {
                   setConnectingFromNodeId(fromId)
                   setSelectedNodeId(fromId)
                 }}
+                onRefreshTree={() => setReloadSeq((s) => s + 1)}
               />
             ) : (
               <Card className="h-full">
@@ -1205,11 +1237,41 @@ export function AcademySkillTreeView() {
                       Tier {selectedNode.tier} · {selectedNode.category}
                     </Badge>
                   </div>
-                  {selectedNode.status === "SKIPPED_BY_TEST" && (
+                  {selectedNode.status === "SKIPPED_BY_TEST" ? (
                     <Badge variant="amber" className="gap-1 font-mono text-[10px]">
                       <Zap className="size-3" />
                       <span>Bypassed</span>
                     </Badge>
+                  ) : (
+                    (selectedNode.status === "UNLOCKED" ||
+                      selectedNode.status === "IN_PROGRESS") &&
+                    selectedNode.skipTest?.available && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={
+                          selectedNode.skipTest.activeAttempt
+                            ? "default"
+                            : "outline"
+                        }
+                        onClick={() =>
+                          setSkipDialogOpenForNode({
+                            id: selectedNode.id,
+                            title: selectedNode.title,
+                          })
+                        }
+                        className="h-7 gap-1 px-2.5 text-xs"
+                      >
+                        <Zap className="size-3 text-amber-500" />
+                        <span>
+                          {selectedNode.skipTest.activeAttempt
+                            ? "Resume Skip Test"
+                            : selectedNode.skipTest.cooldownUntil
+                              ? "Cooldown Active"
+                              : "Skip via Test"}
+                        </span>
+                      </Button>
+                    )
                   )}
                 </div>
 
@@ -1553,6 +1615,29 @@ export function AcademySkillTreeView() {
           existingNodes={tree.nodes}
           busy={editorBusy}
           onCreateNode={handleCreateNode}
+        />
+      )}
+
+      {skipDialogOpenForNode && (
+        <SkillSkipTestDialog
+          open={Boolean(skipDialogOpenForNode)}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setSkipDialogOpenForNode(null)
+          }}
+          nodeId={skipDialogOpenForNode.id}
+          nodeTitle={skipDialogOpenForNode.title}
+          onTreeUpdated={(nextTree) => {
+            setTree(nextTree)
+            const targetNode = nextTree.nodes.find(
+              (n) => n.id === skipDialogOpenForNode.id,
+            )
+            if (targetNode?.status === "SKIPPED_BY_TEST") {
+              setBanner({
+                type: "success",
+                message: `Bypassed "${targetNode.title}" via Skip-Topic Test — downstream DAG topics unlocked!`,
+              })
+            }
+          }}
         />
       )}
     </div>

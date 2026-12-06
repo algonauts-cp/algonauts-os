@@ -3,12 +3,14 @@ import {
   type Prisma,
   SkillNodeProgressStatus,
   SkillProblemPlatform,
+  SkillSkipAttemptStatus,
 } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import { fetchLeetCodeRecentAcceptedSlugs } from "../insights/cp-profile-fetcher.js"
 import { fetchCodeforcesAcceptedSubmissions } from "./codeforces-client.js"
+import { DEFAULT_SKIP_TEST_SEED_BY_SLUG } from "./skill-skip-seed.js"
 import {
   DEFAULT_CP_SKILL_TREE_SEED,
   type SeedSkillResource,
@@ -47,7 +49,7 @@ export function canManageCurriculum(actor: AuthUser): boolean {
   )
 }
 
-function normalizeCfProblemCode(raw: string): string {
+export function normalizeCfProblemCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, "").toUpperCase()
 }
 
@@ -144,13 +146,98 @@ export async function ensureDefaultSkillTreeSeeded(): Promise<void> {
             skipDuplicates: true,
           })
         }
-      })
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+      )
     })().finally(() => {
       seedPromise = null
     })
   }
 
   await seedPromise
+}
+
+let skipSeedPromise: Promise<void> | null = null
+
+export async function ensureDefaultSkipContentSeeded(): Promise<void> {
+  const prisma = requirePrismaClient()
+  if (
+    typeof prisma.skillSkipQuestion?.count !== "function" ||
+    typeof prisma.skillSkipChallengeProblem?.count !== "function"
+  ) {
+    return
+  }
+
+  const [qCount, cCount] = await Promise.all([
+    prisma.skillSkipQuestion.count(),
+    prisma.skillSkipChallengeProblem.count(),
+  ])
+  if (qCount > 0 || cCount > 0) {
+    return
+  }
+
+  if (!skipSeedPromise) {
+    skipSeedPromise = (async () => {
+      const [recheckQ, recheckC] = await Promise.all([
+        prisma.skillSkipQuestion.count(),
+        prisma.skillSkipChallengeProblem.count(),
+      ])
+      if (recheckQ > 0 || recheckC > 0) return
+
+      const nodes = await prisma.skillNode.findMany({
+        select: { id: true, slug: true },
+      })
+      const hasSeedNodes = nodes.some((n) =>
+        Boolean(DEFAULT_SKIP_TEST_SEED_BY_SLUG[n.slug]),
+      )
+      if (!hasSeedNodes) return
+
+      const allQuestions: Array<Prisma.SkillSkipQuestionCreateManyInput> = []
+      const allChallenges: Array<Prisma.SkillSkipChallengeProblemCreateManyInput> = []
+
+      for (const node of nodes) {
+        const cfg = DEFAULT_SKIP_TEST_SEED_BY_SLUG[node.slug]
+        if (!cfg) continue
+        cfg.questions.forEach((q, idx) => {
+          allQuestions.push({
+            nodeId: node.id,
+            prompt: q.prompt,
+            options: q.options as unknown as Prisma.InputJsonValue,
+            correctIndex: q.correctIndex,
+            explanation: q.explanation,
+            sortOrder: idx,
+          })
+        })
+        for (const ch of cfg.challenges) {
+          allChallenges.push({
+            nodeId: node.id,
+            title: ch.title,
+            externalId: normalizeCfProblemCode(ch.externalId),
+            url: ch.url,
+            difficulty: ch.difficulty,
+          })
+        }
+      }
+
+      await prisma.$transaction(
+        async (tx) => {
+          if (allQuestions.length > 0) {
+            await tx.skillSkipQuestion.createMany({ data: allQuestions })
+          }
+          if (allChallenges.length > 0) {
+            await tx.skillSkipChallengeProblem.createMany({
+              data: allChallenges,
+            })
+          }
+        },
+        { maxWait: 10_000, timeout: 30_000 },
+      )
+    })().finally(() => {
+      skipSeedPromise = null
+    })
+  }
+
+  await skipSeedPromise
 }
 
 function isMasteredStatus(status: SkillNodeProgressStatus): boolean {
@@ -162,10 +249,24 @@ function isMasteredStatus(status: SkillNodeProgressStatus): boolean {
 
 export async function getAcademySkillTree(actor: AuthUser) {
   await ensureDefaultSkillTreeSeeded()
+  await ensureDefaultSkipContentSeeded()
   const prisma = requirePrismaClient()
   const editor = canManageCurriculum(actor)
 
-  const [nodesRaw, edgesRaw, progressRows, completionRows] = await Promise.all([
+  const hasSkipModels =
+    typeof prisma.skillSkipQuestion?.findMany === "function" &&
+    typeof prisma.skillSkipChallengeProblem?.findMany === "function" &&
+    typeof prisma.skillSkipAttempt?.findMany === "function"
+
+  const [
+    nodesRaw,
+    edgesRaw,
+    progressRows,
+    completionRows,
+    skipQuestionRows,
+    skipChallengeRows,
+    skipAttemptRows,
+  ] = await Promise.all([
     prisma.skillNode.findMany({
       where: editor ? undefined : { isPublished: true },
       include: {
@@ -184,7 +285,57 @@ export async function getAcademySkillTree(actor: AuthUser) {
     prisma.memberSkillProblemCompletion.findMany({
       where: { userId: actor.id },
     }),
+    hasSkipModels
+      ? prisma.skillSkipQuestion.findMany({
+          select: { nodeId: true },
+        })
+      : Promise.resolve([] as Array<{ nodeId: string }>),
+    hasSkipModels
+      ? prisma.skillSkipChallengeProblem.findMany({
+          select: { nodeId: true },
+        })
+      : Promise.resolve([] as Array<{ nodeId: string }>),
+    hasSkipModels
+      ? prisma.skillSkipAttempt.findMany({
+          where: { userId: actor.id },
+          orderBy: [{ startedAt: "desc" }],
+        })
+      : Promise.resolve(
+          [] as Array<{
+            id: string
+            nodeId: string
+            status: SkillSkipAttemptStatus
+            startedAt: Date
+            expiresAt: Date
+            cooldownUntil: Date | null
+            durationMinutes: number
+          }>,
+        ),
   ])
+
+  const skipQCountByNodeId = new Map<string, number>()
+  for (const row of skipQuestionRows) {
+    skipQCountByNodeId.set(
+      row.nodeId,
+      (skipQCountByNodeId.get(row.nodeId) ?? 0) + 1,
+    )
+  }
+  const skipChallengeCountByNodeId = new Map<string, number>()
+  for (const row of skipChallengeRows) {
+    skipChallengeCountByNodeId.set(
+      row.nodeId,
+      (skipChallengeCountByNodeId.get(row.nodeId) ?? 0) + 1,
+    )
+  }
+  const skipAttemptsByNodeId = new Map<
+    string,
+    typeof skipAttemptRows
+  >()
+  for (const row of skipAttemptRows) {
+    const existing = skipAttemptsByNodeId.get(row.nodeId) ?? []
+    existing.push(row)
+    skipAttemptsByNodeId.set(row.nodeId, existing)
+  }
 
   const visibleNodeIds = new Set(nodesRaw.map((n) => n.id))
   const edges = edgesRaw.filter(
@@ -325,6 +476,36 @@ export async function getAcademySkillTree(actor: AuthUser) {
         : problems.filter((p) => p.required).length
 
     const stored = storedProgressByNodeId.get(node.id)
+    const now = new Date()
+    const nodeAttempts = skipAttemptsByNodeId.get(node.id) ?? []
+    const activeSkip = nodeAttempts.find(
+      (a) => a.status === SkillSkipAttemptStatus.ACTIVE && a.expiresAt > now,
+    )
+    let effectiveCooldown: Date | null = null
+    for (const att of nodeAttempts) {
+      if (att.cooldownUntil && att.cooldownUntil > now) {
+        if (!effectiveCooldown || att.cooldownUntil > effectiveCooldown) {
+          effectiveCooldown = att.cooldownUntil
+        }
+      } else if (
+        att.status === SkillSkipAttemptStatus.ACTIVE &&
+        att.expiresAt <= now
+      ) {
+        const expCd = new Date(att.expiresAt.getTime() + 24 * 60 * 60_000)
+        if (expCd > now && (!effectiveCooldown || expCd > effectiveCooldown)) {
+          effectiveCooldown = expCd
+        }
+      }
+    }
+    const latestAtt = nodeAttempts[0]
+    const lastAttemptStatus: SkillSkipAttemptStatus | null = latestAtt
+      ? latestAtt.status === SkillSkipAttemptStatus.ACTIVE &&
+        latestAtt.expiresAt <= now
+        ? SkillSkipAttemptStatus.FAILED
+        : latestAtt.status
+      : null
+    const qCount = skipQCountByNodeId.get(node.id) ?? 0
+    const chCount = skipChallengeCountByNodeId.get(node.id) ?? 0
 
     return {
       id: node.id,
@@ -348,6 +529,21 @@ export async function getAcademySkillTree(actor: AuthUser) {
       completedAt: stored?.completedAt ? stored.completedAt.toISOString() : null,
       skippedAt: stored?.skippedAt ? stored.skippedAt.toISOString() : null,
       problems,
+      skipTest: {
+        questionCount: qCount,
+        challengeCount: chCount,
+        available: chCount > 0,
+        durationMinutes: 35,
+        activeAttempt: activeSkip
+          ? {
+              id: activeSkip.id,
+              startedAt: activeSkip.startedAt.toISOString(),
+              expiresAt: activeSkip.expiresAt.toISOString(),
+            }
+          : null,
+        cooldownUntil: effectiveCooldown ? effectiveCooldown.toISOString() : null,
+        lastAttemptStatus,
+      },
     }
   })
 
@@ -684,7 +880,7 @@ export async function verifySkillNodeProblems(params: {
   }
 }
 
-function isHttpUrl(val: string): boolean {
+export function isHttpUrl(val: string): boolean {
   try {
     const parsed = new URL(val)
     return parsed.protocol === "http:" || parsed.protocol === "https:"
@@ -770,7 +966,7 @@ export const resetSkillTreeSchema = z.object({
   mode: z.enum(["MERGE_MISSING", "REPLACE_ALL"]).default("MERGE_MISSING"),
 })
 
-function assertCurriculumManager(actor: AuthUser) {
+export function assertCurriculumManager(actor: AuthUser) {
   if (!canManageCurriculum(actor)) {
     throw new HttpError(
       403,
@@ -1322,7 +1518,9 @@ export async function resetSkillTreeToDefaults(params: {
         metadata: { mode: params.input.mode },
       },
     })
-  })
+  },
+  { maxWait: 10_000, timeout: 30_000 },
+  )
 
   return getAcademySkillTree(params.actor)
 }

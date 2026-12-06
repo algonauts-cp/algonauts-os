@@ -15,6 +15,7 @@ import {
   announceContestSchema,
   createAcademyContest,
   createContestSchema,
+  deleteAcademyContest,
   exportAcademyLeaderboardCsv,
   getAcademyLeaderboard,
   listAcademyContests,
@@ -30,6 +31,16 @@ import {
   upsertContestParticipations,
   upsertParticipationSchema,
 } from "./academy.service.js"
+import {
+  checkSkipTestCodeforcesProgress,
+  getSkipConfigForEditor,
+  getSkipTestStateForMember,
+  saveSkipConfigForEditor,
+  saveSkipConfigSchema,
+  startSkipTest,
+  submitSkipTest,
+  submitSkipTestSchema,
+} from "./skill-skip.service.js"
 import {
   createSkillEdge,
   createSkillEdgeSchema,
@@ -250,6 +261,22 @@ academyRouter.patch(
         actor: req.authUser!,
         contestId: getParam(req, "id"),
         input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.delete(
+  "/contests/:id",
+  requirePermission("academy:manage_contests"),
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await deleteAcademyContest({
+        actor: req.authUser!,
+        contestId: getParam(req, "id"),
       })
       res.json(result)
     } catch (error) {
@@ -529,6 +556,123 @@ academyRouter.post(
       res.json(
         await resetSkillTreeToDefaults({
           actor: req.authUser!,
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.get(
+  "/skill-tree/nodes/:nodeId/skip-config",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await getSkipConfigForEditor({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.put(
+  "/skill-tree/nodes/:nodeId/skip-config",
+  requireCurriculumManage,
+  async (req: Request, res: Response, next) => {
+    const parsed = saveSkipConfigSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ??
+          "Invalid skip test authoring payload.",
+      })
+      return
+    }
+    try {
+      res.json(
+        await saveSkipConfigForEditor({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+          input: parsed.data,
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.get(
+  "/skill-tree/nodes/:nodeId/skip-test",
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await getSkipTestStateForMember({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/nodes/:nodeId/skip-test/start",
+  async (req: Request, res: Response, next) => {
+    try {
+      res.status(201).json(
+        await startSkipTest({
+          actor: req.authUser!,
+          nodeId: getParam(req, "nodeId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/skip-attempts/:attemptId/check-cf",
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(
+        await checkSkipTestCodeforcesProgress({
+          actor: req.authUser!,
+          attemptId: getParam(req, "attemptId"),
+        }),
+      )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/skip-attempts/:attemptId/submit",
+  async (req: Request, res: Response, next) => {
+    const parsed = submitSkipTestSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid skip test answers.",
+      })
+      return
+    }
+    try {
+      res.json(
+        await submitSkipTest({
+          actor: req.authUser!,
+          attemptId: getParam(req, "attemptId"),
           input: parsed.data,
         }),
       )
