@@ -12,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   SubmitReimbursementDialog,
   type SubmitReimbursementInput,
@@ -21,6 +22,7 @@ import {
   formatInr,
   getClaimStatusBadgeVariant,
 } from "@/lib/finance-utils"
+import { sanitizeHttpUrl } from "@/lib/safe-format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -246,6 +248,11 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
     claim: ReimbursementClaimRecord
     mode: "reimburse" | "reject"
   } | null>(null)
+  const [confirmWithdrawClaim, setConfirmWithdrawClaim] =
+    useState<ReimbursementClaimRecord | null>(null)
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(
+    null,
+  )
 
   const reload = useCallback(async () => {
     setIsRefreshing(true)
@@ -388,6 +395,7 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
     try {
       const next = await withdrawReimbursementClaim(claim.id)
       setWorkspace(next)
+      setConfirmWithdrawClaim(null)
       setBanner({
         type: "success",
         message: `Withdrew claim ${claim.claimCode}.`,
@@ -408,6 +416,7 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
     try {
       const next = await deleteFinanceTransaction(txId)
       setWorkspace(next)
+      setConfirmDeleteTxId(null)
     } catch (err) {
       setBanner({
         type: "error",
@@ -487,9 +496,21 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
         </div>
       )}
 
-      {loading || !workspace ? (
+      {loading ? (
         <div className="p-10 text-center font-mono text-xs text-muted-foreground">
           Loading Finance Ledger...
+        </div>
+      ) : !workspace ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border p-10 text-center text-xs text-muted-foreground">
+          <span>Could not load the finance workspace.</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void reload()}
+          >
+            Retry
+          </Button>
         </div>
       ) : (
         <>
@@ -689,62 +710,84 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="inline-flex items-center gap-1">
-                              {claim.receiptUrl && (
-                                <a
-                                  href={claim.receiptUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title="Open receipt"
-                                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                                >
-                                  <ExternalLink className="size-3.5" />
-                                </a>
-                              )}
+                              {(() => {
+                                const safeUrl = sanitizeHttpUrl(claim.receiptUrl)
+                                return safeUrl ? (
+                                  <a
+                                    href={safeUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title="Open receipt"
+                                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  >
+                                    <ExternalLink className="size-3.5" />
+                                  </a>
+                                ) : null
+                              })()}
                               {canManage && claim.status === "SUBMITTED" && (
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="outline"
                                   className="h-7 gap-1 px-2 text-[11px]"
-                                  disabled={busyKey === `approve:${claim.id}`}
+                                  disabled={
+                                    claim.claimant.id === actor.id ||
+                                    busyKey === `approve:${claim.id}`
+                                  }
+                                  title={
+                                    claim.claimant.id === actor.id
+                                      ? "Another finance approver must approve your own claim"
+                                      : "Approve claim"
+                                  }
                                   onClick={() => void handleApproveClaim(claim)}
                                 >
                                   <Check className="size-3" />
                                   Approve
                                 </Button>
                               )}
+                              {canManage && claim.status === "APPROVED" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-7 px-2 text-[11px]"
+                                  disabled={claim.claimant.id === actor.id}
+                                  title={
+                                    claim.claimant.id === actor.id
+                                      ? "Another finance approver must disburse your own claim"
+                                      : "Record payout & expense"
+                                  }
+                                  onClick={() =>
+                                    setPayoutModal({
+                                      claim,
+                                      mode: "reimburse",
+                                    })
+                                  }
+                                >
+                                  Mark Paid
+                                </Button>
+                              )}
                               {canManage &&
                                 (claim.status === "SUBMITTED" ||
                                   claim.status === "APPROVED") && (
-                                  <>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      className="h-7 px-2 text-[11px]"
-                                      onClick={() =>
-                                        setPayoutModal({
-                                          claim,
-                                          mode: "reimburse",
-                                        })
-                                      }
-                                    >
-                                      Mark Paid
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      size="icon-sm"
-                                      variant="ghost"
-                                      title="Reject claim"
-                                      onClick={() =>
-                                        setPayoutModal({
-                                          claim,
-                                          mode: "reject",
-                                        })
-                                      }
-                                    >
-                                      <XCircle className="size-3.5" />
-                                    </Button>
-                                  </>
+                                  <Button
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    disabled={claim.claimant.id === actor.id}
+                                    title={
+                                      claim.claimant.id === actor.id
+                                        ? "Use Withdraw to cancel your own claim"
+                                        : "Reject claim"
+                                    }
+                                    onClick={() =>
+                                      setPayoutModal({
+                                        claim,
+                                        mode: "reject",
+                                      })
+                                    }
+                                  >
+                                    <XCircle className="size-3.5" />
+                                  </Button>
                                 )}
                               {claim.status === "SUBMITTED" &&
                                 (claim.claimant.id === actor.id || canManage) && (
@@ -753,9 +796,10 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
                                     size="icon-sm"
                                     variant="ghost"
                                     title="Withdraw claim"
+                                    aria-label="Withdraw claim"
                                     disabled={busyKey === `withdraw:${claim.id}`}
                                     onClick={() =>
-                                      void handleWithdrawClaim(claim)
+                                      setConfirmWithdrawClaim(claim)
                                     }
                                   >
                                     <Trash2 className="size-3.5" />
@@ -838,24 +882,28 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="inline-flex items-center gap-1">
-                              {tx.receiptUrl && (
-                                <a
-                                  href={tx.receiptUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title="Open document"
-                                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                                >
-                                  <ExternalLink className="size-3.5" />
-                                </a>
-                              )}
+                              {(() => {
+                                const safeUrl = sanitizeHttpUrl(tx.receiptUrl)
+                                return safeUrl ? (
+                                  <a
+                                    href={safeUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title="Open document"
+                                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  >
+                                    <ExternalLink className="size-3.5" />
+                                  </a>
+                                ) : null
+                              })()}
                               <Button
                                 type="button"
                                 size="icon-sm"
                                 variant="ghost"
                                 disabled={busyKey === `del-tx:${tx.id}`}
-                                onClick={() => void handleDeleteTx(tx.id)}
+                                onClick={() => setConfirmDeleteTxId(tx.id)}
                                 title="Delete ledger entry"
+                                aria-label="Delete ledger entry"
                               >
                                 <Trash2 className="size-3.5" />
                               </Button>
@@ -1118,6 +1166,47 @@ export function FinanceView({ actor }: { actor: AuthUser }) {
           setWorkspace(next)
           setPayoutModal(null)
           setBanner({ type: "success", message: msg })
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmWithdrawClaim)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmWithdrawClaim(null)
+        }}
+        title="Withdraw Reimbursement Claim"
+        description={
+          confirmWithdrawClaim
+            ? `Withdraw ${confirmWithdrawClaim.claimCode} (${confirmWithdrawClaim.title}) for ${formatInr(confirmWithdrawClaim.amountInr)}?`
+            : ""
+        }
+        confirmLabel="Withdraw Claim"
+        busy={Boolean(
+          confirmWithdrawClaim &&
+            busyKey === `withdraw:${confirmWithdrawClaim.id}`,
+        )}
+        onConfirm={() => {
+          if (confirmWithdrawClaim) {
+            return handleWithdrawClaim(confirmWithdrawClaim)
+          }
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDeleteTxId)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteTxId(null)
+        }}
+        title="Delete Ledger Entry"
+        description="Permanently delete this ledger transaction from the club finance log?"
+        confirmLabel="Delete Entry"
+        busy={Boolean(
+          confirmDeleteTxId && busyKey === `del-tx:${confirmDeleteTxId}`,
+        )}
+        onConfirm={() => {
+          if (confirmDeleteTxId) {
+            return handleDeleteTx(confirmDeleteTxId)
+          }
         }}
       />
     </div>

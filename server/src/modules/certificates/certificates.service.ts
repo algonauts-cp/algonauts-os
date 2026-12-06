@@ -167,14 +167,17 @@ async function assertCanManageEventCertificates(params: {
     event.roster.find((r) => r.userId === params.actor.id) ?? null
   const isEventLead =
     event.leadUserId === params.actor.id || Boolean(actorRoster?.isEventLead)
+  const isEventScopedAllowed =
+    Boolean(actorRoster) &&
+    (params.actor.permissions.includes("tasks:manage") ||
+      params.actor.permissions.includes("events:manage_roles"))
   const allowed =
     params.actor.isAdmin ||
     isEventLead ||
     actorRoster?.temporaryRole === "REGISTRATION_DESK" ||
     params.actor.permissions.includes("events:create") ||
-    params.actor.permissions.includes("tasks:manage") ||
-    params.actor.permissions.includes("events:manage_roles") ||
-    params.actor.permissions.includes("forms:manage")
+    params.actor.permissions.includes("forms:manage") ||
+    isEventScopedAllowed
 
   if (!allowed) {
     throw new HttpError(
@@ -229,6 +232,19 @@ async function issueCertificatesBatch(params: {
     throw new HttpError(400, "Select or add at least one eligible recipient.")
   }
 
+  if (
+    params.sendEmail &&
+    !params.actor.isAdmin &&
+    !params.actor.permissions.includes("mail:send") &&
+    !params.actor.permissions.includes("events:create") &&
+    !params.actor.permissions.includes("academy:manage_contests")
+  ) {
+    throw new HttpError(
+      403,
+      "Club Mailer (mail:send) or primary organizer permission is required to dispatch certificate emails.",
+    )
+  }
+
   const prisma = requirePrismaClient()
   const dedupedTargets = new Map<string, NormalizedRecipientTarget>()
   for (const t of params.targets) {
@@ -246,57 +262,63 @@ async function issueCertificatesBatch(params: {
 
   const normalizedList = Array.from(dedupedTargets.values())
   const targetEmails = Array.from(new Set(normalizedList.map((t) => t.email)))
-
-  const [matchedUsers, existingCerts] = await Promise.all([
-    prisma.user.findMany({
-      where: { email: { in: targetEmails } },
-      select: { id: true, email: true },
-    }),
-    params.eventId || params.contestId
-      ? prisma.certificate.findMany({
-          where: {
-            revokedAt: null,
-            ...(params.eventId ? { eventId: params.eventId } : {}),
-            ...(params.contestId ? { contestId: params.contestId } : {}),
-            recipientEmail: { in: targetEmails },
-          },
-          select: { recipientEmail: true, roleTitle: true },
-        })
-      : Promise.resolve([]),
-  ])
-
-  const userByEmail = new Map(
-    matchedUsers.map((u) => [u.email.toLowerCase(), u.id]),
-  )
-  const existingPairs = new Set(
-    existingCerts.map(
-      (c) =>
-        `${c.recipientEmail.toLowerCase()}::${c.roleTitle.trim().toLowerCase()}`,
-    ),
-  )
-
-  const toCreate = normalizedList.filter(
-    (t) => !existingPairs.has(`${t.email}::${t.roleTitle.toLowerCase()}`),
-  )
-  const skippedDuplicates = normalizedList.length - toCreate.length
-
-  if (toCreate.length === 0) {
-    return {
-      issuedCount: 0,
-      skippedDuplicates,
-      createdCerts: [] as Array<
-        Prisma.CertificateGetPayload<{ include: typeof certificateInclude }>
-      >,
-    }
-  }
-
   const signName =
     normalizeOptionalString(params.signatoryName) ?? params.actor.name
   const signTitle =
     normalizeOptionalString(params.signatoryTitle) ?? "Algonauts Club Lead"
   const cleanNotes = normalizeOptionalString(params.notes)
 
-  const createdCerts = await prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      if (params.eventId) {
+        await tx.$executeRaw`SELECT id FROM "Event" WHERE id = ${params.eventId} FOR UPDATE`
+      } else if (params.contestId) {
+        await tx.$executeRaw`SELECT id FROM "AcademyContest" WHERE id = ${params.contestId} FOR UPDATE`
+      }
+    }
+
+    const [matchedUsers, existingCerts] = await Promise.all([
+      tx.user.findMany({
+        where: { email: { in: targetEmails } },
+        select: { id: true, email: true },
+      }),
+      params.eventId || params.contestId
+        ? tx.certificate.findMany({
+            where: {
+              revokedAt: null,
+              ...(params.eventId ? { eventId: params.eventId } : {}),
+              ...(params.contestId ? { contestId: params.contestId } : {}),
+              recipientEmail: { in: targetEmails },
+            },
+            select: { recipientEmail: true, roleTitle: true },
+          })
+        : Promise.resolve([]),
+    ])
+
+    const userByEmail = new Map(
+      matchedUsers.map((u) => [u.email.toLowerCase(), u.id]),
+    )
+    const existingPairs = new Set(
+      existingCerts.map(
+        (c) =>
+          `${c.recipientEmail.toLowerCase()}::${c.roleTitle.trim().toLowerCase()}`,
+      ),
+    )
+
+    const toCreate = normalizedList.filter(
+      (t) => !existingPairs.has(`${t.email}::${t.roleTitle.toLowerCase()}`),
+    )
+    const skippedDuplicates = normalizedList.length - toCreate.length
+
+    if (toCreate.length === 0) {
+      return {
+        skippedDuplicates,
+        createdRows: [] as Array<
+          Prisma.CertificateGetPayload<{ include: typeof certificateInclude }>
+        >,
+      }
+    }
+
     const createdRows = []
     for (const item of toCreate) {
       const cert = await tx.certificate.create({
@@ -334,8 +356,11 @@ async function issueCertificatesBatch(params: {
       },
     })
 
-    return createdRows
+    return { skippedDuplicates, createdRows }
   })
+
+  const createdCerts = txResult.createdRows
+  const skippedDuplicates = txResult.skippedDuplicates
 
   if (params.sendEmail && createdCerts.length > 0) {
     const clientOrigin = env.CLIENT_ORIGIN.replace(/\/+$/, "")

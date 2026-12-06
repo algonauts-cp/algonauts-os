@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react"
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -339,6 +340,7 @@ export function MailerView({
   actor: AuthUser
   initialBanner?: { type: "success" | "error"; message: string } | null
 }) {
+  const canSendMail = actor.isAdmin || actor.permissions.includes("mail:send")
   const [subTab, setSubTab] = useState<MailSubTab>("compose")
   const [workspace, setWorkspace] = useState<MailWorkspaceResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -376,6 +378,10 @@ export function MailerView({
   const [tplSubject, setTplSubject] = useState("")
   const [tplBody, setTplBody] = useState("")
   const [creatingTpl, setCreatingTpl] = useState(false)
+  const [confirmBlastOpen, setConfirmBlastOpen] = useState(false)
+  const [confirmDeleteTpl, setConfirmDeleteTpl] =
+    useState<MailTemplateRecord | null>(null)
+  const [deletingTplId, setDeletingTplId] = useState<string | null>(null)
 
   const reload = useCallback(async () => {
     setIsRefreshing(true)
@@ -545,8 +551,7 @@ export function MailerView({
     }
   }
 
-  const handleSendBlast = async (e: FormEvent) => {
-    e.preventDefault()
+  const executeSendBlast = async () => {
     setSendingBlast(true)
     setBanner(null)
     try {
@@ -556,6 +561,7 @@ export function MailerView({
         bodyMarkdown: bodyMarkdown.trim(),
         linkUrl: linkUrl.trim() || null,
       })
+      setConfirmBlastOpen(false)
       reload()
       setBanner({
         type:
@@ -576,6 +582,14 @@ export function MailerView({
     } finally {
       setSendingBlast(false)
     }
+  }
+
+  const handleSendBlast = (e: FormEvent) => {
+    e.preventDefault()
+    if (!canSendMail || !subject.trim() || !bodyMarkdown.trim()) {
+      return
+    }
+    setConfirmBlastOpen(true)
   }
 
   const handleCreateTemplate = async (e: FormEvent) => {
@@ -607,15 +621,19 @@ export function MailerView({
   }
 
   const handleDeleteTemplate = async (templateId: string) => {
+    setDeletingTplId(templateId)
     try {
       const next = await deleteMailTemplate(templateId)
       setWorkspace(next)
+      setConfirmDeleteTpl(null)
     } catch (err) {
       setBanner({
         type: "error",
         message:
           err instanceof ApiError ? err.message : "Failed to delete template.",
       })
+    } finally {
+      setDeletingTplId(null)
     }
   }
 
@@ -698,9 +716,21 @@ export function MailerView({
         </div>
       )}
 
-      {loading || !workspace ? (
+      {loading ? (
         <div className="p-10 text-center font-mono text-xs text-muted-foreground">
           Loading Club Mailer...
+        </div>
+      ) : !workspace ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border p-10 text-center text-xs text-muted-foreground">
+          <span>Could not load the Club Mailer workspace.</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void reload()}
+          >
+            Retry
+          </Button>
         </div>
       ) : subTab === "compose" ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -850,11 +880,12 @@ export function MailerView({
                     <Label className="text-xs">Check-In Filter</Label>
                     <Select
                       value={checkinStatus}
-                      onValueChange={(v) =>
+                      onValueChange={(v) => {
                         setCheckinStatus(
                           v as "ALL" | "REGISTERED" | "CHECKED_IN",
                         )
-                      }
+                        setPreview(null)
+                      }}
                     >
                       <SelectTrigger>
                         <SelectValue />
@@ -1141,8 +1172,14 @@ export function MailerView({
               </div>
             </CardHeader>
 
-            <form onSubmit={(e) => void handleSendBlast(e)}>
+            <form onSubmit={handleSendBlast}>
               <CardContent className="space-y-4 pt-4">
+                {!canSendMail && (
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                    Read-only mailer view (`view:mail`). Dispatching emails or
+                    editing templates requires the `mail:send` permission.
+                  </div>
+                )}
                 <AiAutofillBar
                   formKey="mail_compose"
                   getCurrentValues={() => ({
@@ -1216,7 +1253,10 @@ export function MailerView({
                     size="sm"
                     variant="outline"
                     disabled={
-                      sendingTest || !subject.trim() || !bodyMarkdown.trim()
+                      !canSendMail ||
+                      sendingTest ||
+                      !subject.trim() ||
+                      !bodyMarkdown.trim()
                     }
                     onClick={() => void handleSendTest()}
                   >
@@ -1234,7 +1274,10 @@ export function MailerView({
                 <Button
                   type="submit"
                   disabled={
-                    sendingBlast || !subject.trim() || !bodyMarkdown.trim()
+                    !canSendMail ||
+                    sendingBlast ||
+                    !subject.trim() ||
+                    !bodyMarkdown.trim()
                   }
                   className="gap-1.5"
                 >
@@ -1291,13 +1334,15 @@ export function MailerView({
                     >
                       Use Template
                     </Button>
-                    {!tpl.isBuiltIn && (
+                    {!tpl.isBuiltIn && canSendMail && (
                       <Button
                         type="button"
                         size="icon-sm"
                         variant="ghost"
-                        onClick={() => void handleDeleteTemplate(tpl.id)}
+                        disabled={deletingTplId === tpl.id}
+                        onClick={() => setConfirmDeleteTpl(tpl)}
                         title="Delete template"
+                        aria-label={`Delete ${tpl.name}`}
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -1375,7 +1420,11 @@ export function MailerView({
                 </div>
               </CardContent>
               <CardFooter className="justify-end border-t border-border/70 pt-4">
-                <Button type="submit" disabled={creatingTpl} className="gap-1.5">
+                <Button
+                  type="submit"
+                  disabled={!canSendMail || creatingTpl}
+                  className="gap-1.5"
+                >
                   <Plus className="size-3.5" />
                   <span>{creatingTpl ? "Saving..." : "Save Template"}</span>
                 </Button>
@@ -1473,6 +1522,49 @@ export function MailerView({
           </Card>
         </div>
       )}
+
+      <ConfirmActionDialog
+        open={confirmBlastOpen}
+        onOpenChange={setConfirmBlastOpen}
+        title={
+          workspace?.settings.provider === "DRY_RUN"
+            ? "Simulate Email Blast (Dry-Run)"
+            : "Send Club Email Blast"
+        }
+        destructive={workspace?.settings.provider !== "DRY_RUN"}
+        description={
+          workspace?.settings.provider === "DRY_RUN"
+            ? `Simulate dispatching "${subject.trim()}" to ${preview ? `${preview.totalCount} previewed recipient(s)` : "the selected audience"} in Dry-Run mode?`
+            : `Send "${subject.trim()}" via ${workspace?.settings.provider ?? "live mail"} to ${preview ? `${preview.totalCount} previewed recipient(s)` : "all matching recipients"}?`
+        }
+        confirmLabel={
+          workspace?.settings.provider === "DRY_RUN"
+            ? "Run Simulation"
+            : "Send Blast Now"
+        }
+        busy={sendingBlast}
+        onConfirm={executeSendBlast}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDeleteTpl)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteTpl(null)
+        }}
+        title="Delete Email Template"
+        description={
+          confirmDeleteTpl
+            ? `Delete saved template "${confirmDeleteTpl.name}"?`
+            : ""
+        }
+        confirmLabel="Delete Template"
+        busy={Boolean(confirmDeleteTpl && deletingTplId === confirmDeleteTpl.id)}
+        onConfirm={() => {
+          if (confirmDeleteTpl) {
+            return handleDeleteTemplate(confirmDeleteTpl.id)
+          }
+        }}
+      />
     </div>
   )
 }

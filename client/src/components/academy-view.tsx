@@ -139,7 +139,13 @@ export function AcademyView({
   const [selectedYear, setSelectedYear] = useState<string>("all")
   const [sortBy, setSortBy] = useState<string>("rating")
   const [search, setSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [contestFilter, setContestFilter] = useState<ContestFilter>("all")
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search), 300)
+    return () => window.clearTimeout(id)
+  }, [search])
 
   const [leaderboardData, setLeaderboardData] =
     useState<AcademyLeaderboardResponse | null>(null)
@@ -180,7 +186,7 @@ export function AcademyView({
                 ? parsedYear
                 : null,
             sort: sortBy,
-            search,
+            search: debouncedSearch,
           },
           signal,
         ),
@@ -193,7 +199,7 @@ export function AcademyView({
         options: optsRes,
       }
     },
-    [canManageContests, contestFilter, search, selectedYear, sortBy],
+    [canManageContests, contestFilter, debouncedSearch, selectedYear, sortBy],
   )
 
   const reloadAcademyData = useCallback(async () => {
@@ -1373,30 +1379,22 @@ export function AcademyView({
           <Card>
             <CardHeader className="border-b border-border/70 pb-4">
               <CardTitle className="text-sm font-medium">
-                Scheduled Codeforces Sync Webhook
+                Scheduled Codeforces Sync Status
               </CardTitle>
               <CardDescription className="text-xs">
-                Keep club ratings and recent solves fresh automatically on the $0
-                Render Free setup via cron-job.org.
+                Background schedule telemetry for automatic club ratings and
+                problem activity refreshes.
               </CardDescription>
             </CardHeader>
 
             <CardContent className="space-y-2 pt-4 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Endpoint</span>
-                <span className="font-mono">
-                  POST /api/academy/codeforces/sync-cron
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">CRON_SECRET</span>
+                <span className="text-muted-foreground">Sync Authorization</span>
                 <Badge
                   variant={summary?.cronConfigured ? "default" : "outline"}
                   className="font-mono text-[10px]"
                 >
-                  {summary?.cronConfigured
-                    ? "Configured"
-                    : "Optional CRON_SECRET unset"}
+                  {summary?.cronConfigured ? "Configured" : "Not configured"}
                 </Badge>
               </div>
               <div className="flex items-center justify-between">

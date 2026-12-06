@@ -15,6 +15,18 @@ function getEncryptionKey(): Buffer {
   return crypto.createHash("sha256").update(devSeed).digest()
 }
 
+function getHmacStateKey(): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      getEncryptionKey(),
+      Buffer.alloc(0),
+      Buffer.from("algonauts-signed-state-hmac-v1", "utf8"),
+      32,
+    ),
+  )
+}
+
 export function encryptSecret(plaintext: string): string {
   const key = getEncryptionKey()
   const iv = crypto.randomBytes(12)
@@ -68,7 +80,7 @@ export function tryDecryptSecret(
 }
 
 export function signSignedState(payload: Record<string, unknown>): string {
-  const key = getEncryptionKey()
+  const key = getHmacStateKey()
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
   const signature = crypto
     .createHmac("sha256", key)
@@ -90,7 +102,7 @@ export function verifySignedState<T extends Record<string, unknown>>(
     return null
   }
 
-  const key = getEncryptionKey()
+  const key = getHmacStateKey()
   const expectedSig = crypto
     .createHmac("sha256", key)
     .update(body)

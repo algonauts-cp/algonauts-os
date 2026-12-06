@@ -52,13 +52,14 @@ const optionalWebhookSchema = z
         const parsed = new URL(val)
         return (
           parsed.protocol === "https:" &&
-          parsed.hostname.endsWith("slack.com")
+          parsed.hostname === "hooks.slack.com" &&
+          parsed.pathname.startsWith("/services/")
         )
       } catch {
         return false
       }
     },
-    "Webhook URL must be a valid https://hooks.slack.com/... URL.",
+    "Webhook URL must be a valid https://hooks.slack.com/services/... URL.",
   )
   .optional()
   .nullable()
@@ -210,6 +211,16 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
   return trimmed.length > 0 ? trimmed : null
 }
 
+function escapeSlackMrkdwnToken(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("|", "/")
+    .replaceAll("\r", " ")
+    .replaceAll("\n", " ")
+}
+
 function formatSlackLinkText(
   baseText: string,
   linkUrl: string | null | undefined,
@@ -219,7 +230,16 @@ function formatSlackLinkText(
   if (!normalizedUrl) {
     return baseText
   }
-  return `${baseText}\n<${normalizedUrl}|${label}>`
+  try {
+    const parsed = new URL(normalizedUrl)
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return baseText
+    }
+    const safeUrl = parsed.toString().replaceAll("|", "%7C").replaceAll(">", "%3E")
+    return `${baseText}\n<${safeUrl}|${escapeSlackMrkdwnToken(label)}>`
+  } catch {
+    return baseText
+  }
 }
 
 export async function listSlackWorkspaces(actor: AuthUser) {

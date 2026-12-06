@@ -33,13 +33,41 @@ const CHECKIN_MAPPINGS = new Set([
   "NOTES",
 ])
 
-export const aiAutofillSchema = z.object({
-  formKey: z.enum(AI_AUTOFILL_FORM_KEYS),
-  prompt: z.string().trim().max(6000).default(""),
-  currentValues: z.record(z.string(), z.unknown()).default({}),
-  context: z.record(z.string(), z.unknown()).default({}),
-  preferLocalOnly: z.boolean().default(false),
-})
+export const aiAutofillSchema = z
+  .object({
+    formKey: z.enum(AI_AUTOFILL_FORM_KEYS),
+    prompt: z.string().trim().max(6000).default(""),
+    currentValues: z.record(z.string(), z.unknown()).default({}),
+    context: z.record(z.string(), z.unknown()).default({}),
+    preferLocalOnly: z.boolean().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (Object.keys(data.currentValues).length > 40) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["currentValues"],
+        message: "Too many fields in currentValues (max 40).",
+      })
+    }
+    if (Object.keys(data.context).length > 40) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["context"],
+        message: "Too many keys in context (max 40).",
+      })
+    }
+    if (
+      JSON.stringify(data.currentValues).length +
+        JSON.stringify(data.context).length >
+      24_000
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["context"],
+        message: "AI autofill context exceeds 24 KB limit.",
+      })
+    }
+  })
 
 function sanitizeFormFieldsArray(raw: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(raw)) return []

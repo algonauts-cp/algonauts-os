@@ -17,7 +17,12 @@ import {
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import { slugifyLabel } from "../../lib/slug.js"
-import { type AuthUser, isAdminRole } from "../auth/auth.service.js"
+import {
+  type AuthUser,
+  isAdminRole,
+  serializeAuthUser,
+  userWithRolesInclude,
+} from "../auth/auth.service.js"
 import { dispatchEmailViaProvider, renderClubEmail } from "./mail.transport.js"
 
 const MAIL_PROVIDER_VALUES = [
@@ -800,9 +805,13 @@ export async function completeGmailOAuth(params: {
   const prisma = requirePrismaClient()
   const actor = await prisma.user.findUnique({
     where: { id: verified.actorUserId },
-    select: { id: true, isActive: true, baseRole: true },
+    include: userWithRolesInclude,
   })
-  if (!actor || !actor.isActive || !isAdminRole(actor.baseRole)) {
+  if (
+    !actor ||
+    !actor.isActive ||
+    (!isAdminRole(actor.baseRole) && !serializeAuthUser(actor).isAdmin)
+  ) {
     throw new HttpError(
       403,
       "Only active club administrators can authorize club Gmail delivery.",

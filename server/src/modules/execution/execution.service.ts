@@ -2,7 +2,6 @@ import { z } from "zod"
 import {
   AssetStage,
   CheckinStatus,
-  EventStatus,
   IncidentCategory,
   IncidentSeverity,
   IncidentStatus,
@@ -226,11 +225,7 @@ async function loadExecutionAuthContext(params: {
     role === "STAGE_COORDINATOR"
 
   const canViewWorkspace =
-    canReportIncident ||
-    params.actor.permissions.includes("view:events") ||
-    event.status === EventStatus.READY ||
-    event.status === EventStatus.LIVE ||
-    event.status === EventStatus.COMPLETED
+    canReportIncident || params.actor.permissions.includes("view:events")
 
   if (!canViewWorkspace) {
     throw new HttpError(
@@ -300,6 +295,9 @@ async function syncRoomCheckinOccupancy(
   }
 
   if (params.nextRoomId) {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "EventRoom" WHERE id = ${params.nextRoomId} FOR UPDATE`
+    }
     const target = await tx.eventRoom.findFirst({
       where: { id: params.nextRoomId, eventId: params.eventId },
     })
@@ -338,6 +336,9 @@ async function syncRoomCheckinOccupancy(
   }
 
   if (params.prevRoomId) {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "EventRoom" WHERE id = ${params.prevRoomId} FOR UPDATE`
+    }
     const prev = await tx.eventRoom.findFirst({
       where: { id: params.prevRoomId, eventId: params.eventId },
     })
@@ -636,6 +637,9 @@ export async function registerEventParticipant(params: {
   }
 
   const createdPassCode = await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "Event" WHERE id = ${params.eventId} FOR UPDATE`
+    }
     const existingCodes = await tx.eventCheckin.findMany({
       where: { eventId: params.eventId },
       select: { passCode: true },
@@ -763,48 +767,53 @@ export async function importEventCheckinsCsv(params: {
 
   const dataRows = hasHeader ? matrix.slice(1) : matrix
   const prisma = requirePrismaClient()
-  const existingRows = await prisma.eventCheckin.findMany({
-    where: { eventId: params.eventId },
-    select: { participantEmail: true, passCode: true },
-  })
-  const seenEmails = new Set(
-    existingRows.map((r) => r.participantEmail.toLowerCase()),
-  )
-  let nextNum = getNextPassCodeNumber(existingRows.map((r) => r.passCode))
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-  const toCreate: Prisma.EventCheckinCreateManyInput[] = []
-  let skippedCount = 0
-
-  for (const row of dataRows) {
-    const rawName = (row[nameIdx] ?? "").trim()
-    const rawEmail = (row[emailIdx] ?? "").trim().toLowerCase()
-    if (!rawName || !rawEmail || !rawEmail.includes("@")) {
-      skippedCount += 1
-      continue
+  const importSummary = await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "Event" WHERE id = ${params.eventId} FOR UPDATE`
     }
-    if (seenEmails.has(rawEmail)) {
-      skippedCount += 1
-      continue
-    }
-    seenEmails.add(rawEmail)
-    toCreate.push({
-      eventId: params.eventId,
-      passCode: formatPassCode(nextNum),
-      participantName: rawName.slice(0, 120),
-      participantEmail: rawEmail.slice(0, 160),
-      rollNumber: rollIdx >= 0 ? (row[rollIdx] ?? "").trim() || null : null,
-      batch: batchIdx >= 0 ? (row[batchIdx] ?? "").trim() || null : null,
-      teamOrHandle:
-        handleIdx >= 0 ? (row[handleIdx] ?? "").trim() || null : null,
-      status: CheckinStatus.REGISTERED,
+    const existingRows = await tx.eventCheckin.findMany({
+      where: { eventId: params.eventId },
+      select: { participantEmail: true, passCode: true },
     })
-    nextNum += 1
-  }
+    const seenEmails = new Set(
+      existingRows.map((r) => r.participantEmail.toLowerCase()),
+    )
+    let nextNum = getNextPassCodeNumber(existingRows.map((r) => r.passCode))
 
-  if (toCreate.length > 0) {
-    await prisma.$transaction([
-      prisma.eventCheckin.createMany({ data: toCreate }),
-      prisma.auditLog.create({
+    const toCreate: Prisma.EventCheckinCreateManyInput[] = []
+    let skippedCount = 0
+
+    for (const row of dataRows) {
+      const rawName = (row[nameIdx] ?? "").trim()
+      const rawEmail = (row[emailIdx] ?? "").trim().toLowerCase()
+      if (!rawName || !rawEmail || !emailRegex.test(rawEmail)) {
+        skippedCount += 1
+        continue
+      }
+      if (seenEmails.has(rawEmail)) {
+        skippedCount += 1
+        continue
+      }
+      seenEmails.add(rawEmail)
+      toCreate.push({
+        eventId: params.eventId,
+        passCode: formatPassCode(nextNum),
+        participantName: rawName.slice(0, 120),
+        participantEmail: rawEmail.slice(0, 160),
+        rollNumber: rollIdx >= 0 ? (row[rollIdx] ?? "").trim() || null : null,
+        batch: batchIdx >= 0 ? (row[batchIdx] ?? "").trim() || null : null,
+        teamOrHandle:
+          handleIdx >= 0 ? (row[handleIdx] ?? "").trim() || null : null,
+        status: CheckinStatus.REGISTERED,
+      })
+      nextNum += 1
+    }
+
+    if (toCreate.length > 0) {
+      await tx.eventCheckin.createMany({ data: toCreate })
+      await tx.auditLog.create({
         data: {
           actorUserId: params.actor.id,
           action: "EXECUTION_CHECKIN_IMPORTED",
@@ -814,17 +823,19 @@ export async function importEventCheckinsCsv(params: {
             skippedCount,
           },
         },
-      }),
-    ])
-  }
+      })
+    }
+
+    return { importedCount: toCreate.length, skippedCount }
+  })
 
   const workspace = await getEventExecutionWorkspace({
     actor: params.actor,
     eventId: params.eventId,
   })
   return {
-    importedCount: toCreate.length,
-    skippedCount,
+    importedCount: importSummary.importedCount,
+    skippedCount: importSummary.skippedCount,
     workspace,
   }
 }
@@ -844,16 +855,18 @@ export async function updateEventCheckin(params: {
   }
 
   const prisma = requirePrismaClient()
-  const existing = await prisma.eventCheckin.findFirst({
-    where: { id: params.checkinId, eventId: params.eventId },
-  })
-  if (!existing) {
-    throw new HttpError(404, "Participant registration record not found.")
-  }
-
-  const nextStatus = params.input.status ?? existing.status
-
   await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "EventCheckin" WHERE id = ${params.checkinId} FOR UPDATE`
+    }
+    const existing = await tx.eventCheckin.findFirst({
+      where: { id: params.checkinId, eventId: params.eventId },
+    })
+    if (!existing) {
+      throw new HttpError(404, "Participant registration record not found.")
+    }
+
+    const nextStatus = params.input.status ?? existing.status
     let nextRoomId =
       params.input.assignedRoomId !== undefined
         ? normalizeOptionalId(params.input.assignedRoomId) ?? null
@@ -941,14 +954,16 @@ export async function deleteEventCheckin(params: {
   }
 
   const prisma = requirePrismaClient()
-  const existing = await prisma.eventCheckin.findFirst({
-    where: { id: params.checkinId, eventId: params.eventId },
-  })
-  if (!existing) {
-    throw new HttpError(404, "Participant registration record not found.")
-  }
-
   await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "EventCheckin" WHERE id = ${params.checkinId} FOR UPDATE`
+    }
+    const existing = await tx.eventCheckin.findFirst({
+      where: { id: params.checkinId, eventId: params.eventId },
+    })
+    if (!existing) {
+      throw new HttpError(404, "Participant registration record not found.")
+    }
     if (
       existing.status === CheckinStatus.CHECKED_IN &&
       existing.assignedRoomId
@@ -1028,43 +1043,46 @@ export async function scanEventParticipantPass(params: {
   const { passCode, fallbackRaw } = extractCheckinLookupToken(params.input.code)
   const prisma = requirePrismaClient()
 
-  const existing = await prisma.eventCheckin.findFirst({
-    where: {
-      eventId: params.eventId,
-      OR: [
-        ...(passCode ? [{ passCode }] : []),
-        { participantEmail: fallbackRaw.toLowerCase() },
-        { rollNumber: { equals: fallbackRaw, mode: "insensitive" } },
-      ],
-    },
-    include: {
-      assignedRoom: { select: roomSelect },
-    },
-  })
-
-  if (!existing) {
-    throw new HttpError(
-      404,
-      `No participant pass matching "${fallbackRaw}" was found on this event.`,
-    )
-  }
-
-  if (existing.status === CheckinStatus.CHECKED_IN) {
-    const workspace = await getEventExecutionWorkspace(params)
-    return {
-      alreadyCheckedIn: true,
-      checkin: {
-        id: existing.id,
-        passCode: existing.passCode,
-        participantName: existing.participantName,
-        participantEmail: existing.participantEmail,
-        assignedRoom: existing.assignedRoom,
+  const scanOutcome = await prisma.$transaction(async (tx) => {
+    const found = await tx.eventCheckin.findFirst({
+      where: {
+        eventId: params.eventId,
+        OR: [
+          ...(passCode ? [{ passCode }] : []),
+          { participantEmail: fallbackRaw.toLowerCase() },
+          { rollNumber: { equals: fallbackRaw, mode: "insensitive" } },
+        ],
       },
-      workspace,
-    }
-  }
+      include: {
+        assignedRoom: { select: roomSelect },
+      },
+    })
 
-  const checkedInRow = await prisma.$transaction(async (tx) => {
+    if (!found) {
+      throw new HttpError(
+        404,
+        `No participant pass matching "${fallbackRaw}" was found on this event.`,
+      )
+    }
+
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "EventCheckin" WHERE id = ${found.id} FOR UPDATE`
+    }
+
+    const existing = await tx.eventCheckin.findUnique({
+      where: { id: found.id },
+      include: {
+        assignedRoom: { select: roomSelect },
+      },
+    })
+    if (!existing) {
+      throw new HttpError(404, "Participant pass no longer exists.")
+    }
+
+    if (existing.status === CheckinStatus.CHECKED_IN) {
+      return { alreadyCheckedIn: true as const, row: existing }
+    }
+
     let targetRoomId =
       normalizeOptionalId(params.input.assignedRoomId) ??
       existing.assignedRoomId ??
@@ -1106,8 +1124,26 @@ export async function scanEventParticipantPass(params: {
       },
     })
 
-    return saved
+    return { alreadyCheckedIn: false as const, row: saved }
   })
+
+  if (scanOutcome.alreadyCheckedIn) {
+    const existing = scanOutcome.row
+    const workspace = await getEventExecutionWorkspace(params)
+    return {
+      alreadyCheckedIn: true,
+      checkin: {
+        id: existing.id,
+        passCode: existing.passCode,
+        participantName: existing.participantName,
+        participantEmail: existing.participantEmail,
+        assignedRoom: existing.assignedRoom,
+      },
+      workspace,
+    }
+  }
+
+  const checkedInRow = scanOutcome.row
 
   const workspace = await getEventExecutionWorkspace(params)
   return {
@@ -1300,6 +1336,14 @@ export async function createRunsheetItem(params: {
     if (!rm) throw new HttpError(400, "Room does not belong to this event.")
   }
 
+  if (ownerUserId) {
+    const owner = await prisma.user.findFirst({
+      where: { id: ownerUserId, isActive: true },
+      select: { id: true },
+    })
+    if (!owner) throw new HttpError(400, "Assigned owner user was not found or is inactive.")
+  }
+
   await prisma.$transaction([
     prisma.eventRunsheetItem.create({
       data: {
@@ -1363,6 +1407,40 @@ export async function updateRunsheetItem(params: {
   const nextStatus = params.input.status ?? existing.status
   const now = new Date()
 
+  let nextRoomIdUpdate: { roomId: string | null } | undefined
+  if (params.input.roomId !== undefined) {
+    const normalizedRoomId = normalizeOptionalId(params.input.roomId) ?? null
+    if (normalizedRoomId) {
+      const rm = await prisma.eventRoom.findFirst({
+        where: { id: normalizedRoomId, eventId: params.eventId },
+        select: { id: true },
+      })
+      if (!rm) {
+        throw new HttpError(400, "Room does not belong to this event.")
+      }
+    }
+    nextRoomIdUpdate = { roomId: normalizedRoomId }
+  }
+
+  let nextOwnerUpdate: { ownerUserId: string | null } | undefined
+  if (params.input.ownerUserId !== undefined) {
+    const normalizedOwnerId =
+      normalizeOptionalId(params.input.ownerUserId) ?? null
+    if (normalizedOwnerId) {
+      const owner = await prisma.user.findFirst({
+        where: { id: normalizedOwnerId, isActive: true },
+        select: { id: true },
+      })
+      if (!owner) {
+        throw new HttpError(
+          400,
+          "Assigned owner user was not found or is inactive.",
+        )
+      }
+    }
+    nextOwnerUpdate = { ownerUserId: normalizedOwnerId }
+  }
+
   await prisma.$transaction([
     prisma.eventRunsheetItem.update({
       where: { id: existing.id },
@@ -1377,15 +1455,8 @@ export async function updateRunsheetItem(params: {
         ...(params.input.durationMinutes !== undefined
           ? { durationMinutes: params.input.durationMinutes }
           : {}),
-        ...(params.input.roomId !== undefined
-          ? { roomId: normalizeOptionalId(params.input.roomId) ?? null }
-          : {}),
-        ...(params.input.ownerUserId !== undefined
-          ? {
-              ownerUserId:
-                normalizeOptionalId(params.input.ownerUserId) ?? null,
-            }
-          : {}),
+        ...(nextRoomIdUpdate ?? {}),
+        ...(nextOwnerUpdate ?? {}),
         status: nextStatus,
         ...(params.input.delayMinutes !== undefined
           ? { delayMinutes: params.input.delayMinutes }

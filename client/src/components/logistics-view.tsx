@@ -22,7 +22,9 @@ import {
   ProcurementFulfillDialog,
   VendorEditorDialog,
 } from "@/components/logistics-dialogs"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
+import { sanitizeHttpUrl } from "@/lib/safe-format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -86,7 +88,13 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
 
   const [subTab, setSubTab] = useState<LogisticsSubTab>("inventory")
   const [search, setSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [itemCategory, setItemCategory] = useState("ALL")
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search), 300)
+    return () => window.clearTimeout(id)
+  }, [search])
   const [lowStockOnly, setLowStockOnly] = useState(false)
   const [checkoutStatus, setCheckoutStatus] = useState("CHECKED_OUT")
   const [mineOnly, setMineOnly] = useState(false)
@@ -125,13 +133,17 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
     itemName?: string
   } | null>(null)
   const [isPingingOverdue, setIsPingingOverdue] = useState(false)
+  const [confirmArchiveItem, setConfirmArchiveItem] =
+    useState<InventoryItemRecord | null>(null)
+  const [confirmDamagedRow, setConfirmDamagedRow] =
+    useState<InventoryCheckoutRecord | null>(null)
 
   const fetchLogisticsData = useCallback(
     async (signal?: AbortSignal) => {
       const [invRes, chkRes, venRes, prcRes, optRes] = await Promise.all([
         listInventoryItems(
           {
-            search,
+            search: debouncedSearch,
             category: itemCategory,
             lowStockOnly,
           },
@@ -144,9 +156,14 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
           },
           signal,
         ),
-        canManage ? listVendors({ search }, signal) : Promise.resolve(null),
         canManage
-          ? listProcurements({ status: procurementStatus, search }, signal)
+          ? listVendors({ search: debouncedSearch }, signal)
+          : Promise.resolve(null),
+        canManage
+          ? listProcurements(
+              { status: procurementStatus, search: debouncedSearch },
+              signal,
+            )
           : Promise.resolve(null),
         canManage ? getLogisticsOptions(signal) : Promise.resolve(null),
       ])
@@ -161,11 +178,11 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
     [
       canManage,
       checkoutStatus,
+      debouncedSearch,
       itemCategory,
       lowStockOnly,
       mineOnly,
       procurementStatus,
-      search,
     ],
   )
 
@@ -314,6 +331,9 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
             ? `Returned ${row.quantity} ${row.item.unitLabel} of "${row.item.name}".`
             : `Marked "${row.item.name}" checkout as lost/damaged.`,
       })
+      if (resolution === "DAMAGED_OR_LOST") {
+        setConfirmDamagedRow(null)
+      }
       void reloadData()
     } catch (err) {
       setBanner({
@@ -330,6 +350,7 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
     setBusyKey(`arch-item:${item.id}`)
     try {
       await updateInventoryItem(item.id, { isActive: !item.isActive })
+      setConfirmArchiveItem(null)
       setBanner({
         type: "success",
         message: item.isActive
@@ -476,13 +497,26 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
             )}
             <span>{banner.message}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {banner.type === "error" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void reloadData()}
+              >
+                Retry
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -823,9 +857,14 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
                               type="button"
                               size="icon-sm"
                               variant="ghost"
-                              title="Archive item"
+                              title={item.isActive ? "Archive item" : "Restore item"}
+                              aria-label={
+                                item.isActive
+                                  ? `Archive ${item.name}`
+                                  : `Restore ${item.name}`
+                              }
                               disabled={busyKey === `arch-item:${item.id}`}
-                              onClick={() => void handleArchiveItem(item)}
+                              onClick={() => setConfirmArchiveItem(item)}
                             >
                               <XCircle className="size-3.5" />
                             </Button>
@@ -958,12 +997,7 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
                                   disabled={
                                     busyKey === `chk:${row.id}:DAMAGED_OR_LOST`
                                   }
-                                  onClick={() =>
-                                    void handleResolveCheckout(
-                                      row,
-                                      "DAMAGED_OR_LOST",
-                                    )
-                                  }
+                                  onClick={() => setConfirmDamagedRow(row)}
                                 >
                                   Lost
                                 </Button>
@@ -1131,23 +1165,26 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {proc.receiptUrl && (
-                        <Button
-                          asChild
-                          size="sm"
-                          variant="outline"
-                          className="h-7 gap-1 px-2 text-xs"
-                        >
-                          <a
-                            href={proc.receiptUrl}
-                            target="_blank"
-                            rel="noreferrer"
+                      {(() => {
+                        const safeReceiptUrl = sanitizeHttpUrl(proc.receiptUrl)
+                        return safeReceiptUrl ? (
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 px-2 text-xs"
                           >
-                            Receipt
-                            <ExternalLink className="size-3" />
-                          </a>
-                        </Button>
-                      )}
+                            <a
+                              href={safeReceiptUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Receipt
+                              <ExternalLink className="size-3" />
+                            </a>
+                          </Button>
+                        ) : null
+                      })()}
                       {proc.status === "PLANNED" && (
                         <Button
                           type="button"
@@ -1339,6 +1376,60 @@ export function LogisticsView({ actor }: { actor: AuthUser }) {
           }
         />
       )}
+
+      <ConfirmActionDialog
+        open={Boolean(confirmArchiveItem)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmArchiveItem(null)
+        }}
+        title={
+          confirmArchiveItem?.isActive
+            ? "Archive Inventory Item"
+            : "Restore Inventory Item"
+        }
+        destructive={Boolean(confirmArchiveItem?.isActive)}
+        description={
+          confirmArchiveItem
+            ? confirmArchiveItem.isActive
+              ? `Archive "${confirmArchiveItem.name}"? It will be hidden from active store checkouts.`
+              : `Restore "${confirmArchiveItem.name}" to active store inventory?`
+            : ""
+        }
+        confirmLabel={
+          confirmArchiveItem?.isActive ? "Archive Item" : "Restore Item"
+        }
+        busy={Boolean(
+          confirmArchiveItem && busyKey === `arch-item:${confirmArchiveItem.id}`,
+        )}
+        onConfirm={() => {
+          if (confirmArchiveItem) {
+            return handleArchiveItem(confirmArchiveItem)
+          }
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDamagedRow)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDamagedRow(null)
+        }}
+        title="Mark Checkout Lost / Damaged"
+        description={
+          confirmDamagedRow
+            ? `Write off ${confirmDamagedRow.quantity} ${confirmDamagedRow.item.unitLabel} of "${confirmDamagedRow.item.name}" checked out to ${confirmDamagedRow.custodian.name}? Total inventory stock will be permanently decremented.`
+            : ""
+        }
+        confirmLabel="Confirm Write-Off"
+        busy={Boolean(
+          confirmDamagedRow &&
+            busyKey === `chk:${confirmDamagedRow.id}:DAMAGED_OR_LOST`,
+        )}
+        onConfirm={() => {
+          if (confirmDamagedRow) {
+            return handleResolveCheckout(confirmDamagedRow, "DAMAGED_OR_LOST")
+          }
+        }}
+      />
     </div>
   )
 }

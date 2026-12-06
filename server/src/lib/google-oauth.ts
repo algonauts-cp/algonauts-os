@@ -6,6 +6,20 @@ import { HttpError } from "./http-error.js"
 
 const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 const GOOGLE_TIMEOUT_MS = 12_000
+const consumedOAuthNonces = new Map<string, number>()
+
+function sweepExpiredOAuthNonces(nowMs: number) {
+  if (consumedOAuthNonces.size < 100) return
+  for (const [nonce, exp] of consumedOAuthNonces.entries()) {
+    if (exp <= nowMs) {
+      consumedOAuthNonces.delete(nonce)
+    }
+  }
+  if (consumedOAuthNonces.size > 1000) {
+    const oldest = Array.from(consumedOAuthNonces.keys()).slice(0, 500)
+    for (const k of oldest) consumedOAuthNonces.delete(k)
+  }
+}
 
 interface SignedGoogleOAuthState extends Record<string, unknown> {
   purpose: string
@@ -84,16 +98,24 @@ export function verifySignedGoogleOAuthState(
   expectedPurpose: string,
 ): { actorUserId: string } | null {
   const parsed = verifySignedState<SignedGoogleOAuthState>(token)
+  const nowMs = Date.now()
   if (
     !parsed ||
     parsed.purpose !== expectedPurpose ||
     typeof parsed.actorUserId !== "string" ||
     !parsed.actorUserId ||
+    typeof parsed.nonce !== "string" ||
+    !parsed.nonce ||
     typeof parsed.exp !== "number" ||
-    parsed.exp <= Date.now()
+    parsed.exp <= nowMs
   ) {
     return null
   }
+  sweepExpiredOAuthNonces(nowMs)
+  if (consumedOAuthNonces.has(parsed.nonce)) {
+    return null
+  }
+  consumedOAuthNonces.set(parsed.nonce, parsed.exp)
   return { actorUserId: parsed.actorUserId }
 }
 

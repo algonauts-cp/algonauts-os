@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react"
 import { CertificatePreviewDialog } from "@/components/certificate-sheet"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -86,6 +87,9 @@ export function IssueCertificatesDialog({
 
   const [submitting, setSubmitting] = useState(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<CertificateRecord | null>(
+    null,
+  )
   const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null)
   const [banner, setBanner] = useState<{
     type: "success" | "error"
@@ -280,17 +284,15 @@ export function IssueCertificatesDialog({
     }
   }
 
-  const handleRevoke = async (cert: CertificateRecord) => {
-    const reason = window.prompt(
-      `Enter revocation reason for ${cert.recipientName} (${cert.certCode}):`,
-      "Issued in error",
-    )
-    if (!reason || reason.trim().length < 2) return
+  const handleRevoke = async (cert: CertificateRecord, reason: string) => {
+    const trimmed = reason.trim()
+    if (trimmed.length < 2) return
     setRevokingId(cert.id)
     setBanner(null)
     try {
-      await revokeCertificate(cert.id, reason.trim())
+      await revokeCertificate(cert.id, trimmed)
       setReloadSeq((s) => s + 1)
+      setRevokeTarget(null)
       setBanner({
         type: "success",
         message: `Revoked certificate ${cert.certCode}.`,
@@ -671,7 +673,7 @@ export function IssueCertificatesDialog({
                         variant="ghost"
                         disabled={revokingId === cert.id}
                         className="h-7 gap-1 px-2 text-[11px] text-destructive"
-                        onClick={() => void handleRevoke(cert)}
+                        onClick={() => setRevokeTarget(cert)}
                       >
                         <Ban className="size-3" />
                         <span>Revoke</span>
@@ -690,6 +692,30 @@ export function IssueCertificatesDialog({
         open={Boolean(previewCert)}
         onOpenChange={(next) => {
           if (!next) setPreviewCert(null)
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(revokeTarget)}
+        onOpenChange={(next) => {
+          if (!next) setRevokeTarget(null)
+        }}
+        title="Revoke Issued Certificate"
+        description={
+          revokeTarget
+            ? `Revoke ${revokeTarget.certCode} issued to ${revokeTarget.recipientName}? Public verification will immediately show this credential as REVOKED.`
+            : ""
+        }
+        confirmLabel="Revoke Certificate"
+        busy={Boolean(revokeTarget && revokingId === revokeTarget.id)}
+        reasonLabel="Revocation Reason"
+        reasonPlaceholder="e.g. Issued in error or duplicate award"
+        initialReason="Issued in error"
+        reasonMinLength={2}
+        onConfirm={(reason) => {
+          if (revokeTarget && reason) {
+            return handleRevoke(revokeTarget, reason)
+          }
         }}
       />
     </>

@@ -1,10 +1,17 @@
 import { type Request, type Response, Router } from "express"
 import {
   authorizeCronOrPermission,
+  createUserRateLimiter,
   getParam,
   handleRouteError,
   sendCsvDownload,
 } from "../../lib/route-helpers.js"
+
+const academyCfTriggerLimiter = createUserRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  message: "Too many Codeforces verification/sync requests. Wait a moment and retry.",
+})
 import {
   requireAnyPermission,
   requireAuth,
@@ -145,6 +152,7 @@ academyRouter.get("/export.csv", async (req: Request, res: Response, next) => {
 
 academyRouter.post(
   "/codeforces/sync-self",
+  academyCfTriggerLimiter,
   async (req: Request, res: Response, next) => {
     try {
       const result = await syncSelfCodeforcesStats(req.authUser!)
@@ -405,6 +413,7 @@ academyRouter.post(
 
 academyRouter.post(
   "/skill-tree/nodes/:nodeId/verify",
+  academyCfTriggerLimiter,
   async (req: Request, res: Response, next) => {
     try {
       res.json(
@@ -660,6 +669,7 @@ academyRouter.post(
 
 academyRouter.post(
   "/skill-tree/skip-attempts/:attemptId/check-cf",
+  academyCfTriggerLimiter,
   async (req: Request, res: Response, next) => {
     try {
       res.json(

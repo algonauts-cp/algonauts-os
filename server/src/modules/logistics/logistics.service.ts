@@ -629,6 +629,9 @@ export async function resolveInventoryCheckout(params: {
   const prisma = requirePrismaClient()
 
   const resolved = await prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw`SELECT id FROM "InventoryCheckout" WHERE id = ${params.checkoutId} FOR UPDATE`
+    }
     const existing = await tx.inventoryCheckout.findUnique({
       where: { id: params.checkoutId },
       include: { item: true },
@@ -644,6 +647,25 @@ export async function resolveInventoryCheckout(params: {
       )
     }
 
+    const updatedStatus = await tx.inventoryCheckout.updateMany({
+      where: { id: existing.id, status: CheckoutStatus.CHECKED_OUT },
+      data: {
+        status: params.input.resolution,
+        returnedByUserId: params.actor.id,
+        returnedAt: new Date(),
+        returnCondition: params.input.returnCondition ?? null,
+        ...(params.input.notes !== undefined
+          ? { notes: params.input.notes?.trim() || existing.notes }
+          : {}),
+      },
+    })
+    if (updatedStatus.count !== 1) {
+      throw new HttpError(
+        409,
+        "Checkout was already resolved concurrently. Refresh and retry.",
+      )
+    }
+
     if (params.input.resolution === CheckoutStatus.RETURNED) {
       await tx.inventoryItem.update({
         where: { id: existing.itemId },
@@ -655,7 +677,7 @@ export async function resolveInventoryCheckout(params: {
         },
       })
     } else {
-      await tx.inventoryItem.updateMany({
+      const decremented = await tx.inventoryItem.updateMany({
         where: {
           id: existing.itemId,
           totalQty: { gte: existing.quantity },
@@ -664,21 +686,22 @@ export async function resolveInventoryCheckout(params: {
           totalQty: { decrement: existing.quantity },
         },
       })
+      if (decremented.count !== 1) {
+        throw new HttpError(
+          409,
+          "Insufficient total inventory quantity to write off lost or damaged units.",
+        )
+      }
     }
 
-    return tx.inventoryCheckout.update({
+    const row = await tx.inventoryCheckout.findUnique({
       where: { id: existing.id },
-      data: {
-        status: params.input.resolution,
-        returnedByUserId: params.actor.id,
-        returnedAt: new Date(),
-        returnCondition: params.input.returnCondition ?? null,
-        ...(params.input.notes !== undefined
-          ? { notes: params.input.notes?.trim() || existing.notes }
-          : {}),
-      },
       include: checkoutInclude,
     })
+    if (!row) {
+      throw new HttpError(404, "Checkout record disappeared.")
+    }
+    return row
   })
 
   await prisma.auditLog.create({
@@ -935,41 +958,51 @@ export async function listProcurements(params?: {
   search?: string
 }) {
   const prisma = requirePrismaClient()
-  const rows = await prisma.procurementRequest.findMany({
-    where: {
-      ...(params?.status && params.status !== "ALL"
-        ? { status: params.status as ProcurementStatus }
-        : {}),
-      ...(params?.search?.trim()
-        ? {
-            OR: [
-              { title: { contains: params.search.trim(), mode: "insensitive" } },
-              {
-                plannedItemName: {
-                  contains: params.search.trim(),
-                  mode: "insensitive",
-                },
+  const whereClause: Prisma.ProcurementRequestWhereInput = {
+    ...(params?.status && params.status !== "ALL"
+      ? { status: params.status as ProcurementStatus }
+      : {}),
+    ...(params?.search?.trim()
+      ? {
+          OR: [
+            { title: { contains: params.search.trim(), mode: "insensitive" } },
+            {
+              plannedItemName: {
+                contains: params.search.trim(),
+                mode: "insensitive",
               },
-              {
-                actualItemName: {
-                  contains: params.search.trim(),
-                  mode: "insensitive",
-                },
+            },
+            {
+              actualItemName: {
+                contains: params.search.trim(),
+                mode: "insensitive",
               },
-              {
-                eventLabel: {
-                  contains: params.search.trim(),
-                  mode: "insensitive",
-                },
+            },
+            {
+              eventLabel: {
+                contains: params.search.trim(),
+                mode: "insensitive",
               },
-            ],
-          }
-        : {}),
-    },
-    include: procurementInclude,
-    orderBy: [{ status: "asc" }, { createdAt: "desc" }],
-    take: 150,
-  })
+            },
+          ],
+        }
+      : {}),
+  }
+
+  const [rows, grouped] = await Promise.all([
+    prisma.procurementRequest.findMany({
+      where: whereClause,
+      include: procurementInclude,
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      take: 150,
+    }),
+    prisma.procurementRequest.groupBy({
+      by: ["status"],
+      where: whereClause,
+      _count: { _all: true },
+      _sum: { estimatedCostInr: true, actualCostInr: true },
+    }),
+  ])
 
   let plannedCount = 0
   let approvedCount = 0
@@ -978,17 +1011,17 @@ export async function listProcurements(params?: {
   let totalEstimatedInr = 0
   let totalActualSpendInr = 0
 
-  for (const row of rows) {
-    if (row.status === ProcurementStatus.PLANNED) plannedCount += 1
-    if (row.status === ProcurementStatus.APPROVED) approvedCount += 1
-    if (row.status === ProcurementStatus.PURCHASED) purchasedCount += 1
-    if (row.status === ProcurementStatus.SUBSTITUTED) substitutedCount += 1
-    if (row.estimatedCostInr && row.status !== ProcurementStatus.CANCELLED) {
-      totalEstimatedInr += row.estimatedCostInr
+  for (const grp of grouped) {
+    if (grp.status === ProcurementStatus.PLANNED) plannedCount = grp._count._all
+    if (grp.status === ProcurementStatus.APPROVED) approvedCount = grp._count._all
+    if (grp.status === ProcurementStatus.PURCHASED) purchasedCount = grp._count._all
+    if (grp.status === ProcurementStatus.SUBSTITUTED) {
+      substitutedCount = grp._count._all
     }
-    if (row.actualCostInr) {
-      totalActualSpendInr += row.actualCostInr
+    if (grp.status !== ProcurementStatus.CANCELLED) {
+      totalEstimatedInr += grp._sum.estimatedCostInr ?? 0
     }
+    totalActualSpendInr += grp._sum.actualCostInr ?? 0
   }
 
   return {
@@ -1260,22 +1293,19 @@ export async function fulfillProcurementRequest(params: {
   const shouldRestock = Boolean(params.input.restockInventory && targetInventoryId)
 
   const updated = await prisma.$transaction(async (tx) => {
-    if (shouldRestock && targetInventoryId) {
-      await tx.inventoryItem.update({
-        where: { id: targetInventoryId },
-        data: {
-          totalQty: { increment: params.input.actualQty },
-          availableQty: { increment: params.input.actualQty },
-        },
-      })
-    }
+    const nextStatus = substituted
+      ? ProcurementStatus.SUBSTITUTED
+      : ProcurementStatus.PURCHASED
 
-    return tx.procurementRequest.update({
-      where: { id: existing.id },
+    const transition = await tx.procurementRequest.updateMany({
+      where: {
+        id: existing.id,
+        status: {
+          in: [ProcurementStatus.PLANNED, ProcurementStatus.APPROVED],
+        },
+      },
       data: {
-        status: substituted
-          ? ProcurementStatus.SUBSTITUTED
-          : ProcurementStatus.PURCHASED,
+        status: nextStatus,
         isSubstituted: substituted,
         actualItemName,
         actualQty: params.input.actualQty,
@@ -1293,8 +1323,32 @@ export async function fulfillProcurementRequest(params: {
           ? { notes: params.input.notes?.trim() || existing.notes }
           : {}),
       },
+    })
+    if (transition.count !== 1) {
+      throw new HttpError(
+        409,
+        "Procurement request was already fulfilled or updated concurrently.",
+      )
+    }
+
+    if (shouldRestock && targetInventoryId) {
+      await tx.inventoryItem.update({
+        where: { id: targetInventoryId },
+        data: {
+          totalQty: { increment: params.input.actualQty },
+          availableQty: { increment: params.input.actualQty },
+        },
+      })
+    }
+
+    const row = await tx.procurementRequest.findUnique({
+      where: { id: existing.id },
       include: procurementInclude,
     })
+    if (!row) {
+      throw new HttpError(404, "Procurement request disappeared.")
+    }
+    return row
   })
 
   await prisma.auditLog.create({

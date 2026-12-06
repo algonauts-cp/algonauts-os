@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   EventLogisticsStatus,
+  EventStatus,
   type Prisma,
 } from "../../generated/prisma/client.js"
 import { HttpError } from "../../lib/http-error.js"
@@ -196,6 +197,13 @@ async function resolveEventAndPermissions(eventId: string, actor: AuthUser) {
     actor.permissions.includes("logistics:manage") ||
     actor.permissions.includes("tasks:manage")
 
+  if (event.status === EventStatus.DRAFT && !canManage) {
+    throw new HttpError(
+      403,
+      "Draft event logistics are restricted to event leads and logistics/events managers.",
+    )
+  }
+
   return { event, canManage }
 }
 
@@ -279,6 +287,15 @@ export async function createEventLogisticsItem(params: {
   }
 
   const assigneeUserId = normalizeOptional(params.input.assigneeUserId)
+  if (assigneeUserId) {
+    const assignee = await prisma.user.findFirst({
+      where: { id: assigneeUserId, isActive: true },
+      select: { id: true },
+    })
+    if (!assignee) {
+      throw new HttpError(400, "Assigned user was not found or is inactive.")
+    }
+  }
 
   await prisma.$transaction(async (tx) => {
     const item = await tx.eventLogisticsItem.create({

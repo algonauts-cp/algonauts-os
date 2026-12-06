@@ -190,7 +190,17 @@ export async function getFinanceWorkspace(actor: AuthUser) {
   const prisma = requirePrismaClient()
   const canManage = canManageFinance(actor)
 
-  const [transactions, claims, events, procurements] = await Promise.all([
+  const [
+    transactions,
+    claims,
+    events,
+    procurements,
+    txKindGroups,
+    txEventGroups,
+    claimStatusGroups,
+    claimPendingEventGroups,
+    myClaimStatusGroups,
+  ] = await Promise.all([
     canManage
       ? prisma.financeTransaction.findMany({
           include: {
@@ -213,27 +223,99 @@ export async function getFinanceWorkspace(actor: AuthUser) {
       orderBy: [{ startsAt: "desc" }],
       take: 30,
     }),
-    prisma.procurementRequest.findMany({
-      where: {
-        status: {
-          in: [ProcurementStatus.PURCHASED, ProcurementStatus.SUBSTITUTED],
-        },
-      },
-      select: {
-        id: true,
-        title: true,
-        actualItemName: true,
-        plannedItemName: true,
-        actualCostInr: true,
-        estimatedCostInr: true,
-      },
-      orderBy: [{ updatedAt: "desc" }],
-      take: 30,
+    canManage
+      ? prisma.procurementRequest.findMany({
+          where: {
+            status: {
+              in: [ProcurementStatus.PURCHASED, ProcurementStatus.SUBSTITUTED],
+            },
+          },
+          select: {
+            id: true,
+            title: true,
+            actualItemName: true,
+            plannedItemName: true,
+            actualCostInr: true,
+            estimatedCostInr: true,
+          },
+          orderBy: [{ updatedAt: "desc" }],
+          take: 30,
+        })
+      : Promise.resolve([]),
+    canManage
+      ? prisma.financeTransaction.groupBy({
+          by: ["kind"],
+          _sum: { amountInr: true },
+        })
+      : Promise.resolve([]),
+    canManage
+      ? prisma.financeTransaction.groupBy({
+          by: ["eventId", "kind"],
+          where: { eventId: { not: null } },
+          _sum: { amountInr: true },
+        })
+      : Promise.resolve([]),
+    canManage
+      ? prisma.reimbursementClaim.groupBy({
+          by: ["status"],
+          _count: { _all: true },
+          _sum: { amountInr: true },
+        })
+      : Promise.resolve([]),
+    canManage
+      ? prisma.reimbursementClaim.groupBy({
+          by: ["eventId"],
+          where: {
+            eventId: { not: null },
+            status: {
+              in: [ReimbursementStatus.SUBMITTED, ReimbursementStatus.APPROVED],
+            },
+          },
+          _sum: { amountInr: true },
+        })
+      : Promise.resolve([]),
+    prisma.reimbursementClaim.groupBy({
+      by: ["status"],
+      where: { claimantUserId: actor.id },
+      _count: { _all: true },
+      _sum: { amountInr: true },
     }),
   ])
 
   let totalIncomeInr = 0
   let totalExpenseInr = 0
+  for (const grp of txKindGroups) {
+    const sum = grp._sum.amountInr ?? 0
+    if (grp.kind === FinanceEntryKind.INCOME) totalIncomeInr += sum
+    else totalExpenseInr += sum
+  }
+
+  const eventTitleById = new Map<string, string>()
+  for (const ev of events) eventTitleById.set(ev.id, ev.title)
+  for (const tx of transactions) {
+    if (tx.event) eventTitleById.set(tx.event.id, tx.event.title)
+  }
+  for (const c of claims) {
+    if (c.event) eventTitleById.set(c.event.id, c.event.title)
+  }
+
+  const missingEventIds = Array.from(
+    new Set([
+      ...txEventGroups.map((g) => g.eventId).filter((id): id is string => Boolean(id)),
+      ...claimPendingEventGroups
+        .map((g) => g.eventId)
+        .filter((id): id is string => Boolean(id)),
+    ]),
+  ).filter((id) => !eventTitleById.has(id))
+
+  if (missingEventIds.length > 0) {
+    const missingEvents = await prisma.event.findMany({
+      where: { id: { in: missingEventIds } },
+      select: { id: true, title: true },
+    })
+    for (const ev of missingEvents) eventTitleById.set(ev.id, ev.title)
+  }
+
   const eventMap = new Map<
     string,
     {
@@ -245,22 +327,19 @@ export async function getFinanceWorkspace(actor: AuthUser) {
     }
   >()
 
-  for (const tx of transactions) {
-    if (tx.kind === FinanceEntryKind.INCOME) totalIncomeInr += tx.amountInr
-    else totalExpenseInr += tx.amountInr
-
-    if (tx.event) {
-      const bucket = eventMap.get(tx.event.id) ?? {
-        eventId: tx.event.id,
-        eventTitle: tx.event.title,
-        incomeInr: 0,
-        expenseInr: 0,
-        pendingClaimsInr: 0,
-      }
-      if (tx.kind === FinanceEntryKind.INCOME) bucket.incomeInr += tx.amountInr
-      else bucket.expenseInr += tx.amountInr
-      eventMap.set(tx.event.id, bucket)
+  for (const grp of txEventGroups) {
+    if (!grp.eventId) continue
+    const bucket = eventMap.get(grp.eventId) ?? {
+      eventId: grp.eventId,
+      eventTitle: eventTitleById.get(grp.eventId) ?? "Event",
+      incomeInr: 0,
+      expenseInr: 0,
+      pendingClaimsInr: 0,
     }
+    const sum = grp._sum.amountInr ?? 0
+    if (grp.kind === FinanceEntryKind.INCOME) bucket.incomeInr += sum
+    else bucket.expenseInr += sum
+    eventMap.set(grp.eventId, bucket)
   }
 
   let submittedCount = 0
@@ -270,41 +349,51 @@ export async function getFinanceWorkspace(actor: AuthUser) {
   let myPendingInr = 0
   let myReimbursedInr = 0
 
-  for (const claim of claims) {
-    if (claim.status === ReimbursementStatus.SUBMITTED) {
-      submittedCount += 1
-      submittedAmountInr += claim.amountInr
-    } else if (claim.status === ReimbursementStatus.APPROVED) {
-      approvedUnpaidCount += 1
-      approvedUnpaidInr += claim.amountInr
-    }
-
-    if (claim.claimantUserId === actor.id) {
-      if (
-        claim.status === ReimbursementStatus.SUBMITTED ||
-        claim.status === ReimbursementStatus.APPROVED
-      ) {
-        myPendingInr += claim.amountInr
-      } else if (claim.status === ReimbursementStatus.REIMBURSED) {
-        myReimbursedInr += claim.amountInr
+  if (canManage) {
+    for (const grp of claimStatusGroups) {
+      const sum = grp._sum.amountInr ?? 0
+      if (grp.status === ReimbursementStatus.SUBMITTED) {
+        submittedCount = grp._count._all
+        submittedAmountInr = sum
+      } else if (grp.status === ReimbursementStatus.APPROVED) {
+        approvedUnpaidCount = grp._count._all
+        approvedUnpaidInr = sum
       }
     }
-
-    if (
-      canManage &&
-      claim.event &&
-      (claim.status === ReimbursementStatus.SUBMITTED ||
-        claim.status === ReimbursementStatus.APPROVED)
-    ) {
-      const bucket = eventMap.get(claim.event.id) ?? {
-        eventId: claim.event.id,
-        eventTitle: claim.event.title,
+    for (const grp of claimPendingEventGroups) {
+      if (!grp.eventId) continue
+      const bucket = eventMap.get(grp.eventId) ?? {
+        eventId: grp.eventId,
+        eventTitle: eventTitleById.get(grp.eventId) ?? "Event",
         incomeInr: 0,
         expenseInr: 0,
         pendingClaimsInr: 0,
       }
-      bucket.pendingClaimsInr += claim.amountInr
-      eventMap.set(claim.event.id, bucket)
+      bucket.pendingClaimsInr += grp._sum.amountInr ?? 0
+      eventMap.set(grp.eventId, bucket)
+    }
+  } else {
+    for (const grp of myClaimStatusGroups) {
+      const sum = grp._sum.amountInr ?? 0
+      if (grp.status === ReimbursementStatus.SUBMITTED) {
+        submittedCount = grp._count._all
+        submittedAmountInr = sum
+      } else if (grp.status === ReimbursementStatus.APPROVED) {
+        approvedUnpaidCount = grp._count._all
+        approvedUnpaidInr = sum
+      }
+    }
+  }
+
+  for (const grp of myClaimStatusGroups) {
+    const sum = grp._sum.amountInr ?? 0
+    if (
+      grp.status === ReimbursementStatus.SUBMITTED ||
+      grp.status === ReimbursementStatus.APPROVED
+    ) {
+      myPendingInr += sum
+    } else if (grp.status === ReimbursementStatus.REIMBURSED) {
+      myReimbursedInr += sum
     }
   }
 
@@ -523,29 +612,38 @@ async function withdrawReimbursementClaimRecord(params: {
   strictSelfOnly: boolean
 }) {
   const prisma = requirePrismaClient()
-  const existing = await prisma.reimbursementClaim.findUnique({
-    where: { id: params.claimId },
-  })
-  if (!existing) {
-    throw new HttpError(404, "Reimbursement claim not found.")
-  }
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.reimbursementClaim.findUnique({
+      where: { id: params.claimId },
+    })
+    if (!existing) {
+      throw new HttpError(404, "Reimbursement claim not found.")
+    }
 
-  const canDelete =
-    existing.claimantUserId === params.actor.id ||
-    (!params.strictSelfOnly && canManageFinance(params.actor))
-  if (!canDelete) {
-    throw new HttpError(403, "You can only withdraw your own claims.")
-  }
-  if (existing.status !== ReimbursementStatus.SUBMITTED) {
-    throw new HttpError(
-      409,
-      "Only pending SUBMITTED reimbursement claims can be withdrawn.",
-    )
-  }
+    const canDelete =
+      existing.claimantUserId === params.actor.id ||
+      (!params.strictSelfOnly && canManageFinance(params.actor))
+    if (!canDelete) {
+      throw new HttpError(403, "You can only withdraw your own claims.")
+    }
+    if (existing.status !== ReimbursementStatus.SUBMITTED) {
+      throw new HttpError(
+        409,
+        "Only pending SUBMITTED reimbursement claims can be withdrawn.",
+      )
+    }
 
-  await prisma.$transaction([
-    prisma.reimbursementClaim.delete({ where: { id: existing.id } }),
-    prisma.auditLog.create({
+    const deleted = await tx.reimbursementClaim.deleteMany({
+      where: { id: existing.id, status: ReimbursementStatus.SUBMITTED },
+    })
+    if (deleted.count !== 1) {
+      throw new HttpError(
+        409,
+        "Claim status changed concurrently and could not be withdrawn.",
+      )
+    }
+
+    await tx.auditLog.create({
       data: {
         actorUserId: params.actor.id,
         action: "FINANCE_CLAIM_WITHDRAWN",
@@ -555,8 +653,8 @@ async function withdrawReimbursementClaimRecord(params: {
           amountInr: existing.amountInr,
         },
       },
-    }),
-  ])
+    })
+  })
 }
 
 export async function getMemberReimbursementsPortal(actor: AuthUser) {
@@ -657,6 +755,12 @@ export async function createReimbursementClaim(params: {
   actor: AuthUser
   input: z.infer<typeof createReimbursementClaimSchema>
 }) {
+  if (!canManageFinance(params.actor)) {
+    throw new HttpError(
+      403,
+      "Finance management permission (finance:manage) required; use My Reimbursements to file personal claims.",
+    )
+  }
   await insertReimbursementClaim({
     actor: params.actor,
     input: params.input,
@@ -690,33 +794,43 @@ export async function approveReimbursementClaim(params: {
   }
 
   const prisma = requirePrismaClient()
-  const claim = await prisma.reimbursementClaim.findUnique({
-    where: { id: params.claimId },
-  })
-  if (!claim) {
-    throw new HttpError(404, "Reimbursement claim not found.")
-  }
-  if (claim.status !== ReimbursementStatus.SUBMITTED) {
-    throw new HttpError(409, `Claim ${claim.claimCode} is already ${claim.status}.`)
-  }
-  if (claim.claimantUserId === params.actor.id && !params.actor.isAdmin) {
-    throw new HttpError(
-      403,
-      "Another finance manager or coordinator must approve your own reimbursement claim.",
-    )
-  }
+  const now = new Date()
+  const reviewNote = normalizeOptionalString(params.input.reviewNote)
 
-  await prisma.$transaction([
-    prisma.reimbursementClaim.update({
-      where: { id: claim.id },
+  await prisma.$transaction(async (tx) => {
+    const claim = await tx.reimbursementClaim.findUnique({
+      where: { id: params.claimId },
+    })
+    if (!claim) {
+      throw new HttpError(404, "Reimbursement claim not found.")
+    }
+    if (claim.status !== ReimbursementStatus.SUBMITTED) {
+      throw new HttpError(409, `Claim ${claim.claimCode} is already ${claim.status}.`)
+    }
+    if (claim.claimantUserId === params.actor.id) {
+      throw new HttpError(
+        403,
+        "Dual-control required: another finance manager must approve your own reimbursement claim.",
+      )
+    }
+
+    const updated = await tx.reimbursementClaim.updateMany({
+      where: { id: claim.id, status: ReimbursementStatus.SUBMITTED },
       data: {
         status: ReimbursementStatus.APPROVED,
         reviewedByUserId: params.actor.id,
-        reviewedAt: new Date(),
-        reviewNote: normalizeOptionalString(params.input.reviewNote),
+        reviewedAt: now,
+        reviewNote,
       },
-    }),
-    prisma.auditLog.create({
+    })
+    if (updated.count !== 1) {
+      throw new HttpError(
+        409,
+        `Claim ${claim.claimCode} changed state concurrently. Refresh and retry.`,
+      )
+    }
+
+    await tx.auditLog.create({
       data: {
         actorUserId: params.actor.id,
         targetUserId: claim.claimantUserId,
@@ -727,8 +841,8 @@ export async function approveReimbursementClaim(params: {
           amountInr: claim.amountInr,
         },
       },
-    }),
-  ])
+    })
+  })
 
   return getFinanceWorkspace(params.actor)
 }
@@ -746,26 +860,56 @@ export async function reimburseClaimAndRecordExpense(params: {
   }
 
   const prisma = requirePrismaClient()
-  const claim = await prisma.reimbursementClaim.findUnique({
-    where: { id: params.claimId },
-    include: {
-      claimant: { select: { name: true, email: true } },
-    },
-  })
-  if (!claim) {
-    throw new HttpError(404, "Reimbursement claim not found.")
-  }
-  if (claim.status === ReimbursementStatus.REIMBURSED) {
-    throw new HttpError(409, `Claim ${claim.claimCode} is already reimbursed.`)
-  }
-  if (claim.status === ReimbursementStatus.REJECTED) {
-    throw new HttpError(409, "Rejected claims cannot be marked reimbursed.")
-  }
-
   const now = new Date()
   const paymentRef = normalizeOptionalString(params.input.paymentReference)
+  const reviewNote = normalizeOptionalString(params.input.reviewNote)
 
   await prisma.$transaction(async (tx) => {
+    const claim = await tx.reimbursementClaim.findUnique({
+      where: { id: params.claimId },
+      include: {
+        claimant: { select: { name: true, email: true } },
+      },
+    })
+    if (!claim) {
+      throw new HttpError(404, "Reimbursement claim not found.")
+    }
+    if (claim.claimantUserId === params.actor.id) {
+      throw new HttpError(
+        403,
+        "Dual-control required: you cannot disburse or reimburse your own claim.",
+      )
+    }
+    if (claim.status === ReimbursementStatus.REIMBURSED) {
+      throw new HttpError(409, `Claim ${claim.claimCode} is already reimbursed.`)
+    }
+    if (claim.status === ReimbursementStatus.REJECTED) {
+      throw new HttpError(409, "Rejected claims cannot be marked reimbursed.")
+    }
+    if (claim.status !== ReimbursementStatus.APPROVED) {
+      throw new HttpError(
+        409,
+        `Claim ${claim.claimCode} must be APPROVED by another finance reviewer before reimbursement.`,
+      )
+    }
+
+    // Atomically lock status transition before recording the ledger expense to prevent duplicate payouts.
+    const claimedTransition = await tx.reimbursementClaim.updateMany({
+      where: { id: claim.id, status: ReimbursementStatus.APPROVED },
+      data: {
+        status: ReimbursementStatus.REIMBURSED,
+        reimbursedAt: now,
+        paymentReference: paymentRef,
+        ...(reviewNote ? { reviewNote } : {}),
+      },
+    })
+    if (claimedTransition.count !== 1) {
+      throw new HttpError(
+        409,
+        `Claim ${claim.claimCode} was already processed concurrently.`,
+      )
+    }
+
     const ledgerTx = await tx.financeTransaction.create({
       data: {
         kind: FinanceEntryKind.EXPENSE,
@@ -785,14 +929,6 @@ export async function reimburseClaimAndRecordExpense(params: {
     await tx.reimbursementClaim.update({
       where: { id: claim.id },
       data: {
-        status: ReimbursementStatus.REIMBURSED,
-        reviewedByUserId: claim.reviewedByUserId ?? params.actor.id,
-        reviewedAt: claim.reviewedAt ?? now,
-        ...(params.input.reviewNote
-          ? { reviewNote: normalizeOptionalString(params.input.reviewNote) }
-          : {}),
-        reimbursedAt: now,
-        paymentReference: paymentRef,
         linkedLedgerTxId: ledgerTx.id,
       },
     })
@@ -829,27 +965,45 @@ export async function rejectReimbursementClaim(params: {
   }
 
   const prisma = requirePrismaClient()
-  const claim = await prisma.reimbursementClaim.findUnique({
-    where: { id: params.claimId },
-  })
-  if (!claim) {
-    throw new HttpError(404, "Reimbursement claim not found.")
-  }
-  if (claim.status === ReimbursementStatus.REIMBURSED) {
-    throw new HttpError(409, "Already reimbursed claims cannot be rejected.")
-  }
+  const now = new Date()
+  const reviewNote = normalizeOptionalString(params.input.reviewNote)
 
-  await prisma.$transaction([
-    prisma.reimbursementClaim.update({
-      where: { id: claim.id },
+  await prisma.$transaction(async (tx) => {
+    const claim = await tx.reimbursementClaim.findUnique({
+      where: { id: params.claimId },
+    })
+    if (!claim) {
+      throw new HttpError(404, "Reimbursement claim not found.")
+    }
+    if (claim.status === ReimbursementStatus.REIMBURSED) {
+      throw new HttpError(409, "Already reimbursed claims cannot be rejected.")
+    }
+    if (claim.status === ReimbursementStatus.REJECTED) {
+      throw new HttpError(409, `Claim ${claim.claimCode} is already rejected.`)
+    }
+
+    const updated = await tx.reimbursementClaim.updateMany({
+      where: {
+        id: claim.id,
+        status: {
+          in: [ReimbursementStatus.SUBMITTED, ReimbursementStatus.APPROVED],
+        },
+      },
       data: {
         status: ReimbursementStatus.REJECTED,
         reviewedByUserId: params.actor.id,
-        reviewedAt: new Date(),
-        reviewNote: normalizeOptionalString(params.input.reviewNote),
+        reviewedAt: now,
+        reviewNote,
       },
-    }),
-    prisma.auditLog.create({
+    })
+    if (updated.count !== 1) {
+      throw new HttpError(
+        409,
+        `Claim ${claim.claimCode} changed state concurrently. Refresh and retry.`,
+      )
+    }
+
+    await tx.auditLog.create({
       data: {
         actorUserId: params.actor.id,
         targetUserId: claim.claimantUserId,
@@ -858,11 +1012,11 @@ export async function rejectReimbursementClaim(params: {
           claimId: claim.id,
           claimCode: claim.claimCode,
           amountInr: claim.amountInr,
-          reviewNote: normalizeOptionalString(params.input.reviewNote),
+          reviewNote,
         },
       },
-    }),
-  ])
+    })
+  })
 
   return getFinanceWorkspace(params.actor)
 }
@@ -878,8 +1032,12 @@ export async function exportFinanceCsv(params: {
     )
   }
 
-  const workspace = await getFinanceWorkspace(params.actor)
+  const prisma = requirePrismaClient()
   if (params.type === "claims") {
+    const claims = await prisma.reimbursementClaim.findMany({
+      include: claimInclude,
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+    })
     return {
       filename: "algonauts-reimbursement-claims.csv",
       csv: buildCsvDocument(
@@ -897,7 +1055,7 @@ export async function exportFinanceCsv(params: {
           "Receipt URL",
           "Review Note",
         ],
-        workspace.claims.map((c) => [
+        claims.map(serializeClaim).map((c) => [
           c.claimCode,
           c.title,
           c.category,
@@ -915,6 +1073,13 @@ export async function exportFinanceCsv(params: {
     }
   }
 
+  const transactions = await prisma.financeTransaction.findMany({
+    include: {
+      event: { select: { id: true, title: true } },
+      recordedBy: { select: { id: true, name: true } },
+    },
+    orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+  })
   return {
     filename: "algonauts-finance-ledger.csv",
     csv: buildCsvDocument(
@@ -930,8 +1095,8 @@ export async function exportFinanceCsv(params: {
         "Recorded By",
         "Receipt URL",
       ],
-      workspace.transactions.map((t) => [
-        t.occurredAt,
+      transactions.map((t) => [
+        t.occurredAt.toISOString(),
         t.kind,
         t.category,
         t.title,

@@ -1,6 +1,7 @@
 import { type Request, type Response, Router } from "express"
 import { HttpError } from "../../lib/http-error.js"
 import {
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
@@ -34,14 +35,21 @@ export const rolesRouter = Router()
 
 rolesRouter.use(requireAuth)
 
-rolesRouter.get("/", async (_req: Request, res: Response, next) => {
-  try {
-    const data = await listRoles()
-    res.json(data)
-  } catch (error) {
-    handleRouteError(error, res, next)
-  }
-})
+rolesRouter.get(
+  "/",
+  requireAnyPermission(
+    ["roles:manage", "members:manage", "view:members"],
+    "Members or Roles access required.",
+  ),
+  async (_req: Request, res: Response, next) => {
+    try {
+      const data = await listRoles()
+      res.json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
 
 rolesRouter.post(
   "/",

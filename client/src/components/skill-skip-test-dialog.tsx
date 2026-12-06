@@ -31,6 +31,7 @@ import {
   submitMemberSkipTest,
   type SubmitSkipTestResponse,
 } from "@/lib/api"
+import { sanitizeHttpUrl } from "@/lib/safe-format"
 
 interface SkillSkipTestDialogProps {
   open: boolean
@@ -322,18 +323,30 @@ function SkillSkipTestSessionBody({
               <p className="font-mono text-[10px] uppercase tracking-wider text-indigo-500">
                 Live Coding Gate (Must Submit Fresh AC After Start)
               </p>
-              <a
-                href={state.activeAttempt.challenge.url}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-semibold hover:underline"
-              >
-                <span>
-                  CF {state.activeAttempt.challenge.externalId}:{" "}
-                  {state.activeAttempt.challenge.title}
-                </span>
-                <ExternalLink className="size-3.5" />
-              </a>
+              {(() => {
+                const safeChallengeUrl = sanitizeHttpUrl(
+                  state.activeAttempt.challenge.url,
+                )
+                return safeChallengeUrl ? (
+                  <a
+                    href={safeChallengeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-semibold hover:underline"
+                  >
+                    <span>
+                      CF {state.activeAttempt.challenge.externalId}:{" "}
+                      {state.activeAttempt.challenge.title}
+                    </span>
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                ) : (
+                  <span className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-semibold">
+                    CF {state.activeAttempt.challenge.externalId}:{" "}
+                    {state.activeAttempt.challenge.title}
+                  </span>
+                )
+              })()}
             </div>
 
             <Button

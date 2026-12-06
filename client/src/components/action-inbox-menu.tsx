@@ -16,16 +16,24 @@ export function ActionInboxMenu({
   const [open, setOpen] = useState(false)
   const [inbox, setInbox] = useState<ActionInboxResponse | null>(null)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  const refreshInbox = useCallback(async () => {
+  const refreshInbox = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
+    setLoadError(null)
     try {
-      const data = await getActionInbox()
-      setInbox(data)
+      const data = await getActionInbox(signal)
+      if (!signal?.aborted) {
+        setInbox(data)
+      }
     } catch {
-      // Keep UI quiet on background badge poll errors
+      if (!signal?.aborted) {
+        setLoadError("Could not refresh inbox.")
+      }
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) {
+        setLoading(false)
+      }
     }
   }, [])
 
@@ -35,13 +43,25 @@ export function ActionInboxMenu({
       .then((data) => {
         if (!controller.signal.aborted) {
           setInbox(data)
+          setLoadError(null)
         }
       })
       .catch(() => {
-        // Ignore transient failure
+        if (!controller.signal.aborted) {
+          setLoadError("Inbox unavailable right now.")
+        }
       })
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [open])
 
   const totalCount = inbox?.totalCount ?? 0
   const highCount = inbox?.highPriorityCount ?? 0
@@ -96,6 +116,7 @@ export function ActionInboxMenu({
                   variant="ghost"
                   disabled={loading}
                   onClick={() => void refreshInbox()}
+                  aria-label="Refresh inbox"
                   title="Refresh inbox"
                 >
                   <RefreshCw
@@ -107,6 +128,7 @@ export function ActionInboxMenu({
                   size="icon-sm"
                   variant="ghost"
                   onClick={() => setOpen(false)}
+                  aria-label="Close inbox"
                   title="Close inbox"
                 >
                   <X className="size-3.5" />
@@ -115,7 +137,19 @@ export function ActionInboxMenu({
             </div>
 
             <div className="max-h-96 overflow-y-auto divide-y divide-border/60">
-              {!inbox || inbox.items.length === 0 ? (
+              {loadError ? (
+                <div className="space-y-2 p-6 text-center text-xs text-destructive">
+                  <p>{loadError}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refreshInbox()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : !inbox || inbox.items.length === 0 ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">
                   All caught up — no urgent tasks, overdue items, or pending
                   RSVPs right now.

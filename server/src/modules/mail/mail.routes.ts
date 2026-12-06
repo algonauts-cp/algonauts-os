@@ -1,6 +1,16 @@
 import { type NextFunction, type Request, type Response, Router } from "express"
 import { env } from "../../config/env.js"
-import { getParam, handleRouteError } from "../../lib/route-helpers.js"
+import {
+  createUserRateLimiter,
+  getParam,
+  handleRouteError,
+} from "../../lib/route-helpers.js"
+
+const mailSendLimiter = createUserRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  message: "Mail dispatch rate limit exceeded. Wait a few minutes before sending again.",
+})
 import { requireAdmin, requireAuth } from "../../middleware/require-auth.js"
 import {
   audienceFilterSchema,
@@ -165,6 +175,7 @@ mailRouter.post(
 
 mailRouter.post(
   "/send",
+  mailSendLimiter,
   async (req: Request, res: Response, next: NextFunction) => {
     const parsed = sendMailBlastSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -187,6 +198,7 @@ mailRouter.post(
 
 mailRouter.post(
   "/test",
+  mailSendLimiter,
   async (req: Request, res: Response, next: NextFunction) => {
     const parsed = sendTestMailSchema.safeParse(req.body)
     if (!parsed.success) {

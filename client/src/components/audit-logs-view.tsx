@@ -67,16 +67,26 @@ function summarizeMetadata(metadata: Record<string, unknown> | null): string {
 export function AuditLogsView() {
   const [category, setCategory] = useState("all")
   const [search, setSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [logs, setLogs] = useState<AuditLogRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search), 300)
+    return () => window.clearTimeout(id)
+  }, [search])
+
   const reload = useCallback(async () => {
     setIsRefreshing(true)
     try {
-      const res = await listAuditLogs({ category, search, limit: 80 })
+      const res = await listAuditLogs({
+        category,
+        search: debouncedSearch,
+        limit: 80,
+      })
       setLogs(res.logs)
       setError(null)
     } catch (err) {
@@ -87,11 +97,14 @@ export function AuditLogsView() {
       setLoading(false)
       setIsRefreshing(false)
     }
-  }, [category, search])
+  }, [category, debouncedSearch])
 
   useEffect(() => {
     const controller = new AbortController()
-    listAuditLogs({ category, search, limit: 80 }, controller.signal)
+    listAuditLogs(
+      { category, search: debouncedSearch, limit: 80 },
+      controller.signal,
+    )
       .then((res) => {
         if (!controller.signal.aborted) {
           setLogs(res.logs)
@@ -112,7 +125,7 @@ export function AuditLogsView() {
     return () => {
       controller.abort()
     }
-  }, [category, search])
+  }, [category, debouncedSearch])
 
   return (
     <div className="space-y-6">
@@ -224,10 +237,21 @@ export function AuditLogsView() {
           {error && (
             <div
               role="alert"
-              className="m-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+              className="m-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
             >
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>{error}</span>
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => void reload()}
+              >
+                Retry
+              </Button>
             </div>
           )}
 

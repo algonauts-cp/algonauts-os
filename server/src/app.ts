@@ -12,6 +12,7 @@ import rateLimit from "express-rate-limit"
 import helmet from "helmet"
 import { env } from "./config/env.js"
 import { checkDatabaseHealth } from "./lib/prisma.js"
+import { resolveKnownHttpError } from "./lib/route-helpers.js"
 import { requireAuth, requireSuperAdmin } from "./middleware/require-auth.js"
 import { academyRouter } from "./modules/academy/academy.routes.js"
 import { aiRouter } from "./modules/ai/ai.routes.js"
@@ -98,17 +99,28 @@ export function createApp() {
 
   const publicFormLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 80,
+    limit: 240,
     standardHeaders: "draft-8",
     legacyHeaders: false,
     skip: () => env.NODE_ENV === "test",
     message: { error: "Too many form requests. Please try again shortly." },
   })
 
+  const publicVerifyLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 80,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skip: () => env.NODE_ENV === "test",
+    message: {
+      error: "Too many certificate verification requests. Please try again shortly.",
+    },
+  })
+
   app.use("/api", apiLimiter)
   app.use("/api/auth/google", authSignInLimiter)
   app.use("/api/forms/public", publicFormLimiter)
-  app.use("/api/certificates/verify", publicFormLimiter)
+  app.use("/api/certificates/verify", publicVerifyLimiter)
 
   app.get("/api/health", async (_req: Request, res: Response) => {
     const database = await checkDatabaseHealth()
@@ -193,6 +205,11 @@ export function createApp() {
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
       void _next
+      const known = resolveKnownHttpError(err)
+      if (known) {
+        res.status(known.statusCode).json({ error: known.message })
+        return
+      }
       const message =
         env.NODE_ENV === "production"
           ? "Internal server error"

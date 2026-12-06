@@ -14,6 +14,7 @@ import {
   Webhook,
 } from "lucide-react"
 import { SearchableMemberPicker } from "@/components/searchable-member-picker"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Badge } from "@/components/ui/badge"
@@ -523,6 +524,17 @@ export function SlackView({ actor }: { actor: AuthUser }) {
 
   const [isSyncing, setIsSyncing] = useState(false)
   const [syncResult, setSyncResult] = useState<SlackSyncSummary | null>(null)
+  const [confirmBroadcastOpen, setConfirmBroadcastOpen] = useState(false)
+  const [confirmDeleteTplId, setConfirmDeleteTplId] = useState<string | null>(
+    null,
+  )
+  const [confirmDeleteWs, setConfirmDeleteWs] =
+    useState<SlackWorkspaceRecord | null>(null)
+  const [confirmDeleteChannel, setConfirmDeleteChannel] = useState<{
+    id: string
+    name: string
+  } | null>(null)
+  const [busyDeleteKey, setBusyDeleteKey] = useState<string | null>(null)
 
   const reload = useCallback(() => {
     setRefreshTick((t) => t + 1)
@@ -592,8 +604,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
     )
   }
 
-  const handleBroadcast = async (e: FormEvent) => {
-    e.preventDefault()
+  const executeBroadcast = async () => {
     if (selectedChannelIds.length === 0) {
       return
     }
@@ -608,6 +619,7 @@ export function SlackView({ actor }: { actor: AuthUser }) {
         linkUrl: linkUrl.trim() || null,
       })
       setBroadcastResult(res)
+      setConfirmBroadcastOpen(false)
       if (res.sentCount > 0) {
         setTitle("")
         setMessage("")
@@ -619,6 +631,14 @@ export function SlackView({ actor }: { actor: AuthUser }) {
     } finally {
       setIsBroadcasting(false)
     }
+  }
+
+  const handleBroadcast = (e: FormEvent) => {
+    e.preventDefault()
+    if (selectedChannelIds.length === 0 || !title.trim() || !message.trim()) {
+      return
+    }
+    setConfirmBroadcastOpen(true)
   }
 
   const handleApplyTemplate = (tpl: SlackTemplateRecord) => {
@@ -685,16 +705,20 @@ export function SlackView({ actor }: { actor: AuthUser }) {
   }
 
   const handleDeleteTemplate = async (templateId: string) => {
+    setBusyDeleteKey(`tpl:${templateId}`)
     setError(null)
     try {
       const res = await deleteSlackTemplate(templateId)
       setTemplates(res.templates)
+      setConfirmDeleteTplId(null)
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
           : "Could not delete Slack template.",
       )
+    } finally {
+      setBusyDeleteKey(null)
     }
   }
 
@@ -718,26 +742,34 @@ export function SlackView({ actor }: { actor: AuthUser }) {
   }
 
   const handleDeleteWorkspace = async (ws: SlackWorkspaceRecord) => {
+    setBusyDeleteKey(`ws:${ws.id}`)
     setError(null)
     try {
       await deleteSlackWorkspace(ws.id)
+      setConfirmDeleteWs(null)
       reload()
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not delete workspace.",
       )
+    } finally {
+      setBusyDeleteKey(null)
     }
   }
 
   const handleDeleteChannel = async (channelId: string) => {
+    setBusyDeleteKey(`ch:${channelId}`)
     setError(null)
     try {
       await deleteSlackChannel(channelId)
+      setConfirmDeleteChannel(null)
       reload()
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not delete channel.",
       )
+    } finally {
+      setBusyDeleteKey(null)
     }
   }
 
@@ -804,10 +836,21 @@ export function SlackView({ actor }: { actor: AuthUser }) {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
         >
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            onClick={reload}
+          >
+            Retry
+          </Button>
         </div>
       )}
 
@@ -1168,8 +1211,10 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                         type="button"
                         size="icon-sm"
                         variant="ghost"
-                        onClick={() => void handleDeleteTemplate(tpl.id)}
+                        disabled={busyDeleteKey === `tpl:${tpl.id}`}
+                        onClick={() => setConfirmDeleteTplId(tpl.id)}
                         title="Delete Slack template"
+                        aria-label={`Delete Slack template ${tpl.name}`}
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -1506,7 +1551,9 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                             variant="ghost"
                             size="icon-sm"
                             title="Delete workspace"
-                            onClick={() => void handleDeleteWorkspace(ws)}
+                            aria-label={`Delete workspace ${ws.name}`}
+                            disabled={busyDeleteKey === `ws:${ws.id}`}
+                            onClick={() => setConfirmDeleteWs(ws)}
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
@@ -1556,7 +1603,14 @@ export function SlackView({ actor }: { actor: AuthUser }) {
                                 variant="ghost"
                                 size="icon-sm"
                                 title="Delete channel"
-                                onClick={() => void handleDeleteChannel(ch.id)}
+                                aria-label={`Delete channel ${ch.name}`}
+                                disabled={busyDeleteKey === `ch:${ch.id}`}
+                                onClick={() =>
+                                  setConfirmDeleteChannel({
+                                    id: ch.id,
+                                    name: ch.name,
+                                  })
+                                }
                               >
                                 <Trash2 className="size-3.5" />
                               </Button>
@@ -1740,6 +1794,80 @@ export function SlackView({ actor }: { actor: AuthUser }) {
           }
         />
       )}
+
+      <ConfirmActionDialog
+        open={confirmBroadcastOpen}
+        onOpenChange={setConfirmBroadcastOpen}
+        title="Confirm Slack Broadcast"
+        destructive={false}
+        description={`Post "${title.trim()}" across ${selectedChannelIds.length} selected Slack channel(s)? Mentions (@channel / @here) will notify channel subscribers.`}
+        confirmLabel="Broadcast Now"
+        busy={isBroadcasting}
+        onConfirm={executeBroadcast}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDeleteTplId)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteTplId(null)
+        }}
+        title="Delete Slack Template"
+        description="Delete this saved Slack announcement template?"
+        confirmLabel="Delete Template"
+        busy={Boolean(
+          confirmDeleteTplId && busyDeleteKey === `tpl:${confirmDeleteTplId}`,
+        )}
+        onConfirm={() => {
+          if (confirmDeleteTplId) {
+            return handleDeleteTemplate(confirmDeleteTplId)
+          }
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDeleteWs)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteWs(null)
+        }}
+        title="Delete Slack Workspace"
+        description={
+          confirmDeleteWs
+            ? `Disconnect "${confirmDeleteWs.name}" and delete its configured channels and synced member mappings?`
+            : ""
+        }
+        confirmLabel="Delete Workspace"
+        busy={Boolean(
+          confirmDeleteWs && busyDeleteKey === `ws:${confirmDeleteWs.id}`,
+        )}
+        onConfirm={() => {
+          if (confirmDeleteWs) {
+            return handleDeleteWorkspace(confirmDeleteWs)
+          }
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDeleteChannel)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteChannel(null)
+        }}
+        title="Delete Slack Channel"
+        description={
+          confirmDeleteChannel
+            ? `Remove #${confirmDeleteChannel.name} from Slack Hub broadcast targets?`
+            : ""
+        }
+        confirmLabel="Delete Channel"
+        busy={Boolean(
+          confirmDeleteChannel &&
+            busyDeleteKey === `ch:${confirmDeleteChannel.id}`,
+        )}
+        onConfirm={() => {
+          if (confirmDeleteChannel) {
+            return handleDeleteChannel(confirmDeleteChannel.id)
+          }
+        }}
+      />
     </div>
   )
 }

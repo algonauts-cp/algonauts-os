@@ -36,29 +36,7 @@ import {
   type MemberEventsPortalResponse,
   type MemberPortalEventCard,
 } from "@/lib/api"
-
-function formatPortalDateRange(
-  startsAtIso: string,
-  endsAtIso: string,
-  timezone?: string,
-): string {
-  const start = new Date(startsAtIso)
-  const end = new Date(endsAtIso)
-  if (Number.isNaN(start.getTime())) return startsAtIso
-  const tz = timezone || undefined
-  const datePart = start.toLocaleDateString([], {
-    dateStyle: "medium",
-    timeZone: tz,
-  })
-  const startTime = start.toLocaleTimeString([], {
-    timeStyle: "short",
-    timeZone: tz,
-  })
-  const endTime = Number.isNaN(end.getTime())
-    ? ""
-    : end.toLocaleTimeString([], { timeStyle: "short", timeZone: tz })
-  return endTime ? `${datePart} · ${startTime} – ${endTime}` : `${datePart} · ${startTime}`
-}
+import { formatSafeDateRange } from "@/lib/safe-format"
 
 function formatCheckinStatusLabel(status: CheckinStatus): string {
   if (status === "CHECKED_IN") return "Checked In"
@@ -195,7 +173,7 @@ export function MemberPassesOverviewCard({
                   {nextPass.event.title}
                 </p>
                 <p className="font-mono text-[11px] text-muted-foreground">
-                  {formatPortalDateRange(
+                  {formatSafeDateRange(
                     nextPass.event.startsAt,
                     nextPass.event.endsAt,
                     nextPass.event.timezone,
@@ -389,10 +367,24 @@ export function MemberEventsView() {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
         >
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            onClick={() => {
+              setRefreshing(true)
+              setReloadSeq((seq) => seq + 1)
+            }}
+          >
+            Retry
+          </Button>
         </div>
       )}
 
@@ -490,7 +482,7 @@ export function MemberEventsView() {
                     <p className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                       <Calendar className="size-3.5 shrink-0" />
                       <span>
-                        {formatPortalDateRange(
+                        {formatSafeDateRange(
                           pass.event.startsAt,
                           pass.event.endsAt,
                           pass.event.timezone,
@@ -547,7 +539,7 @@ export function MemberEventsView() {
                       <p className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                         <Calendar className="size-3.5 shrink-0" />
                         <span>
-                          {formatPortalDateRange(
+                          {formatSafeDateRange(
                             entry.event.startsAt,
                             entry.event.endsAt,
                             entry.event.timezone,
@@ -651,7 +643,7 @@ export function MemberEventsView() {
                         <p className="flex items-center gap-1.5">
                           <Calendar className="size-3.5 shrink-0" />
                           <span>
-                            {formatPortalDateRange(
+                            {formatSafeDateRange(
                               ev.startsAt,
                               ev.endsAt,
                               ev.timezone,

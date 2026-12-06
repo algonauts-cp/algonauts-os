@@ -1,6 +1,8 @@
 import crypto from "node:crypto"
-import type { Request, Response } from "express"
+import type { NextFunction, Request, RequestHandler, Response } from "express"
+import rateLimit, { ipKeyGenerator } from "express-rate-limit"
 import { env } from "../config/env.js"
+import { Prisma } from "../generated/prisma/client.js"
 import {
   type AuthUser,
   getSessionCookieOptions,
@@ -10,13 +12,82 @@ import {
 import type { PermissionKey } from "../modules/roles/permissions.js"
 import { HttpError } from "./http-error.js"
 
+export function resolveKnownHttpError(
+  error: unknown,
+): { statusCode: number; message: string } | null {
+  if (error instanceof HttpError) {
+    return { statusCode: error.statusCode, message: error.message }
+  }
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    switch (error.code) {
+      case "P2002":
+        return {
+          statusCode: 409,
+          message: "A record with this unique identifier already exists.",
+        }
+      case "P2003":
+        return {
+          statusCode: 400,
+          message: "Referenced record was not found or cannot be linked.",
+        }
+      case "P2025":
+        return {
+          statusCode: 404,
+          message: "Requested record no longer exists.",
+        }
+      case "P2028":
+        return {
+          statusCode: 503,
+          message: "Database transaction timed out under load. Please retry.",
+        }
+    }
+  }
+  if (
+    error &&
+    typeof error === "object" &&
+    "type" in error &&
+    (error as { type?: unknown }).type === "entity.parse.failed"
+  ) {
+    return { statusCode: 400, message: "Malformed JSON request payload." }
+  }
+  if (
+    error &&
+    typeof error === "object" &&
+    "type" in error &&
+    (error as { type?: unknown }).type === "entity.too.large"
+  ) {
+    return { statusCode: 413, message: "Request payload exceeds the 1 MB limit." }
+  }
+  return null
+}
+
+export function createUserRateLimiter(params: {
+  windowMs: number
+  limit: number
+  message: string
+}): RequestHandler {
+  return rateLimit({
+    windowMs: params.windowMs,
+    limit: params.limit,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skip: () => env.NODE_ENV === "test",
+    keyGenerator: (req) =>
+      req.authUser?.id
+        ? `user:${req.authUser.id}`
+        : ipKeyGenerator(req.ip ?? "127.0.0.1"),
+    message: { error: params.message },
+  })
+}
+
 export function handleRouteError(
   error: unknown,
   res: Response,
-  next: (err?: unknown) => void,
+  next: NextFunction,
 ): void {
-  if (error instanceof HttpError) {
-    res.status(error.statusCode).json({ error: error.message })
+  const mapped = resolveKnownHttpError(error)
+  if (mapped) {
+    res.status(mapped.statusCode).json({ error: mapped.message })
     return
   }
   next(error)

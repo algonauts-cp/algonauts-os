@@ -29,13 +29,15 @@ import {
 
 export function SignInView({
   config,
+  notice,
   onSignedIn,
 }: {
   config: AuthConfig
+  notice?: string | null
   onSignedIn: (user: AuthUser) => void
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(notice ?? null)
 
   const handleCredential = useCallback(
     async (idToken: string) => {

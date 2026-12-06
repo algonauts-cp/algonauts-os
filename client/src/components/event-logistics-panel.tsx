@@ -387,7 +387,7 @@ export function EventLogisticsPanel({
           className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
             banner.type === "error"
               ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
           }`}
         >
           <span className="flex items-center gap-2">
@@ -679,8 +679,8 @@ export function EventLogisticsPanel({
                           <span
                             className={
                               hasDeficit
-                                ? "font-semibold text-amber-300 tabular-nums"
-                                : "font-semibold text-emerald-300 tabular-nums"
+                                ? "font-semibold text-amber-700 dark:text-amber-300 tabular-nums"
+                                : "font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums"
                             }
                           >
                             {item.securedQty}
@@ -739,7 +739,7 @@ export function EventLogisticsPanel({
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                className="h-6 px-1.5 font-mono text-[10px] text-emerald-300"
+                                className="h-6 px-1.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300"
                                 disabled={busyKey === `qty:${item.id}`}
                                 onClick={() =>
                                   void handleQuickQtyChange(
