@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Compass,
   LogOut,
   Menu,
   Network,
@@ -25,6 +26,7 @@ import {
   type AcademySkillTreeResponse,
   ApiError,
   type AuthUser,
+  fastTrackFoundationsPlacement,
   getAcademySkillTree,
   type MemberRecord,
   syncSkillTreeFromCfHistory,
@@ -101,6 +103,8 @@ export function AcademyPortalShell({
   const [masteredOpen, setMasteredOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [judgeDialogOpen, setJudgeDialogOpen] = useState(false)
+  const [dismissedRecIds, setDismissedRecIds] = useState<string[]>([])
+  const [fastTrackingRec, setFastTrackingRec] = useState(false)
 
   const navigatePortal = useCallback(
     (nextTab: AcademyPortalTab, nextTopicId: string | null) => {
@@ -559,6 +563,68 @@ export function AcademyPortalShell({
         </header>
 
         <main className="flex-1 px-4 py-4 sm:px-5 sm:py-5">
+          {(() => {
+            const topRec = (skillTree?.recommendations ?? []).find(
+              (r) => !dismissedRecIds.includes(r.id),
+            )
+            if (!topRec || studyNodeId) return null
+            return (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-2.5 text-xs">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Compass className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">
+                      Next Recommended Focus: {topRec.title}
+                    </p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {topRec.description}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    disabled={fastTrackingRec}
+                    onClick={() => {
+                      if (topRec.kind === "LINK_CF") {
+                        setJudgeDialogOpen(true)
+                      } else if (
+                        topRec.kind === "TOPIC_ALMOST_DONE" &&
+                        topRec.topicId
+                      ) {
+                        navigatePortal("skill-tree", topRec.topicId)
+                      } else if (topRec.kind === "CONTEST_UPSOLVE") {
+                        navigatePortal("contests", null)
+                      } else if (topRec.kind === "FAST_TRACK_TIER1") {
+                        setFastTrackingRec(true)
+                        void fastTrackFoundationsPlacement()
+                          .then((nextTree) => setSkillTree(nextTree))
+                          .catch(() => setReloadSeq((s) => s + 1))
+                          .finally(() => setFastTrackingRec(false))
+                      }
+                    }}
+                  >
+                    <span>
+                      {fastTrackingRec ? "Applying..." : topRec.ctaLabel}
+                    </span>
+                    <ChevronRight className="size-3.5" />
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedRecIds((prev) => [...prev, topRec.id])
+                    }
+                    className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
+
           <ErrorBoundary compact>
             <Suspense
               fallback={

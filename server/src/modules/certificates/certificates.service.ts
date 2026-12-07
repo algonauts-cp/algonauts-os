@@ -4,10 +4,16 @@ import {
   CertificateKind,
   CheckinStatus,
   type Prisma,
+  SkillNodeProgressStatus,
+  SkillSkipAttemptStatus,
 } from "../../generated/prisma/client.js"
 import { env } from "../../config/env.js"
 import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
+import {
+  canManageCurriculum,
+  getAcademySkillTree,
+} from "../academy/skill-tree.service.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import { sendCertificateIssuedEmails } from "../mail/mail.service.js"
 
@@ -115,6 +121,8 @@ function serializeCertificate(
     userId: options?.maskEmail ? null : row.userId,
     title: row.title,
     roleTitle: row.roleTitle,
+    skillTrackKey: row.skillTrackKey,
+    skillTrackLabel: row.skillTrackLabel,
     signatoryName: row.signatoryName,
     signatoryTitle: row.signatoryTitle,
     notes: row.notes,
@@ -739,6 +747,252 @@ export async function issueStandaloneCertificates(params: {
     issuedCount: batch.issuedCount,
     skippedDuplicates: batch.skippedDuplicates,
     certificates: batch.createdCerts.map((row) => serializeCertificate(row)),
+  }
+}
+
+export const claimSkillTrackCertificateSchema = z.object({
+  trackKey: z.string().trim().min(2).max(120),
+})
+
+export const issueSkillTrackCertificatesSchema = z.object({
+  trackKey: z.string().trim().min(2).max(120),
+  userIds: z.array(z.string().trim().min(1)).min(1).max(200),
+  signatoryName: z.string().trim().max(120).optional().nullable(),
+  signatoryTitle: z.string().trim().max(120).optional().nullable(),
+  notes: z.string().trim().max(400).optional().nullable(),
+  sendEmail: z.boolean().optional().default(false),
+})
+
+export async function claimSkillTrackCertificate(params: {
+  actor: AuthUser
+  input: z.infer<typeof claimSkillTrackCertificateSchema>
+}) {
+  const prisma = requirePrismaClient()
+  const tree = await getAcademySkillTree(params.actor)
+  const milestone = tree.milestones.find(
+    (m) => m.trackKey === params.input.trackKey,
+  )
+  if (!milestone) {
+    throw new HttpError(404, "Skill Track milestone not found.")
+  }
+  if (!milestone.eligible) {
+    throw new HttpError(
+      409,
+      `Complete all required topics in "${milestone.label}" (or pass their Skip Tests) before claiming this Mastery Certificate.`,
+    )
+  }
+
+  const existing = await prisma.certificate.findFirst({
+    where: {
+      userId: params.actor.id,
+      kind: CertificateKind.SKILL_TRACK,
+      skillTrackKey: milestone.trackKey,
+      revokedAt: null,
+    },
+    include: certificateInclude,
+  })
+  if (existing) {
+    return {
+      certificate: serializeCertificate(existing),
+      alreadyIssued: true,
+    }
+  }
+
+  const created = await prisma.$transaction(async (tx) => {
+    const saved = await tx.certificate.create({
+      data: {
+        certCode: generateCertCode(),
+        kind: CertificateKind.SKILL_TRACK,
+        recipientName: params.actor.name,
+        recipientEmail: params.actor.email,
+        userId: params.actor.id,
+        skillTrackKey: milestone.trackKey,
+        skillTrackLabel: milestone.label,
+        title: `Algonauts Academy — ${milestone.label}`,
+        roleTitle: "Certificate of Mastery",
+        notes: `Mastered ${milestone.completedNodes}/${milestone.totalNodes} topics in ${milestone.label}.`,
+        issuedByUserId: params.actor.id,
+      },
+      include: certificateInclude,
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: params.actor.id,
+        action: "SKILL_TRACK_CERTIFICATE_CLAIMED",
+        metadata: {
+          certificateId: saved.id,
+          certCode: saved.certCode,
+          skillTrackKey: milestone.trackKey,
+        },
+      },
+    })
+
+    return saved
+  })
+
+  return {
+    certificate: serializeCertificate(created),
+    alreadyIssued: false,
+  }
+}
+
+export async function issueSkillTrackCertificates(params: {
+  actor: AuthUser
+  input: z.infer<typeof issueSkillTrackCertificatesSchema>
+}) {
+  if (
+    !canManageCurriculum(params.actor) &&
+    !canIssueStandaloneCertificates(params.actor)
+  ) {
+    throw new HttpError(
+      403,
+      "Curriculum or organizer permission required to batch-issue Skill Track certificates.",
+    )
+  }
+
+  const prisma = requirePrismaClient()
+  const [publishedNodes, users, existingCerts] = await Promise.all([
+    prisma.skillNode.findMany({
+      where: { isPublished: true },
+      select: { id: true, category: true, tier: true },
+    }),
+    prisma.user.findMany({
+      where: { id: { in: params.input.userIds }, isActive: true },
+      select: { id: true, name: true, email: true },
+    }),
+    prisma.certificate.findMany({
+      where: {
+        userId: { in: params.input.userIds },
+        kind: CertificateKind.SKILL_TRACK,
+        skillTrackKey: params.input.trackKey,
+        revokedAt: null,
+      },
+      select: { userId: true },
+    }),
+  ])
+
+  const matchingNodes = publishedNodes.filter((n) => {
+    if (params.input.trackKey === `tier:${n.tier}`) return true
+    const catSlug = n.category
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+    return params.input.trackKey === `category:${catSlug}`
+  })
+  if (matchingNodes.length === 0) {
+    throw new HttpError(404, "Skill Track milestone not found.")
+  }
+
+  const trackLabel = params.input.trackKey.startsWith("tier:")
+    ? `Tier ${matchingNodes[0]!.tier} Mastery`
+    : `${matchingNodes[0]!.category} Track`
+
+  const matchingNodeIds = matchingNodes.map((n) => n.id)
+  const [progressRows, passedSkipRows] = await Promise.all([
+    prisma.memberSkillNodeProgress.findMany({
+      where: {
+        userId: { in: params.input.userIds },
+        nodeId: { in: matchingNodeIds },
+      },
+      select: { userId: true, nodeId: true, status: true },
+    }),
+    prisma.skillSkipAttempt.findMany({
+      where: {
+        userId: { in: params.input.userIds },
+        nodeId: { in: matchingNodeIds },
+        status: SkillSkipAttemptStatus.PASSED,
+      },
+      select: { userId: true, nodeId: true },
+    }),
+  ])
+
+  const passedSet = new Set(
+    passedSkipRows.map((r) => `${r.userId}::${r.nodeId}`),
+  )
+  const progByUser = new Map<string, Map<string, SkillNodeProgressStatus>>()
+  for (const row of progressRows) {
+    const m = progByUser.get(row.userId) ?? new Map()
+    m.set(row.nodeId, row.status)
+    progByUser.set(row.userId, m)
+  }
+
+  const alreadyIssuedUsers = new Set(
+    existingCerts.map((c) => c.userId).filter((id): id is string => Boolean(id)),
+  )
+
+  const createdCerts: Prisma.CertificateGetPayload<{
+    include: typeof certificateInclude
+  }>[] = []
+  let skippedDuplicates = 0
+  let skippedIneligible = 0
+
+  await prisma.$transaction(async (tx) => {
+    for (const user of users) {
+      if (alreadyIssuedUsers.has(user.id)) {
+        skippedDuplicates += 1
+        continue
+      }
+      const userProg = progByUser.get(user.id) ?? new Map()
+      const completedCount = matchingNodes.filter((n) => {
+        const st = userProg.get(n.id)
+        return (
+          st === SkillNodeProgressStatus.COMPLETED ||
+          (st === SkillNodeProgressStatus.SKIPPED_BY_TEST &&
+            passedSet.has(`${user.id}::${n.id}`))
+        )
+      }).length
+
+      if (completedCount < matchingNodes.length) {
+        skippedIneligible += 1
+        continue
+      }
+
+      const saved = await tx.certificate.create({
+        data: {
+          certCode: generateCertCode(),
+          kind: CertificateKind.SKILL_TRACK,
+          recipientName: user.name,
+          recipientEmail: user.email,
+          userId: user.id,
+          skillTrackKey: params.input.trackKey,
+          skillTrackLabel: trackLabel,
+          title: `Algonauts Academy — ${trackLabel}`,
+          roleTitle: "Certificate of Mastery",
+          signatoryName: normalizeOptionalString(params.input.signatoryName),
+          signatoryTitle: normalizeOptionalString(params.input.signatoryTitle),
+          notes:
+            normalizeOptionalString(params.input.notes) ??
+            `Mastered ${completedCount}/${matchingNodes.length} topics in ${trackLabel}.`,
+          issuedByUserId: params.actor.id,
+        },
+        include: certificateInclude,
+      })
+      createdCerts.push(saved)
+    }
+  })
+
+  if (params.input.sendEmail && createdCerts.length > 0) {
+    const clientOrigin = env.CLIENT_ORIGIN.replace(/\/+$/, "")
+    await sendCertificateIssuedEmails({
+      actorUserId: params.actor.id,
+      eventId: null,
+      citationTitle: `Algonauts Academy — ${trackLabel}`,
+      recipients: createdCerts.map((cert) => ({
+        email: cert.recipientEmail,
+        name: cert.recipientName,
+        certCode: cert.certCode,
+        roleTitle: cert.roleTitle,
+        verifyUrl: `${clientOrigin}/verify/${cert.certCode}`,
+      })),
+    }).catch(() => undefined)
+  }
+
+  return {
+    issuedCount: createdCerts.length,
+    skippedDuplicates,
+    skippedIneligible,
+    certificates: createdCerts.map((row) => serializeCertificate(row)),
   }
 }
 

@@ -1,4 +1,5 @@
 import {
+  Award,
   Link2,
   Maximize2,
   Orbit,
@@ -58,6 +59,8 @@ export interface SkillTreeControlsProps {
   placingFastTrack?: boolean
   onSyncCfHistory?: () => void
   onFastTrackTier1?: () => void
+  claimableMilestonesCount?: number
+  onOpenMilestones?: () => void
 }
 
 export function SkillTreeControls({
@@ -92,6 +95,8 @@ export function SkillTreeControls({
   placingFastTrack = false,
   onSyncCfHistory,
   onFastTrackTier1,
+  claimableMilestonesCount = 0,
+  onOpenMilestones,
 }: SkillTreeControlsProps) {
   const hasAnyJudge = Boolean(cfHandle || leetcodeHandle)
 
@@ -280,6 +285,24 @@ export function SkillTreeControls({
         >
           <ZoomIn className="size-3.5" />
         </Button>
+        {onOpenMilestones && (
+          <Button
+            type="button"
+            size="sm"
+            variant={claimableMilestonesCount > 0 ? "default" : "outline"}
+            className="h-7 gap-1 px-2 text-xs"
+            onClick={onOpenMilestones}
+          >
+            <Award className="size-3" />
+            <span>
+              Milestones
+              {claimableMilestonesCount > 0
+                ? ` (${claimableMilestonesCount})`
+                : ""}
+            </span>
+          </Button>
+        )}
+
         <Button
           type="button"
           size="sm"

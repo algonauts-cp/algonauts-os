@@ -376,6 +376,12 @@ enum SkillNodeProgressStatus {
   SKIPPED_BY_TEST
 }
 
+enum ContestProblemSolveState {
+  UNSOLVED
+  SOLVED_LIVE
+  UPSOLVED
+}
+
 enum SkillSkipAttemptStatus {
   ACTIVE
   PASSED
@@ -422,6 +428,7 @@ model User {
   codeforcesProfile         CodeforcesProfile?
   createdContests           AcademyContest[]           @relation("ContestCreatedBy")
   contestParticipations     ContestParticipation[]
+  contestProblemProgresses  ContestProblemProgress[]
   createdInventoryItems     InventoryItem[]            @relation("InventoryItemCreatedBy")
   inventoryCheckouts        InventoryCheckout[]        @relation("CheckoutCustodian")
   issuedCheckouts           InventoryCheckout[]        @relation("CheckoutIssuedBy")
@@ -755,10 +762,50 @@ model AcademyContest {
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
-  participations ContestParticipation[]
-  certificates   Certificate[]
+  participations  ContestParticipation[]
+  problems        AcademyContestProblem[]
+  certificates    Certificate[]
 
   @@index([startsAt, status])
+}
+
+model AcademyContestProblem {
+  id             String     @id @default(cuid())
+  contestId      String
+  contest        AcademyContest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  indexLabel     String
+  title          String
+  rating         Int?
+  cfContestId    Int?
+  cfProblemIndex String?
+  problemUrl     String?
+  tags           Json?
+  skillNodeId    String?
+  skillNode      SkillNode? @relation(fields: [skillNodeId], references: [id], onDelete: SetNull)
+  sortOrder      Int        @default(0)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  progresses ContestProblemProgress[]
+
+  @@unique([contestId, indexLabel])
+  @@index([skillNodeId])
+}
+
+model ContestProblemProgress {
+  id        String                   @id @default(cuid())
+  problemId String
+  problem   AcademyContestProblem    @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  state     ContestProblemSolveState @default(UNSOLVED)
+  solvedAt  DateTime?
+  source    String                   @default("CODEFORCES_SYNC")
+  createdAt DateTime                 @default(now())
+  updatedAt DateTime                 @updatedAt
+
+  @@unique([problemId, userId])
+  @@index([userId, state])
 }
 
 model ContestParticipation {
@@ -1423,8 +1470,10 @@ model Certificate {
   user           User?           @relation("CertificateRecipient", fields: [userId], references: [id], onDelete: SetNull)
   eventId        String?
   event          Event?          @relation(fields: [eventId], references: [id], onDelete: SetNull)
-  contestId      String?
-  contest        AcademyContest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  contestId       String?
+  contest         AcademyContest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  skillTrackKey   String?
+  skillTrackLabel String?
   title          String
   roleTitle      String
   signatoryName  String?
@@ -1442,6 +1491,7 @@ model Certificate {
   @@index([userId, issuedAt])
   @@index([eventId])
   @@index([contestId])
+  @@index([userId, skillTrackKey])
 }
 
 model SkillNode {
@@ -1467,8 +1517,9 @@ model SkillNode {
   problems       SkillNodeProblem[]
   progresses     MemberSkillNodeProgress[]
   skipQuestions  SkillSkipQuestion[]
-  skipChallenges SkillSkipChallengeProblem[]
-  skipAttempts   SkillSkipAttempt[]
+  skipChallenges  SkillSkipChallengeProblem[]
+  skipAttempts    SkillSkipAttempt[]
+  contestProblems AcademyContestProblem[]
 
   @@index([tier, posY])
 }

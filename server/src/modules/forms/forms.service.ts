@@ -718,8 +718,8 @@ export async function getFormDetail(params: {
         include: {
           submittedBy: { select: { id: true, name: true, email: true } },
         },
-        orderBy: [{ createdAt: "desc" }],
-        take: 250,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 101,
       },
     },
   })
@@ -745,6 +745,14 @@ export async function getFormDetail(params: {
     waitlistPosMap.set(row.id, index + 1)
   })
 
+  const hasMoreSubmissions = form.submissions.length > 100
+  const visibleSubmissions = hasMoreSubmissions
+    ? form.submissions.slice(0, 100)
+    : form.submissions
+  const submissionsNextCursor = hasMoreSubmissions
+    ? (visibleSubmissions[visibleSubmissions.length - 1]?.id ?? null)
+    : null
+
   return {
     form: {
       ...serializeFormSummary(form, countsMap.get(form.id)),
@@ -760,7 +768,7 @@ export async function getFormDetail(params: {
         checkinMapping: field.checkinMapping,
         sortOrder: field.sortOrder,
       })),
-      submissions: form.submissions.map((sub) => ({
+      submissions: visibleSubmissions.map((sub) => ({
         id: sub.id,
         submitterName: sub.submitterName,
         submitterEmail: sub.submitterEmail,
@@ -775,6 +783,7 @@ export async function getFormDetail(params: {
         passCode: sub.passCode,
         createdAt: sub.createdAt.toISOString(),
       })),
+      submissionsNextCursor,
     },
   }
 }

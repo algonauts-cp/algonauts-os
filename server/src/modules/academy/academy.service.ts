@@ -2,8 +2,11 @@ import { z } from "zod"
 import {
   ContestParticipationSource,
   ContestPlatform,
+  ContestProblemSolveState,
   ContestStatus,
   type Prisma,
+  SkillNodeProgressStatus,
+  SkillProblemPlatform,
   SlackDispatchKind,
 } from "../../generated/prisma/client.js"
 import { env } from "../../config/env.js"
@@ -13,11 +16,17 @@ import type { AuthUser } from "../auth/auth.service.js"
 import { buildCsvDocument } from "../members/csv.js"
 import { dispatchTextToSlackChannels } from "../slack/slack.service.js"
 import {
+  fetchCodeforcesAcceptedSubmissions,
   fetchCodeforcesContestStandings,
   fetchCodeforcesHandleActivity,
   fetchCodeforcesUserInfos,
   sleep,
 } from "./codeforces-client.js"
+import {
+  canManageCurriculum,
+  normalizeCfProblemCode,
+  recomputeStoredNodeProgress,
+} from "./skill-tree.service.js"
 
 const SELF_SYNC_COOLDOWN_MS = 120_000
 
@@ -185,31 +194,70 @@ function formatContestWindowText(
   }
 }
 
+export const tagContestProblemSchema = z.object({
+  skillNodeId: z.string().trim().min(1).nullable(),
+  addToWorkbook: z.boolean().optional().default(false),
+})
+
+export const addManualContestProblemSchema = z.object({
+  indexLabel: z.string().trim().min(1).max(16),
+  title: z.string().trim().min(1).max(180),
+  rating: z.number().int().min(400).max(4500).optional().nullable(),
+  problemUrl: optionalUrlSchema,
+  skillNodeId: z.string().trim().min(1).optional().nullable(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(10).optional().default([]),
+})
+
 export async function getAcademyLeaderboard(params: {
   graduationYear?: number | null
   batch?: string | null
   sort?: string
   search?: string
+  unratedOnly?: boolean
 }) {
   const prisma = requirePrismaClient()
-  const users = await prisma.user.findMany({
-    where: { isActive: true },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      avatarUrl: true,
-      graduationYear: true,
-      batch: true,
-      cfHandle: true,
-      codeforcesProfile: true,
-      contestParticipations: {
-        where: { participated: true },
-        select: { id: true },
+  const [users, skillProgressGroups] = await Promise.all([
+    prisma.user.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        avatarUrl: true,
+        graduationYear: true,
+        batch: true,
+        cfHandle: true,
+        codeforcesProfile: true,
+        contestParticipations: {
+          where: { participated: true },
+          select: { id: true },
+        },
       },
-    },
-    orderBy: { name: "asc" },
-  })
+      orderBy: { name: "asc" },
+    }),
+    prisma.memberSkillNodeProgress.groupBy({
+      by: ["userId", "status"],
+      where: {
+        status: {
+          in: [
+            SkillNodeProgressStatus.COMPLETED,
+            SkillNodeProgressStatus.IN_PROGRESS,
+          ],
+        },
+      },
+      _count: { _all: true },
+    }),
+  ])
+
+  const masteredByUserId = new Map<string, number>()
+  const activeByUserId = new Map<string, number>()
+  for (const row of skillProgressGroups) {
+    if (row.status === SkillNodeProgressStatus.COMPLETED) {
+      masteredByUserId.set(row.userId, row._count._all)
+    } else if (row.status === SkillNodeProgressStatus.IN_PROGRESS) {
+      activeByUserId.set(row.userId, row._count._all)
+    }
+  }
 
   const yearSet = new Set<number>()
   const batchSet = new Set<string>()
@@ -319,6 +367,8 @@ export async function getAcademyLeaderboard(params: {
       batch: user.batch,
       cfHandle,
       clubContestsParticipated: user.contestParticipations.length,
+      masteredTopicsCount: masteredByUserId.get(user.id) ?? 0,
+      activeTopicsCount: activeByUserId.get(user.id) ?? 0,
       cfProfile: freshProfile
         ? {
             rating: freshProfile.rating,
@@ -360,6 +410,9 @@ export async function getAcademyLeaderboard(params: {
     if (params.batch && entry.batch !== params.batch) {
       return false
     }
+    if (params.unratedOnly && entry.cfProfile?.rating != null) {
+      return false
+    }
     if (searchLower) {
       const hit =
         entry.name.toLowerCase().includes(searchLower) ||
@@ -376,6 +429,14 @@ export async function getAcademyLeaderboard(params: {
   filtered.sort((a, b) => {
     if (sortKey === "maxRating") {
       const diff = (b.cfProfile?.maxRating ?? -1) - (a.cfProfile?.maxRating ?? -1)
+      if (diff !== 0) return diff
+    } else if (sortKey === "solved7d") {
+      const diff =
+        (b.cfProfile?.problemsSolved7d ?? -1) -
+        (a.cfProfile?.problemsSolved7d ?? -1)
+      if (diff !== 0) return diff
+    } else if (sortKey === "mastered") {
+      const diff = b.masteredTopicsCount - a.masteredTopicsCount
       if (diff !== 0) return diff
     } else if (sortKey === "solved30d") {
       const diff =
@@ -808,6 +869,22 @@ const contestInclude = {
   createdBy: {
     select: { id: true, name: true, email: true },
   },
+  problems: {
+    include: {
+      skillNode: {
+        select: { id: true, slug: true, title: true, tier: true },
+      },
+      progresses: {
+        select: {
+          userId: true,
+          state: true,
+          solvedAt: true,
+          source: true,
+        },
+      },
+    },
+    orderBy: [{ sortOrder: "asc" as const }, { indexLabel: "asc" as const }],
+  },
   participations: {
     include: {
       user: {
@@ -881,6 +958,40 @@ function formatContestRecord(contest: ContestWithRelations, actorId: string) {
     }
   })
 
+  const formattedProblems = contest.problems.map((prob) => {
+    let liveSolvedCount = 0
+    let upsolvedCount = 0
+    let viewerState: ContestProblemSolveState = ContestProblemSolveState.UNSOLVED
+    for (const prog of prob.progresses) {
+      if (prog.state === ContestProblemSolveState.SOLVED_LIVE) {
+        liveSolvedCount += 1
+      } else if (prog.state === ContestProblemSolveState.UPSOLVED) {
+        upsolvedCount += 1
+      }
+      if (prog.userId === actorId) {
+        viewerState = prog.state
+      }
+    }
+    const tags = Array.isArray(prob.tags)
+      ? prob.tags.filter((t): t is string => typeof t === "string")
+      : []
+
+    return {
+      id: prob.id,
+      indexLabel: prob.indexLabel,
+      title: prob.title,
+      rating: prob.rating,
+      cfContestId: prob.cfContestId,
+      cfProblemIndex: prob.cfProblemIndex,
+      problemUrl: prob.problemUrl,
+      tags,
+      skillNode: prob.skillNode,
+      liveSolvedCount,
+      upsolvedCount,
+      viewerState,
+    }
+  })
+
   return {
     id: contest.id,
     title: contest.title,
@@ -910,13 +1021,14 @@ function formatContestRecord(contest: ContestWithRelations, actorId: string) {
       totalProblemsSolved,
       totalUpsolved,
     },
+    problems: formattedProblems,
     participations,
   }
 }
 
 export async function listAcademyOptions() {
   const prisma = requirePrismaClient()
-  const [members, channels] = await Promise.all([
+  const [members, channels, skillNodes] = await Promise.all([
     prisma.user.findMany({
       where: { isActive: true },
       select: {
@@ -935,6 +1047,11 @@ export async function listAcademyOptions() {
         workspace: { select: { id: true, name: true, kind: true } },
       },
       orderBy: [{ workspace: { kind: "asc" } }, { name: "asc" }],
+    }),
+    prisma.skillNode.findMany({
+      where: { isPublished: true },
+      select: { id: true, title: true, category: true, tier: true },
+      orderBy: [{ tier: "asc" }, { title: "asc" }],
     }),
   ])
 
@@ -955,6 +1072,7 @@ export async function listAcademyOptions() {
       workspaceName: c.workspace.name,
       workspaceKind: c.workspace.kind,
     })),
+    skillNodes,
   }
 }
 
@@ -1352,13 +1470,154 @@ export async function syncContestFromCodeforces(params: {
       }
     }
 
-    await prisma.$transaction([
-      ...operations,
-      prisma.academyContest.update({
+    await prisma.$transaction(async (tx) => {
+      for (const op of operations) {
+        await op
+      }
+
+      const existingContestProblems = await tx.academyContestProblem.findMany({
+        where: { contestId: contest.id },
+        select: { id: true, indexLabel: true, skillNodeId: true },
+      })
+      const existingByIndex = new Map(
+        existingContestProblems.map((p) => [p.indexLabel, p]),
+      )
+
+      const cfNodeProblems =
+        standings.problems.length > 0
+          ? await tx.skillNodeProblem.findMany({
+              where: {
+                platform: SkillProblemPlatform.CODEFORCES,
+                node: { isPublished: true },
+              },
+              select: { externalId: true, nodeId: true },
+            })
+          : []
+      const nodeIdByCfCode = new Map<string, string>()
+      for (const sp of cfNodeProblems) {
+        const code = normalizeCfProblemCode(sp.externalId)
+        if (!nodeIdByCfCode.has(code)) {
+          nodeIdByCfCode.set(code, sp.nodeId)
+        }
+      }
+
+      const problemIdByIndex = new Map<string, string>()
+      for (let i = 0; i < standings.problems.length; i += 1) {
+        const prob = standings.problems[i]
+        const prev = existingByIndex.get(prob.indexLabel)
+        const cfCode =
+          prob.cfContestId !== null
+            ? normalizeCfProblemCode(`${prob.cfContestId}${prob.cfProblemIndex}`)
+            : ""
+        const autoSkillNodeId =
+          prev?.skillNodeId ?? (cfCode ? nodeIdByCfCode.get(cfCode) ?? null : null)
+
+        const upsertedProb = await tx.academyContestProblem.upsert({
+          where: {
+            contestId_indexLabel: {
+              contestId: contest.id,
+              indexLabel: prob.indexLabel,
+            },
+          },
+          create: {
+            contestId: contest.id,
+            indexLabel: prob.indexLabel,
+            title: prob.title,
+            rating: prob.rating,
+            cfContestId: prob.cfContestId,
+            cfProblemIndex: prob.cfProblemIndex,
+            problemUrl: prob.problemUrl,
+            tags: prob.tags as unknown as Prisma.InputJsonValue,
+            skillNodeId: autoSkillNodeId,
+            sortOrder: i,
+          },
+          update: {
+            title: prob.title,
+            rating: prob.rating,
+            cfContestId: prob.cfContestId,
+            cfProblemIndex: prob.cfProblemIndex,
+            problemUrl: prob.problemUrl,
+            tags: prob.tags as unknown as Prisma.InputJsonValue,
+            ...(prev?.skillNodeId === null && autoSkillNodeId
+              ? { skillNodeId: autoSkillNodeId }
+              : {}),
+            sortOrder: i,
+          },
+          select: { id: true },
+        })
+        problemIdByIndex.set(prob.indexLabel, upsertedProb.id)
+      }
+
+      if (problemIdByIndex.size > 0) {
+        const existingProgress = await tx.contestProblemProgress.findMany({
+          where: {
+            problemId: { in: Array.from(problemIdByIndex.values()) },
+          },
+          select: { problemId: true, userId: true, state: true },
+        })
+        const existingStateMap = new Map(
+          existingProgress.map((row) => [
+            `${row.problemId}::${row.userId}`,
+            row.state,
+          ]),
+        )
+
+        for (const [
+          lowerHandle,
+          row,
+        ] of standings.standingsByLowerHandle.entries()) {
+          const userIds = handleToUserIds.get(lowerHandle) ?? []
+          for (const userId of userIds) {
+            for (const [indexLabel, rawState] of Object.entries(
+              row.problemStates,
+            )) {
+              const problemId = problemIdByIndex.get(indexLabel)
+              if (!problemId) continue
+              const prevState = existingStateMap.get(`${problemId}::${userId}`)
+              const nextState =
+                prevState === ContestProblemSolveState.SOLVED_LIVE
+                  ? ContestProblemSolveState.SOLVED_LIVE
+                  : rawState === "SOLVED_LIVE"
+                    ? ContestProblemSolveState.SOLVED_LIVE
+                    : rawState === "UPSOLVED"
+                      ? ContestProblemSolveState.UPSOLVED
+                      : prevState ?? ContestProblemSolveState.UNSOLVED
+
+              await tx.contestProblemProgress.upsert({
+                where: {
+                  problemId_userId: { problemId, userId },
+                },
+                create: {
+                  problemId,
+                  userId,
+                  state: nextState,
+                  solvedAt:
+                    nextState === ContestProblemSolveState.UNSOLVED ? null : now,
+                  source: "CODEFORCES_SYNC",
+                },
+                update: {
+                  state: nextState,
+                  ...(nextState !== ContestProblemSolveState.UNSOLVED
+                    ? { solvedAt: now }
+                    : {}),
+                },
+              })
+            }
+          }
+        }
+      }
+
+      await tx.academyContest.update({
         where: { id: contest.id },
-        data: { lastCfSyncAt: now, lastCfSyncError: null },
-      }),
-    ])
+        data: {
+          lastCfSyncAt: now,
+          lastCfSyncError: null,
+          ...(standings.problems.length > 0
+            ? { problemCount: standings.problems.length }
+            : {}),
+        },
+      })
+    })
 
     const updated = await prisma.academyContest.findUniqueOrThrow({
       where: { id: contest.id },
@@ -1490,6 +1749,7 @@ export async function exportAcademyLeaderboardCsv(params: {
   batch?: string | null
   sort?: string
   search?: string
+  unratedOnly?: boolean
 }): Promise<{ filename: string; csv: string }> {
   const data = await getAcademyLeaderboard(params)
   const csv = buildCsvDocument(
@@ -1508,6 +1768,7 @@ export async function exportAcademyLeaderboardCsv(params: {
       "Solved (7d)",
       "Rating Delta (30d)",
       "Club Contests Participated",
+      "Mastered Topics",
     ],
     data.leaderboard.map((entry, idx) => [
       idx + 1,
@@ -1524,10 +1785,479 @@ export async function exportAcademyLeaderboardCsv(params: {
       entry.cfProfile?.problemsSolved7d ?? "",
       entry.cfProfile?.ratingDelta30d ?? "",
       entry.clubContestsParticipated,
+      entry.masteredTopicsCount,
     ]),
   )
   return {
     filename: "algonauts-academy-leaderboard.csv",
     csv,
+  }
+}
+
+export async function tagContestProblemSkillNode(params: {
+  actor: AuthUser
+  contestId: string
+  problemId: string
+  input: z.infer<typeof tagContestProblemSchema>
+}) {
+  const prisma = requirePrismaClient()
+  const problem = await prisma.academyContestProblem.findFirst({
+    where: { id: params.problemId, contestId: params.contestId },
+  })
+  if (!problem) {
+    throw new HttpError(404, "Contest problem not found.")
+  }
+
+  let linkedNode: { id: string; title: string } | null = null
+  if (params.input.skillNodeId) {
+    linkedNode = await prisma.skillNode.findUnique({
+      where: { id: params.input.skillNodeId },
+      select: { id: true, title: true },
+    })
+    if (!linkedNode) {
+      throw new HttpError(404, "Selected Skill Tree topic not found.")
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.academyContestProblem.update({
+      where: { id: problem.id },
+      data: { skillNodeId: params.input.skillNodeId },
+    })
+
+    if (
+      params.input.addToWorkbook &&
+      linkedNode &&
+      problem.cfContestId &&
+      problem.cfProblemIndex
+    ) {
+      const code = normalizeCfProblemCode(
+        `${problem.cfContestId}${problem.cfProblemIndex}`,
+      )
+      const existingWorkbook = await tx.skillNodeProblem.findMany({
+        where: { nodeId: linkedNode.id },
+        select: { id: true, externalId: true, sortOrder: true },
+      })
+      const alreadyExists = existingWorkbook.some(
+        (wp) => normalizeCfProblemCode(wp.externalId) === code,
+      )
+      if (!alreadyExists) {
+        const nextSort =
+          existingWorkbook.reduce((max, wp) => Math.max(max, wp.sortOrder), -1) +
+          1
+        await tx.skillNodeProblem.create({
+          data: {
+            nodeId: linkedNode.id,
+            title: problem.title,
+            platform: SkillProblemPlatform.CODEFORCES,
+            externalId: code,
+            url:
+              problem.problemUrl ??
+              `https://codeforces.com/contest/${problem.cfContestId}/problem/${encodeURIComponent(problem.cfProblemIndex)}`,
+            difficulty: problem.rating ? `${problem.rating}` : null,
+            difficultyTag: "STRETCH",
+            required: false,
+            sortOrder: nextSort,
+          },
+        })
+      }
+    }
+  })
+
+  const updated = await prisma.academyContest.findUniqueOrThrow({
+    where: { id: params.contestId },
+    include: contestInclude,
+  })
+  return {
+    contest: formatContestRecord(updated, params.actor.id),
+  }
+}
+
+export async function addManualContestProblem(params: {
+  actor: AuthUser
+  contestId: string
+  input: z.infer<typeof addManualContestProblemSchema>
+}) {
+  const prisma = requirePrismaClient()
+  const contest = await prisma.academyContest.findUnique({
+    where: { id: params.contestId },
+    include: { problems: { select: { sortOrder: true } } },
+  })
+  if (!contest) {
+    throw new HttpError(404, "Contest not found.")
+  }
+
+  if (params.input.skillNodeId) {
+    const nodeExists = await prisma.skillNode.findUnique({
+      where: { id: params.input.skillNodeId },
+      select: { id: true },
+    })
+    if (!nodeExists) {
+      throw new HttpError(404, "Selected Skill Tree topic not found.")
+    }
+  }
+
+  const nextSort =
+    contest.problems.reduce((max, p) => Math.max(max, p.sortOrder), -1) + 1
+  const cleanIndex = params.input.indexLabel.trim().toUpperCase()
+
+  await prisma.academyContestProblem.upsert({
+    where: {
+      contestId_indexLabel: {
+        contestId: contest.id,
+        indexLabel: cleanIndex,
+      },
+    },
+    create: {
+      contestId: contest.id,
+      indexLabel: cleanIndex,
+      title: params.input.title.trim(),
+      rating: params.input.rating ?? null,
+      problemUrl: params.input.problemUrl?.trim() || null,
+      tags: params.input.tags as unknown as Prisma.InputJsonValue,
+      skillNodeId: params.input.skillNodeId ?? null,
+      sortOrder: nextSort,
+    },
+    update: {
+      title: params.input.title.trim(),
+      rating: params.input.rating ?? null,
+      problemUrl: params.input.problemUrl?.trim() || null,
+      tags: params.input.tags as unknown as Prisma.InputJsonValue,
+      ...(params.input.skillNodeId !== undefined
+        ? { skillNodeId: params.input.skillNodeId }
+        : {}),
+    },
+  })
+
+  const updated = await prisma.academyContest.findUniqueOrThrow({
+    where: { id: contest.id },
+    include: contestInclude,
+  })
+  return {
+    contest: formatContestRecord(updated, params.actor.id),
+  }
+}
+
+export async function verifyMyContestUpsolves(params: {
+  actor: AuthUser
+  contestId: string
+}) {
+  const prisma = requirePrismaClient()
+  const [user, contest] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: params.actor.id },
+      select: { id: true, cfHandle: true },
+    }),
+    prisma.academyContest.findUnique({
+      where: { id: params.contestId },
+      include: {
+        problems: {
+          include: {
+            skillNode: {
+              include: { problems: true },
+            },
+          },
+        },
+      },
+    }),
+  ])
+
+  if (!contest) {
+    throw new HttpError(404, "Contest not found.")
+  }
+  const cfHandle = user?.cfHandle?.trim()
+  if (!cfHandle) {
+    throw new HttpError(
+      400,
+      "Link your Codeforces handle first to verify contest upsolves.",
+    )
+  }
+
+  const cfSubmissions = await fetchCodeforcesAcceptedSubmissions(cfHandle)
+  const now = new Date()
+
+  let newlyUpsolvedCount = 0
+  let creditedSkillProblems = 0
+
+  await prisma.$transaction(async (tx) => {
+    const existingProg = await tx.contestProblemProgress.findMany({
+      where: {
+        userId: params.actor.id,
+        problemId: { in: contest.problems.map((p) => p.id) },
+      },
+    })
+    const progMap = new Map(existingProg.map((p) => [p.problemId, p]))
+
+    const touchedNodeIds = new Set<string>()
+
+    for (const prob of contest.problems) {
+      if (!prob.cfContestId || !prob.cfProblemIndex) continue
+      const cfCode = normalizeCfProblemCode(
+        `${prob.cfContestId}${prob.cfProblemIndex}`,
+      )
+      if (!cfSubmissions.solvedCodes.has(cfCode)) continue
+
+      const prev = progMap.get(prob.id)
+      if (!prev || prev.state === ContestProblemSolveState.UNSOLVED) {
+        newlyUpsolvedCount += 1
+        await tx.contestProblemProgress.upsert({
+          where: {
+            problemId_userId: { problemId: prob.id, userId: params.actor.id },
+          },
+          create: {
+            problemId: prob.id,
+            userId: params.actor.id,
+            state: ContestProblemSolveState.UPSOLVED,
+            solvedAt: now,
+            source: "CF_UPSOLVE_VERIFY",
+          },
+          update: {
+            state: ContestProblemSolveState.UPSOLVED,
+            solvedAt: prev?.solvedAt ?? now,
+            source: "CF_UPSOLVE_VERIFY",
+          },
+        })
+      }
+
+      if (prob.skillNode) {
+        const nodeProgress = await tx.memberSkillNodeProgress.findUnique({
+          where: {
+            userId_nodeId: {
+              userId: params.actor.id,
+              nodeId: prob.skillNode.id,
+            },
+          },
+          select: { status: true },
+        })
+        const isAccessible =
+          nodeProgress?.status === SkillNodeProgressStatus.UNLOCKED ||
+          nodeProgress?.status === SkillNodeProgressStatus.IN_PROGRESS ||
+          nodeProgress?.status === SkillNodeProgressStatus.COMPLETED
+
+        if (isAccessible) {
+          for (const wp of prob.skillNode.problems) {
+            if (
+              wp.platform === SkillProblemPlatform.CODEFORCES &&
+              normalizeCfProblemCode(wp.externalId) === cfCode
+            ) {
+              const existingComp =
+                await tx.memberSkillProblemCompletion.findUnique({
+                  where: {
+                    userId_problemId: {
+                      userId: params.actor.id,
+                      problemId: wp.id,
+                    },
+                  },
+                  select: { id: true },
+                })
+              if (!existingComp) {
+                creditedSkillProblems += 1
+                await tx.memberSkillProblemCompletion.create({
+                  data: {
+                    userId: params.actor.id,
+                    problemId: wp.id,
+                    source: "CONTEST_UPSOLVE",
+                  },
+                })
+                touchedNodeIds.add(prob.skillNode.id)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const totalUpsolvedForUser = await tx.contestProblemProgress.count({
+      where: {
+        userId: params.actor.id,
+        problem: { contestId: contest.id },
+        state: ContestProblemSolveState.UPSOLVED,
+      },
+    })
+    const existingPart = await tx.contestParticipation.findUnique({
+      where: {
+        contestId_userId: { contestId: contest.id, userId: params.actor.id },
+      },
+      select: { id: true },
+    })
+    if (existingPart) {
+      await tx.contestParticipation.update({
+        where: { id: existingPart.id },
+        data: { upsolvedCount: totalUpsolvedForUser },
+      })
+    }
+
+    for (const nodeId of touchedNodeIds) {
+      await recomputeStoredNodeProgress({
+        tx,
+        userId: params.actor.id,
+        nodeId,
+      })
+    }
+  })
+
+  const updated = await prisma.academyContest.findUniqueOrThrow({
+    where: { id: contest.id },
+    include: contestInclude,
+  })
+
+  return {
+    contest: formatContestRecord(updated, params.actor.id),
+    newlyUpsolvedCount,
+    creditedSkillProblems,
+  }
+}
+
+export async function getCoordinatorBottleneckRadar(actor: AuthUser) {
+  if (
+    !actor.permissions.includes("academy:manage_contests") &&
+    !canManageCurriculum(actor)
+  ) {
+    throw new HttpError(
+      403,
+      "Coordinator or curriculum permission required to view Bottleneck Radar.",
+    )
+  }
+
+  const prisma = requirePrismaClient()
+  const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
+
+  const [stalledRows, recentContests] = await Promise.all([
+    prisma.memberSkillNodeProgress.findMany({
+      where: {
+        status: {
+          in: [
+            SkillNodeProgressStatus.UNLOCKED,
+            SkillNodeProgressStatus.IN_PROGRESS,
+          ],
+        },
+        updatedAt: { lt: cutoff },
+        node: { isPublished: true },
+        user: { isActive: true },
+      },
+      include: {
+        node: { select: { id: true, title: true, category: true, tier: true } },
+        user: { select: { id: true, name: true } },
+      },
+      orderBy: { updatedAt: "asc" },
+    }),
+    prisma.academyContest.findMany({
+      where: {
+        status: ContestStatus.COMPLETED,
+        problems: { some: {} },
+      },
+      include: {
+        participations: {
+          where: { participated: true },
+          select: { userId: true },
+        },
+        problems: {
+          include: {
+            skillNode: { select: { id: true, title: true } },
+            progresses: {
+              select: { state: true },
+            },
+          },
+          orderBy: [{ sortOrder: "asc" }, { indexLabel: "asc" }],
+        },
+      },
+      orderBy: { startsAt: "desc" },
+      take: 6,
+    }),
+  ])
+
+  const stalledByNode = new Map<
+    string,
+    {
+      nodeId: string
+      title: string
+      category: string
+      tier: number
+      stalledCount: number
+      sampleMembers: Array<{
+        userId: string
+        name: string
+        status: SkillNodeProgressStatus
+        daysStuck: number
+      }>
+    }
+  >()
+
+  const nowMs = Date.now()
+  for (const row of stalledRows) {
+    const daysStuck = Math.max(
+      14,
+      Math.floor((nowMs - row.updatedAt.getTime()) / (24 * 60 * 60 * 1000)),
+    )
+    const entry = stalledByNode.get(row.nodeId) ?? {
+      nodeId: row.node.id,
+      title: row.node.title,
+      category: row.node.category,
+      tier: row.node.tier,
+      stalledCount: 0,
+      sampleMembers: [],
+    }
+    entry.stalledCount += 1
+    if (entry.sampleMembers.length < 5) {
+      entry.sampleMembers.push({
+        userId: row.user.id,
+        name: row.user.name,
+        status: row.status,
+        daysStuck,
+      })
+    }
+    stalledByNode.set(row.nodeId, entry)
+  }
+
+  const stalledTopics = Array.from(stalledByNode.values())
+    .sort((a, b) => b.stalledCount - a.stalledCount)
+    .slice(0, 8)
+
+  const upsolveLagContests = recentContests
+    .map((contest) => {
+      const participantCount = Math.max(1, contest.participations.length)
+      const problemStats = contest.problems.map((p) => {
+        const solvedOrUpsolved = p.progresses.filter(
+          (pr) => pr.state !== ContestProblemSolveState.UNSOLVED,
+        ).length
+        const solveRatePct = Math.round(
+          (solvedOrUpsolved / participantCount) * 100,
+        )
+        return {
+          problemId: p.id,
+          indexLabel: p.indexLabel,
+          title: p.title,
+          rating: p.rating,
+          solvedOrUpsolvedCount: solvedOrUpsolved,
+          solveRatePct,
+          skillNodeId: p.skillNode?.id ?? null,
+          skillNodeTitle: p.skillNode?.title ?? null,
+        }
+      })
+
+      const avgSolveRatePct =
+        problemStats.length > 0
+          ? Math.round(
+              problemStats.reduce((sum, p) => sum + p.solveRatePct, 0) /
+                problemStats.length,
+            )
+          : 0
+
+      return {
+        contestId: contest.id,
+        title: contest.title,
+        startsAt: contest.startsAt.toISOString(),
+        participantCount: contest.participations.length,
+        avgSolveRatePct,
+        bottleneckProblems: [...problemStats]
+          .sort((a, b) => a.solveRatePct - b.solveRatePct)
+          .slice(0, 3),
+      }
+    })
+    .sort((a, b) => a.avgSolveRatePct - b.avgSolveRatePct)
+
+  return {
+    stalledTopics,
+    upsolveLagContests,
   }
 }
