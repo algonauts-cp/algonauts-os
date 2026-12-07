@@ -56,7 +56,24 @@ interface CfStandingsResponseRaw {
     name: string
     phase?: string
   }
+  problems?: Array<{
+    contestId?: number
+    index: string
+    name: string
+    rating?: number
+    tags?: string[]
+  }>
   rows: CfStandingRowRaw[]
+}
+
+export interface CfContestProblemItem {
+  indexLabel: string
+  title: string
+  rating: number | null
+  cfContestId: number | null
+  cfProblemIndex: string
+  problemUrl: string | null
+  tags: string[]
 }
 
 export interface CfUserInfoItem {
@@ -84,6 +101,7 @@ export interface CfContestHandleStanding {
   problemsSolved: number
   upsolvedCount: number
   rank: number | null
+  problemStates: Record<string, "SOLVED_LIVE" | "UPSOLVED" | "UNSOLVED">
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -274,6 +292,7 @@ export async function fetchCodeforcesContestStandings(params: {
   handles: string[]
 }): Promise<{
   contestName: string | null
+  problems: CfContestProblemItem[]
   standingsByLowerHandle: Map<string, CfContestHandleStanding>
   errorsByLowerHandle: Map<string, string>
 }> {
@@ -283,6 +302,39 @@ export async function fetchCodeforcesContestStandings(params: {
   const standingsByLowerHandle = new Map<string, CfContestHandleStanding>()
   const errorsByLowerHandle = new Map<string, string>()
   let contestName: string | null = null
+  let problems: CfContestProblemItem[] = []
+
+  function recordProblems(
+    rawProblems: CfStandingsResponseRaw["problems"] | undefined,
+  ) {
+    if (!rawProblems || rawProblems.length === 0 || problems.length > 0) {
+      return
+    }
+    const fallbackContestId = Number(params.externalContestId.trim())
+    problems = rawProblems.map((p) => {
+      const cId =
+        typeof p.contestId === "number" && Number.isFinite(p.contestId)
+          ? p.contestId
+          : Number.isFinite(fallbackContestId)
+            ? fallbackContestId
+            : null
+      const idx = p.index.trim().toUpperCase()
+      return {
+        indexLabel: idx,
+        title: p.name.trim(),
+        rating: typeof p.rating === "number" ? p.rating : null,
+        cfContestId: cId,
+        cfProblemIndex: idx,
+        problemUrl:
+          cId !== null
+            ? `https://codeforces.com/contest/${cId}/problem/${encodeURIComponent(idx)}`
+            : null,
+        tags: Array.isArray(p.tags)
+          ? p.tags.filter((t): t is string => typeof t === "string")
+          : [],
+      }
+    })
+  }
 
   function recordRows(rows: CfStandingRowRaw[]) {
     for (const row of rows) {
@@ -301,6 +353,7 @@ export async function fetchCodeforcesContestStandings(params: {
           problemsSolved: 0,
           upsolvedCount: 0,
           rank: null,
+          problemStates: {},
         }
 
         if (isOfficialOrUnofficialRated) {
@@ -310,8 +363,29 @@ export async function fetchCodeforcesContestStandings(params: {
             existing.rank =
               existing.rank === null ? row.rank : Math.min(existing.rank, row.rank)
           }
+          row.problemResults.forEach((pr, idx) => {
+            const pMeta = problems[idx]
+            if (!pMeta) return
+            if ((pr.points ?? 0) > 0) {
+              existing.problemStates[pMeta.indexLabel] = "SOLVED_LIVE"
+            } else if (!existing.problemStates[pMeta.indexLabel]) {
+              existing.problemStates[pMeta.indexLabel] = "UNSOLVED"
+            }
+          })
         } else if (pType === "PRACTICE" || pType === "VIRTUAL") {
           existing.upsolvedCount += solvedInRow
+          row.problemResults.forEach((pr, idx) => {
+            const pMeta = problems[idx]
+            if (!pMeta) return
+            if (
+              (pr.points ?? 0) > 0 &&
+              existing.problemStates[pMeta.indexLabel] !== "SOLVED_LIVE"
+            ) {
+              existing.problemStates[pMeta.indexLabel] = "UPSOLVED"
+            } else if (!existing.problemStates[pMeta.indexLabel]) {
+              existing.problemStates[pMeta.indexLabel] = "UNSOLVED"
+            }
+          })
         }
 
         standingsByLowerHandle.set(lower, existing)
@@ -331,6 +405,7 @@ export async function fetchCodeforcesContestStandings(params: {
       if (!contestName && result.contest?.name) {
         contestName = result.contest.name
       }
+      recordProblems(result.problems)
       recordRows(result.rows ?? [])
     } catch (error) {
       const message =
@@ -360,7 +435,7 @@ export async function fetchCodeforcesContestStandings(params: {
     await processChunk(uniqueHandles.slice(i, i + CF_BATCH_SIZE))
   }
 
-  return { contestName, standingsByLowerHandle, errorsByLowerHandle }
+  return { contestName, problems, standingsByLowerHandle, errorsByLowerHandle }
 }
 
 export async function fetchCodeforcesAcceptedSubmissions(

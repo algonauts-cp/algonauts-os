@@ -68,6 +68,7 @@ import {
   type FormsWorkspaceResponse,
   type FormVisibility,
   getFormDetail,
+  listFormSubmissions,
   listFormsWorkspace,
   promoteWaitlistedSubmission,
   syncFormCheckins,
@@ -299,6 +300,7 @@ function FormDetailEditor({
   const [syncing, setSyncing] = useState(false)
   const [promotingId, setPromotingId] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [loadingMoreSubmissions, setLoadingMoreSubmissions] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
@@ -486,6 +488,32 @@ function FormDetailEditor({
       })
     } finally {
       setSyncing(false)
+    }
+  }
+
+  const handleLoadMoreSubmissions = async () => {
+    const cursor = form.submissionsNextCursor
+    if (!cursor || loadingMoreSubmissions) return
+    setLoadingMoreSubmissions(true)
+    try {
+      const res = await listFormSubmissions(form.id, { cursor, limit: 100 })
+      const seen = new Set(form.submissions.map((item) => item.id))
+      const appended = res.submissions.filter((item) => !seen.has(item.id))
+      onFormUpdated({
+        ...form,
+        submissions: [...form.submissions, ...appended],
+        submissionsNextCursor: res.nextCursor,
+      })
+    } catch (err) {
+      onBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Could not load additional form responses.",
+      })
+    } finally {
+      setLoadingMoreSubmissions(false)
     }
   }
 
@@ -1167,6 +1195,28 @@ function FormDetailEditor({
                     ))}
                   </TableBody>
                 </Table>
+              </div>
+            )}
+
+            {form.submissions.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  Showing {form.submissions.length} of {form.submissionCount} response(s)
+                </span>
+                {form.submissionsNextCursor && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingMoreSubmissions}
+                    onClick={() => void handleLoadMoreSubmissions()}
+                    className="h-7 gap-1.5 text-xs"
+                  >
+                    {loadingMoreSubmissions
+                      ? "Loading more..."
+                      : "Load more responses"}
+                  </Button>
+                )}
               </div>
             )}
           </div>

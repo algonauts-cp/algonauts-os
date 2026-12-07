@@ -763,6 +763,9 @@ vi.mock("../lib/prisma.js", () => {
             where?: {
               eventId?: string
               contestId?: string
+              userId?: string
+              kind?: string
+              skillTrackKey?: string | { not?: null }
               revokedAt?: null
               recipientEmail?: { in?: string[] }
               OR?: Array<{ userId?: string; recipientEmail?: string }>
@@ -773,6 +776,22 @@ vi.mock("../lib/prisma.js", () => {
               if (!w) return true
               if (w.eventId && cert["eventId"] !== w.eventId) return false
               if (w.contestId && cert["contestId"] !== w.contestId) return false
+              if (w.userId && cert["userId"] !== w.userId) return false
+              if (w.kind && cert["kind"] !== w.kind) return false
+              if (
+                typeof w.skillTrackKey === "string" &&
+                cert["skillTrackKey"] !== w.skillTrackKey
+              ) {
+                return false
+              }
+              if (
+                typeof w.skillTrackKey === "object" &&
+                w.skillTrackKey !== null &&
+                w.skillTrackKey.not === null &&
+                !cert["skillTrackKey"]
+              ) {
+                return false
+              }
               if (w.revokedAt === null && cert["revokedAt"] !== null) {
                 return false
               }
@@ -796,6 +815,32 @@ vi.mock("../lib/prisma.js", () => {
               }
               return true
             })
+          },
+        ),
+        findFirst: vi.fn(
+          async (args?: {
+            where?: {
+              userId?: string
+              kind?: string
+              skillTrackKey?: string
+              revokedAt?: null
+            }
+          }) => {
+            const w = args?.where
+            return (
+              testState.certificates.find((cert) => {
+                if (!w) return true
+                if (w.userId && cert["userId"] !== w.userId) return false
+                if (w.kind && cert["kind"] !== w.kind) return false
+                if (w.skillTrackKey && cert["skillTrackKey"] !== w.skillTrackKey) {
+                  return false
+                }
+                if (w.revokedAt === null && cert["revokedAt"] !== null) {
+                  return false
+                }
+                return true
+              }) ?? null
+            )
           },
         ),
         findUnique: vi.fn(
@@ -823,6 +868,8 @@ vi.mock("../lib/prisma.js", () => {
             userId: (data["userId"] as string | null) ?? null,
             eventId: (data["eventId"] as string | null) ?? null,
             contestId: (data["contestId"] as string | null) ?? null,
+            skillTrackKey: (data["skillTrackKey"] as string | null) ?? null,
+            skillTrackLabel: (data["skillTrackLabel"] as string | null) ?? null,
             title: String(data["title"]),
             roleTitle: String(data["roleTitle"]),
             signatoryName: (data["signatoryName"] as string | null) ?? null,
@@ -6046,5 +6093,126 @@ describe("Workspace RBAC & Hardening", () => {
       (okPlacement.data?.["placement"] as { skippedTitles: string[] })
         ?.skippedTitles,
     ).toContain("Tier 1 Entry")
+  })
+
+  it("enforces Phase 3 RBAC and SKILL_TRACK mastery certificate eligibility", async () => {
+    const member = makeUser({
+      id: "u-phase3",
+      name: "Phase Three Member",
+      email: "phase3@adypu.edu.in",
+      cfHandle: "p3_handle",
+      permissions: [],
+    })
+    testState.sessions.set("tok-phase3", member)
+
+    // 1. Coordinator-only Bottleneck Radar & Contest problem tagging reject regular members
+    const radarDenied = await apiRequest("/api/academy/insights/bottlenecks", {
+      token: "tok-phase3",
+    })
+    expect(radarDenied.status).toBe(403)
+
+    const addProbDenied = await apiRequest("/api/academy/contests/c1/problems", {
+      method: "POST",
+      token: "tok-phase3",
+      body: { indexLabel: "A", title: "Sample" },
+    })
+    expect(addProbDenied.status).toBe(403)
+
+    const tagProbDenied = await apiRequest(
+      "/api/academy/contests/c1/problems/cp1",
+      {
+        method: "PATCH",
+        token: "tok-phase3",
+        body: { skillNodeId: "p3-t1" },
+      },
+    )
+    expect(tagProbDenied.status).toBe(403)
+
+    // 2. Skill Track Mastery certificate rejects fast-track-only Tier 1 skip (409),
+    //    and succeeds cleanly once the topic is COMPLETED (idempotent on repeat claim)
+    const now = new Date()
+    testState.skillNodes = [
+      {
+        id: "p3-t1",
+        slug: "p3-t1",
+        title: "Phase 3 Foundations",
+        category: "Foundations",
+        summary: "Tier 1",
+        guideMarkdown: null,
+        tier: 1,
+        posX: 100,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]
+    testState.skillEdges = []
+    testState.skillNodeProblems = [
+      {
+        id: "p3-prob-1",
+        nodeId: "p3-t1",
+        title: "CF P3",
+        platform: SkillProblemPlatform.CODEFORCES,
+        externalId: "1352A",
+        url: "https://codeforces.com/problemset/problem/1352/A",
+        difficulty: "800",
+        required: true,
+        sortOrder: 0,
+      },
+    ]
+    testState.skillNodeProgresses = [
+      {
+        id: "prog-skip-only",
+        userId: "u-phase3",
+        nodeId: "p3-t1",
+        status: SkillNodeProgressStatus.SKIPPED_BY_TEST,
+        unlockedAt: now,
+        completedAt: null,
+        skippedAt: now,
+      },
+    ]
+    testState.skillSkipAttempts = []
+
+    const treeRes = await apiRequest("/api/academy/skill-tree", {
+      token: "tok-phase3",
+    })
+    expect(treeRes.status).toBe(200)
+    expect(Array.isArray(treeRes.data?.["recommendations"])).toBe(true)
+    expect(Array.isArray(treeRes.data?.["milestones"])).toBe(true)
+
+    const fastTrackClaim = await apiRequest(
+      "/api/certificates/skill-track/claim",
+      {
+        method: "POST",
+        token: "tok-phase3",
+        body: { trackKey: "tier:1" },
+      },
+    )
+    expect(fastTrackClaim.status).toBe(409)
+
+    // Complete the Tier 1 node properly -> claim succeeds & repeat claim is idempotent
+    testState.skillNodeProgresses[0]!["status"] =
+      SkillNodeProgressStatus.COMPLETED
+    const firstClaim = await apiRequest("/api/certificates/skill-track/claim", {
+      method: "POST",
+      token: "tok-phase3",
+      body: { trackKey: "tier:1" },
+    })
+    expect(firstClaim.status).toBe(201)
+    expect(firstClaim.data?.["alreadyIssued"]).toBe(false)
+
+    const repeatClaim = await apiRequest(
+      "/api/certificates/skill-track/claim",
+      {
+        method: "POST",
+        token: "tok-phase3",
+        body: { trackKey: "tier:1" },
+      },
+    )
+    expect(repeatClaim.status).toBe(201)
+    expect(repeatClaim.data?.["alreadyIssued"]).toBe(true)
   })
 })

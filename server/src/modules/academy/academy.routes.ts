@@ -19,6 +19,8 @@ import {
   requirePermission,
 } from "../../middleware/require-auth.js"
 import {
+  addManualContestProblem,
+  addManualContestProblemSchema,
   announceContestOnSlack,
   announceContestSchema,
   createAcademyContest,
@@ -26,6 +28,7 @@ import {
   deleteAcademyContest,
   exportAcademyLeaderboardCsv,
   getAcademyLeaderboard,
+  getCoordinatorBottleneckRadar,
   listAcademyContests,
   listAcademyOptions,
   runCodeforcesCronSync,
@@ -34,10 +37,13 @@ import {
   syncCodeforcesRatings,
   syncContestFromCodeforces,
   syncSelfCodeforcesStats,
+  tagContestProblemSchema,
+  tagContestProblemSkillNode,
   updateAcademyContest,
   updateContestSchema,
   upsertContestParticipations,
   upsertParticipationSchema,
+  verifyMyContestUpsolves,
 } from "./academy.service.js"
 import {
   checkSkipTestCodeforcesProgress,
@@ -50,26 +56,28 @@ import {
   submitSkipTestSchema,
 } from "./skill-skip.service.js"
 import {
+  fastTrackFoundationsPlacement,
+  getAcademySkillTree,
+  syncSkillTreeFromCfHistory,
+  toggleProblemSchema,
+  toggleSkillProblemCompletion,
+  unlockSkillNode,
+  verifySkillNodeProblems,
+} from "./skill-tree.service.js"
+import {
   createSkillEdge,
   createSkillEdgeSchema,
   createSkillNode,
   createSkillNodeSchema,
   deleteSkillEdge,
   deleteSkillNode,
-  fastTrackFoundationsPlacement,
-  getAcademySkillTree,
   resetSkillTreeSchema,
   resetSkillTreeToDefaults,
   saveSkillTreeLayout,
   saveSkillTreeLayoutSchema,
-  syncSkillTreeFromCfHistory,
-  toggleProblemSchema,
-  toggleSkillProblemCompletion,
-  unlockSkillNode,
   updateSkillNode,
   updateSkillNodeSchema,
-  verifySkillNodeProblems,
-} from "./skill-tree.service.js"
+} from "./skill-tree-editor.service.js"
 
 export const academyRouter = Router()
 
@@ -111,12 +119,14 @@ academyRouter.get("/leaderboard", async (req: Request, res: Response, next) => {
       typeof req.query["sort"] === "string" ? req.query["sort"] : "rating"
     const search =
       typeof req.query["search"] === "string" ? req.query["search"] : ""
+    const unratedOnly = req.query["unratedOnly"] === "true"
 
     const data = await getAcademyLeaderboard({
       graduationYear,
       batch,
       sort,
       search,
+      unratedOnly,
     })
     res.json(data)
   } catch (error) {
@@ -140,12 +150,14 @@ academyRouter.get("/export.csv", async (req: Request, res: Response, next) => {
       typeof req.query["sort"] === "string" ? req.query["sort"] : "rating"
     const search =
       typeof req.query["search"] === "string" ? req.query["search"] : ""
+    const unratedOnly = req.query["unratedOnly"] === "true"
 
     const { filename, csv } = await exportAcademyLeaderboardCsv({
       graduationYear,
       batch,
       sort,
       search,
+      unratedOnly,
     })
     sendCsvDownload(res, filename, csv)
   } catch (error) {
@@ -333,6 +345,83 @@ academyRouter.post(
         contestId: getParam(req, "id"),
       })
       res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/contests/:id/verify-upsolve",
+  academyCfTriggerLimiter,
+  async (req: Request, res: Response, next) => {
+    try {
+      const result = await verifyMyContestUpsolves({
+        actor: req.authUser!,
+        contestId: getParam(req, "id"),
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/contests/:id/problems",
+  requireAnyPermission(["academy:manage_contests", "academy:manage_curriculum"]),
+  async (req: Request, res: Response, next) => {
+    const parsed = addManualContestProblemSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid contest problem payload.",
+      })
+      return
+    }
+    try {
+      const result = await addManualContestProblem({
+        actor: req.authUser!,
+        contestId: getParam(req, "id"),
+        input: parsed.data,
+      })
+      res.status(201).json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.patch(
+  "/contests/:id/problems/:problemId",
+  requireAnyPermission(["academy:manage_contests", "academy:manage_curriculum"]),
+  async (req: Request, res: Response, next) => {
+    const parsed = tagContestProblemSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid topic tag payload.",
+      })
+      return
+    }
+    try {
+      const result = await tagContestProblemSkillNode({
+        actor: req.authUser!,
+        contestId: getParam(req, "id"),
+        problemId: getParam(req, "problemId"),
+        input: parsed.data,
+      })
+      res.json(result)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.get(
+  "/insights/bottlenecks",
+  requireAnyPermission(["academy:manage_contests", "academy:manage_curriculum"]),
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(await getCoordinatorBottleneckRadar(req.authUser!))
     } catch (error) {
       handleRouteError(error, res, next)
     }

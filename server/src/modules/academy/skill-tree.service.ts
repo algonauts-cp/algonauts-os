@@ -1,5 +1,8 @@
 import { z } from "zod"
 import {
+  CertificateKind,
+  ContestProblemSolveState,
+  ContestStatus,
   type Prisma,
   SkillNodeProgressStatus,
   SkillProblemPlatform,
@@ -20,7 +23,6 @@ import {
   DEFAULT_CP_SKILL_TREE_SEED,
   type SeedSkillResource,
 } from "./skill-tree-seed.js"
-import { wouldCreateCycle } from "../workflows/workflows.service.js"
 
 const optionalSubmissionUrlSchema = z
   .string()
@@ -336,6 +338,12 @@ export async function getAcademySkillTree(actor: AuthUser) {
     typeof prisma.codeforcesProfile?.findMany === "function"
   const hasProgressGroupBy =
     typeof prisma.memberSkillNodeProgress?.groupBy === "function"
+  const hasContestModel =
+    typeof prisma.academyContest?.findMany === "function"
+  const hasCertificateModel =
+    typeof prisma.certificate?.findMany === "function"
+
+  const recentCutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
 
   const [
     nodesRaw,
@@ -347,6 +355,8 @@ export async function getAcademySkillTree(actor: AuthUser) {
     skipAttemptRows,
     cfProfileRows,
     peerGroupRows,
+    recentContestRows,
+    issuedTrackCertRows,
   ] = await Promise.all([
     prisma.skillNode.findMany({
       where: editor ? undefined : { isPublished: true },
@@ -399,6 +409,7 @@ export async function getAcademySkillTree(actor: AuthUser) {
         })
       : Promise.resolve(
           [] as Array<{
+            maxRating?: number | null
             activitySyncedAt?: Date | null
             ratingsSyncedAt?: Date | null
           }>,
@@ -413,6 +424,66 @@ export async function getAcademySkillTree(actor: AuthUser) {
             nodeId: string
             status: SkillNodeProgressStatus
             _count: { _all: number }
+          }>,
+        ),
+    hasContestModel
+      ? prisma.academyContest.findMany({
+          where: {
+            status: ContestStatus.COMPLETED,
+            endsAt: { gte: recentCutoff },
+            problems: { some: {} },
+          },
+          select: {
+            id: true,
+            title: true,
+            endsAt: true,
+            problems: {
+              select: {
+                id: true,
+                indexLabel: true,
+                progresses: {
+                  where: { userId: actor.id },
+                  select: { state: true },
+                },
+              },
+            },
+          },
+          orderBy: { endsAt: "desc" },
+          take: 5,
+        })
+      : Promise.resolve(
+          [] as Array<{
+            id: string
+            title: string
+            endsAt: Date
+            problems: Array<{
+              id: string
+              indexLabel: string
+              progresses: Array<{ state: ContestProblemSolveState }>
+            }>
+          }>,
+        ),
+    hasCertificateModel
+      ? prisma.certificate.findMany({
+          where: {
+            userId: actor.id,
+            kind: CertificateKind.SKILL_TRACK,
+            revokedAt: null,
+            skillTrackKey: { not: null },
+          },
+          select: {
+            id: true,
+            certCode: true,
+            skillTrackKey: true,
+            issuedAt: true,
+          },
+        })
+      : Promise.resolve(
+          [] as Array<{
+            id: string
+            certCode: string
+            skillTrackKey: string | null
+            issuedAt: Date
           }>,
         ),
   ])
@@ -690,6 +761,192 @@ export async function getAcademySkillTree(actor: AuthUser) {
       ? new Date(Math.max(...cfSyncCandidates.map((d) => d.getTime())))
       : null
 
+  const passedSkipNodeIds = new Set(
+    skipAttemptRows
+      .filter((a) => a.status === SkillSkipAttemptStatus.PASSED)
+      .map((a) => a.nodeId),
+  )
+
+  const certByTrackKey = new Map<
+    string,
+    { id: string; certCode: string; issuedAt: string }
+  >()
+  for (const cert of issuedTrackCertRows) {
+    if (cert.skillTrackKey && !certByTrackKey.has(cert.skillTrackKey)) {
+      certByTrackKey.set(cert.skillTrackKey, {
+        id: cert.id,
+        certCode: cert.certCode,
+        issuedAt: cert.issuedAt.toISOString(),
+      })
+    }
+  }
+
+  const publishedNodesForMilestones = nodes.filter((n) => n.isPublished)
+  const categoryGroups = new Map<string, typeof nodes>()
+  const tierGroups = new Map<number, typeof nodes>()
+
+  for (const node of publishedNodesForMilestones) {
+    const catList = categoryGroups.get(node.category) ?? []
+    catList.push(node)
+    categoryGroups.set(node.category, catList)
+
+    const tierList = tierGroups.get(node.tier) ?? []
+    tierList.push(node)
+    tierGroups.set(node.tier, tierList)
+  }
+
+  const isCertCreditable = (node: (typeof nodes)[number]) =>
+    node.status === SkillNodeProgressStatus.COMPLETED ||
+    (node.status === SkillNodeProgressStatus.SKIPPED_BY_TEST &&
+      passedSkipNodeIds.has(node.id))
+
+  const milestones: Array<{
+    trackKey: string
+    label: string
+    kind: "CATEGORY" | "TIER"
+    completedNodes: number
+    totalNodes: number
+    eligible: boolean
+    certificate: { id: string; certCode: string; issuedAt: string } | null
+  }> = []
+
+  for (const [tier, groupNodes] of Array.from(tierGroups.entries()).sort(
+    (a, b) => a[0] - b[0],
+  )) {
+    const trackKey = `tier:${tier}`
+    const completedNodes = groupNodes.filter(isCertCreditable).length
+    const totalNodes = groupNodes.length
+    milestones.push({
+      trackKey,
+      label: `Tier ${tier} Mastery`,
+      kind: "TIER",
+      completedNodes,
+      totalNodes,
+      eligible: totalNodes > 0 && completedNodes >= totalNodes,
+      certificate: certByTrackKey.get(trackKey) ?? null,
+    })
+  }
+
+  for (const [category, groupNodes] of Array.from(
+    categoryGroups.entries(),
+  ).sort((a, b) => a[0].localeCompare(b[0]))) {
+    const slug = category
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+    const trackKey = `category:${slug}`
+    const completedNodes = groupNodes.filter(isCertCreditable).length
+    const totalNodes = groupNodes.length
+    milestones.push({
+      trackKey,
+      label: `${category} Track`,
+      kind: "CATEGORY",
+      completedNodes,
+      totalNodes,
+      eligible: totalNodes > 0 && completedNodes >= totalNodes,
+      certificate: certByTrackKey.get(trackKey) ?? null,
+    })
+  }
+
+  const recommendations: Array<{
+    id: string
+    kind: "LINK_CF" | "TOPIC_ALMOST_DONE" | "CONTEST_UPSOLVE" | "FAST_TRACK_TIER1"
+    title: string
+    description: string
+    ctaLabel: string
+    topicId?: string
+    contestId?: string
+  }> = []
+
+  if (!actor.cfHandle?.trim()) {
+    recommendations.push({
+      id: "rec:link-cf",
+      kind: "LINK_CF",
+      title: "Link your Codeforces handle",
+      description:
+        "Connect your Codeforces handle to auto-verify Skill Tree solves and track contest upsolving.",
+      ctaLabel: "Link Handle",
+    })
+  }
+
+  const nearCompleteNodes = nodes
+    .filter(
+      (n) =>
+        n.isPublished &&
+        (n.status === SkillNodeProgressStatus.IN_PROGRESS ||
+          n.status === SkillNodeProgressStatus.UNLOCKED) &&
+        n.requiredTarget > 0,
+    )
+    .map((n) => ({
+      node: n,
+      remaining: Math.max(0, n.requiredTarget - n.solvedCount),
+    }))
+    .filter((item) => item.remaining > 0)
+    .sort((a, b) => {
+      const aActive = a.node.status === SkillNodeProgressStatus.IN_PROGRESS ? 0 : 1
+      const bActive = b.node.status === SkillNodeProgressStatus.IN_PROGRESS ? 0 : 1
+      if (aActive !== bActive) return aActive - bActive
+      if (a.remaining !== b.remaining) return a.remaining - b.remaining
+      return a.node.tier - b.node.tier
+    })
+
+  if (nearCompleteNodes.length > 0) {
+    const top = nearCompleteNodes[0]
+    recommendations.push({
+      id: `rec:topic:${top.node.id}`,
+      kind: "TOPIC_ALMOST_DONE",
+      title:
+        top.remaining === 1
+          ? `1 solve away from mastering ${top.node.title}`
+          : `${top.remaining} solves left to master ${top.node.title}`,
+      description: `Continue ${top.node.category} (Tier ${top.node.tier}) to unlock downstream topics.`,
+      ctaLabel: "Open Topic",
+      topicId: top.node.id,
+    })
+  }
+
+  for (const contest of recentContestRows) {
+    const unsolvedIndices = contest.problems
+      .filter((p) => {
+        const st = p.progresses[0]?.state
+        return !st || st === ContestProblemSolveState.UNSOLVED
+      })
+      .map((p) => p.indexLabel)
+    if (unsolvedIndices.length > 0 && unsolvedIndices.length < contest.problems.length) {
+      recommendations.push({
+        id: `rec:upsolve:${contest.id}`,
+        kind: "CONTEST_UPSOLVE",
+        title: `Upsolve ${unsolvedIndices.length} problem${unsolvedIndices.length === 1 ? "" : "s"} from ${contest.title}`,
+        description: `Remaining: ${unsolvedIndices.slice(0, 4).join(", ")}${unsolvedIndices.length > 4 ? "…" : ""}`,
+        ctaLabel: "Upsolve Checklist",
+        contestId: contest.id,
+      })
+      break
+    }
+  }
+
+  const tier1Pending = nodes.some(
+    (n) =>
+      n.isPublished &&
+      n.tier === 1 &&
+      n.status !== SkillNodeProgressStatus.COMPLETED &&
+      n.status !== SkillNodeProgressStatus.SKIPPED_BY_TEST,
+  )
+  const cfMaxRating =
+    typeof (cfProfile as { maxRating?: number | null } | null)?.maxRating === "number"
+      ? (cfProfile as { maxRating: number }).maxRating
+      : null
+  if (actor.cfHandle?.trim() && tier1Pending && cfMaxRating !== null && cfMaxRating >= 1300) {
+    recommendations.push({
+      id: "rec:fast-track",
+      kind: "FAST_TRACK_TIER1",
+      title: `Fast-Track Tier 1 Foundations (Max ${cfMaxRating})`,
+      description:
+        "Your verified Codeforces rating qualifies you to skip Tier 1 basics directly.",
+      ctaLabel: "Fast-Track Tier 1",
+    })
+  }
+
   return {
     summary: {
       totalNodes: nodes.length,
@@ -716,6 +973,8 @@ export async function getAcademySkillTree(actor: AuthUser) {
     judgeSync: {
       cfLastSyncedAt: cfLastSyncedAt ? cfLastSyncedAt.toISOString() : null,
     },
+    recommendations: recommendations.slice(0, 3),
+    milestones,
     nodes,
     edges: edges.map((e) => ({
       id: e.id,
@@ -725,7 +984,7 @@ export async function getAcademySkillTree(actor: AuthUser) {
   }
 }
 
-async function recomputeStoredNodeProgress(params: {
+export async function recomputeStoredNodeProgress(params: {
   tx: Prisma.TransactionClient
   userId: string
   nodeId: string
@@ -1127,85 +1386,6 @@ export function isHttpUrl(val: string): boolean {
   }
 }
 
-const httpUrlSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(500)
-  .refine(isHttpUrl, "URL must start with http:// or https://.")
-
-export const skillResourceSchema = z.object({
-  title: z.string().trim().min(1).max(120),
-  url: httpUrlSchema,
-  kind: z.enum(["article", "video", "reference"]).default("article"),
-})
-
-export const skillProblemInputSchema = z.object({
-  id: z.string().trim().min(1).optional(),
-  title: z.string().trim().min(1).max(160),
-  platform: z.nativeEnum(SkillProblemPlatform),
-  externalId: z.string().trim().min(1).max(120),
-  url: z.string().trim().max(500).optional().nullable(),
-  difficulty: z.string().trim().max(40).optional().nullable(),
-  difficultyTag: z.enum(["WARMUP", "CORE", "STRETCH"]).optional().nullable(),
-  hintMarkdown: z.string().trim().max(1500).optional().nullable(),
-  required: z.boolean().default(true),
-})
-
-export const createSkillNodeSchema = z.object({
-  title: z.string().trim().min(2).max(120),
-  slug: z.string().trim().min(2).max(80).optional(),
-  category: z.string().trim().min(2).max(60).default("Core Techniques"),
-  summary: z.string().trim().max(500).optional().nullable(),
-  guideMarkdown: z.string().trim().max(6000).optional().nullable(),
-  tier: z.number().int().min(0).max(20).default(1),
-  posX: z.number().int().min(0).max(8000).default(120),
-  posY: z.number().int().min(0).max(8000).default(120),
-  minRequiredCount: z.number().int().min(1).max(100).optional().nullable(),
-  isPublished: z.boolean().default(true),
-  resources: z.array(skillResourceSchema).max(12).default([]),
-  prerequisiteIds: z.array(z.string().trim().min(1)).max(20).default([]),
-  problems: z.array(skillProblemInputSchema).max(25).default([]),
-})
-
-export const updateSkillNodeSchema = z.object({
-  title: z.string().trim().min(2).max(120).optional(),
-  slug: z.string().trim().min(2).max(80).optional(),
-  category: z.string().trim().min(2).max(60).optional(),
-  summary: z.string().trim().max(500).optional().nullable(),
-  guideMarkdown: z.string().trim().max(6000).optional().nullable(),
-  tier: z.number().int().min(0).max(20).optional(),
-  posX: z.number().int().min(0).max(8000).optional(),
-  posY: z.number().int().min(0).max(8000).optional(),
-  minRequiredCount: z.number().int().min(1).max(100).optional().nullable(),
-  isPublished: z.boolean().optional(),
-  resources: z.array(skillResourceSchema).max(12).optional(),
-  problems: z.array(skillProblemInputSchema).max(25).optional(),
-})
-
-export const createSkillEdgeSchema = z.object({
-  fromNodeId: z.string().trim().min(1),
-  toNodeId: z.string().trim().min(1),
-})
-
-export const saveSkillTreeLayoutSchema = z.object({
-  positions: z
-    .array(
-      z.object({
-        nodeId: z.string().trim().min(1),
-        posX: z.number().int().min(0).max(8000),
-        posY: z.number().int().min(0).max(8000),
-        tier: z.number().int().min(0).max(20).optional(),
-      }),
-    )
-    .min(1)
-    .max(200),
-})
-
-export const resetSkillTreeSchema = z.object({
-  mode: z.enum(["MERGE_MISSING", "REPLACE_ALL"]).default("MERGE_MISSING"),
-})
-
 export function assertCurriculumManager(actor: AuthUser) {
   if (!canManageCurriculum(actor)) {
     throw new HttpError(
@@ -1213,573 +1393,6 @@ export function assertCurriculumManager(actor: AuthUser) {
       "Missing required permission: academy:manage_curriculum",
     )
   }
-}
-
-function toNodeSlug(raw: string): string {
-  const clean = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60)
-  return clean || "topic-node"
-}
-
-async function resolveUniqueNodeSlug(
-  tx: Prisma.TransactionClient,
-  desired: string,
-  excludeNodeId?: string,
-): Promise<string> {
-  const base = toNodeSlug(desired)
-  const existingRows = await tx.skillNode.findMany({
-    select: { id: true, slug: true },
-  })
-  const taken = new Set(
-    existingRows
-      .filter((r) => !excludeNodeId || r.id !== excludeNodeId)
-      .map((r) => r.slug),
-  )
-  if (!taken.has(base)) return base
-  let suffix = 2
-  while (taken.has(`${base}-${suffix}`)) {
-    suffix += 1
-  }
-  return `${base}-${suffix}`
-}
-
-function normalizeProblemInput(
-  problem: z.infer<typeof skillProblemInputSchema>,
-  sortOrder: number,
-) {
-  const externalId =
-    problem.platform === SkillProblemPlatform.CODEFORCES
-      ? normalizeCfProblemCode(problem.externalId)
-      : problem.externalId.trim()
-  const rawUrl = problem.url?.trim() || ""
-
-  let resolvedUrl: string
-  if (rawUrl) {
-    if (!isHttpUrl(rawUrl)) {
-      throw new HttpError(
-        400,
-        `Problem "${problem.title}" has an invalid URL (must start with http:// or https://).`,
-      )
-    }
-    resolvedUrl = rawUrl
-  } else if (problem.platform === SkillProblemPlatform.CODEFORCES) {
-    const m = externalId.match(/^(\d+)([A-Z]\d*)$/)
-    resolvedUrl = m
-      ? `https://codeforces.com/problemset/problem/${m[1]}/${m[2]}`
-      : "https://codeforces.com/problemset"
-  } else if (problem.platform === SkillProblemPlatform.LEETCODE) {
-    resolvedUrl = `https://leetcode.com/problems/${encodeURIComponent(externalId.toLowerCase())}/`
-  } else if (problem.platform === SkillProblemPlatform.CSES) {
-    resolvedUrl = `https://cses.fi/problemset/task/${encodeURIComponent(externalId)}`
-  } else if (problem.platform === SkillProblemPlatform.ATCODER) {
-    const cleanAt = normalizeAtCoderProblemCode(externalId)
-    const contestSlug = cleanAt.split("_")[0] || ""
-    resolvedUrl = contestSlug
-      ? `https://atcoder.jp/contests/${encodeURIComponent(contestSlug)}/tasks/${encodeURIComponent(cleanAt)}`
-      : "https://atcoder.jp"
-  } else {
-    throw new HttpError(
-      400,
-      `Provide a valid URL for external problem "${problem.title}".`,
-    )
-  }
-
-  return {
-    id: problem.id,
-    title: problem.title.trim(),
-    platform: problem.platform,
-    externalId:
-      problem.platform === SkillProblemPlatform.ATCODER
-        ? normalizeAtCoderProblemCode(externalId)
-        : externalId,
-    url: resolvedUrl,
-    difficulty: problem.difficulty?.trim() || null,
-    difficultyTag: problem.difficultyTag ?? null,
-    hintMarkdown: problem.hintMarkdown?.trim() || null,
-    required: problem.required,
-    sortOrder,
-  }
-}
-
-function mapSkillEdgesForCycleCheck(
-  edges: Array<{ fromNodeId: string; toNodeId: string }>,
-) {
-  return edges.map((e) => ({
-    taskId: e.toNodeId,
-    dependsOnTaskId: e.fromNodeId,
-  }))
-}
-
-/** Create a custom Skill Tree topic node with optional problems and prerequisite links. */
-export async function createSkillNode(params: {
-  actor: AuthUser
-  input: z.infer<typeof createSkillNodeSchema>
-}) {
-  assertCurriculumManager(params.actor)
-  await ensureDefaultSkillTreeSeeded()
-  const prisma = requirePrismaClient()
-
-  const normalizedProblems = params.input.problems.map((p, idx) =>
-    normalizeProblemInput(p, idx),
-  )
-  const uniquePrereqIds = Array.from(new Set(params.input.prerequisiteIds))
-
-  await prisma.$transaction(async (tx) => {
-    if (uniquePrereqIds.length > 0) {
-      const existingNodes = await tx.skillNode.findMany({
-        select: { id: true },
-      })
-      const nodeIdSet = new Set(existingNodes.map((n) => n.id))
-      for (const pid of uniquePrereqIds) {
-        if (!nodeIdSet.has(pid)) {
-          throw new HttpError(404, `Prerequisite topic "${pid}" not found.`)
-        }
-      }
-    }
-
-    const slug = await resolveUniqueNodeSlug(
-      tx,
-      params.input.slug || params.input.title,
-    )
-
-    const created = await tx.skillNode.create({
-      data: {
-        slug,
-        title: params.input.title,
-        category: params.input.category,
-        summary: params.input.summary?.trim() || null,
-        guideMarkdown: params.input.guideMarkdown?.trim() || null,
-        tier: params.input.tier,
-        posX: params.input.posX,
-        posY: params.input.posY,
-        minRequiredCount: params.input.minRequiredCount ?? null,
-        resources: params.input.resources as unknown as Prisma.InputJsonValue,
-        isPublished: params.input.isPublished,
-        createdByUserId: params.actor.id,
-        problems: {
-          create: normalizedProblems.map((p) => ({
-            title: p.title,
-            platform: p.platform,
-            externalId: p.externalId,
-            url: p.url,
-            difficulty: p.difficulty,
-            difficultyTag: p.difficultyTag,
-            hintMarkdown: p.hintMarkdown,
-            required: p.required,
-            sortOrder: p.sortOrder,
-          })),
-        },
-      },
-      select: { id: true, slug: true, title: true },
-    })
-
-    if (uniquePrereqIds.length > 0) {
-      await tx.skillEdge.createMany({
-        data: uniquePrereqIds.map((fromNodeId) => ({
-          fromNodeId,
-          toNodeId: created.id,
-        })),
-        skipDuplicates: true,
-      })
-    }
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_NODE_CREATED",
-        metadata: {
-          nodeId: created.id,
-          slug: created.slug,
-          title: created.title,
-        },
-      },
-    })
-  })
-
-  return getAcademySkillTree(params.actor)
-}
-
-/** Update topic metadata, canvas coordinates, resources, and curated problems while preserving existing completions. */
-export async function updateSkillNode(params: {
-  actor: AuthUser
-  nodeId: string
-  input: z.infer<typeof updateSkillNodeSchema>
-}) {
-  assertCurriculumManager(params.actor)
-  const prisma = requirePrismaClient()
-
-  const normalizedProblems = params.input.problems
-    ? params.input.problems.map((p, idx) => normalizeProblemInput(p, idx))
-    : null
-
-  await prisma.$transaction(async (tx) => {
-    const existing = await tx.skillNode.findUnique({
-      where: { id: params.nodeId },
-      include: { problems: true },
-    })
-    if (!existing) {
-      throw new HttpError(404, "Skill tree topic node not found.")
-    }
-
-    const nextSlug = params.input.slug
-      ? await resolveUniqueNodeSlug(tx, params.input.slug, existing.id)
-      : undefined
-
-    await tx.skillNode.update({
-      where: { id: existing.id },
-      data: {
-        ...(params.input.title !== undefined ? { title: params.input.title } : {}),
-        ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
-        ...(params.input.category !== undefined
-          ? { category: params.input.category }
-          : {}),
-        ...(params.input.summary !== undefined
-          ? { summary: params.input.summary?.trim() || null }
-          : {}),
-        ...(params.input.guideMarkdown !== undefined
-          ? { guideMarkdown: params.input.guideMarkdown?.trim() || null }
-          : {}),
-        ...(params.input.tier !== undefined ? { tier: params.input.tier } : {}),
-        ...(params.input.posX !== undefined ? { posX: params.input.posX } : {}),
-        ...(params.input.posY !== undefined ? { posY: params.input.posY } : {}),
-        ...(params.input.minRequiredCount !== undefined
-          ? { minRequiredCount: params.input.minRequiredCount ?? null }
-          : {}),
-        ...(params.input.isPublished !== undefined
-          ? { isPublished: params.input.isPublished }
-          : {}),
-        ...(params.input.resources !== undefined
-          ? {
-              resources:
-                params.input.resources as unknown as Prisma.InputJsonValue,
-            }
-          : {}),
-      },
-    })
-
-    if (normalizedProblems !== null) {
-      const existingProblemIds = new Set(existing.problems.map((p) => p.id))
-      const retainedIds = normalizedProblems
-        .map((p) => p.id)
-        .filter((id): id is string => Boolean(id && existingProblemIds.has(id)))
-
-      await tx.skillNodeProblem.deleteMany({
-        where: {
-          nodeId: existing.id,
-          ...(retainedIds.length > 0 ? { id: { notIn: retainedIds } } : {}),
-        },
-      })
-
-      for (const prob of normalizedProblems) {
-        if (prob.id && existingProblemIds.has(prob.id)) {
-          await tx.skillNodeProblem.update({
-            where: { id: prob.id },
-            data: {
-              title: prob.title,
-              platform: prob.platform,
-              externalId: prob.externalId,
-              url: prob.url,
-              difficulty: prob.difficulty,
-              difficultyTag: prob.difficultyTag,
-              hintMarkdown: prob.hintMarkdown,
-              required: prob.required,
-              sortOrder: prob.sortOrder,
-            },
-          })
-        } else {
-          await tx.skillNodeProblem.create({
-            data: {
-              nodeId: existing.id,
-              title: prob.title,
-              platform: prob.platform,
-              externalId: prob.externalId,
-              url: prob.url,
-              difficulty: prob.difficulty,
-              difficultyTag: prob.difficultyTag,
-              hintMarkdown: prob.hintMarkdown,
-              required: prob.required,
-              sortOrder: prob.sortOrder,
-            },
-          })
-        }
-      }
-    }
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_NODE_UPDATED",
-        metadata: {
-          nodeId: existing.id,
-          title: params.input.title ?? existing.title,
-        },
-      },
-    })
-  })
-
-  return getAcademySkillTree(params.actor)
-}
-
-/** Delete any Skill Tree topic node (pre-seeded or custom) and cascade edges/problems. */
-export async function deleteSkillNode(params: {
-  actor: AuthUser
-  nodeId: string
-}) {
-  assertCurriculumManager(params.actor)
-  const prisma = requirePrismaClient()
-
-  await prisma.$transaction(async (tx) => {
-    const existing = await tx.skillNode.findUnique({
-      where: { id: params.nodeId },
-      select: { id: true, slug: true, title: true },
-    })
-    if (!existing) {
-      throw new HttpError(404, "Skill tree topic node not found.")
-    }
-
-    await tx.skillNode.delete({
-      where: { id: existing.id },
-    })
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_NODE_DELETED",
-        metadata: {
-          nodeId: existing.id,
-          slug: existing.slug,
-          title: existing.title,
-        },
-      },
-    })
-  })
-
-  return getAcademySkillTree(params.actor)
-}
-
-/** Connect a directed prerequisite edge fromNodeId -> toNodeId with cycle detection. */
-export async function createSkillEdge(params: {
-  actor: AuthUser
-  input: z.infer<typeof createSkillEdgeSchema>
-}) {
-  assertCurriculumManager(params.actor)
-  const prisma = requirePrismaClient()
-
-  const { fromNodeId, toNodeId } = params.input
-
-  await prisma.$transaction(async (tx) => {
-    const [nodes, edges] = await Promise.all([
-      tx.skillNode.findMany({ select: { id: true, title: true } }),
-      tx.skillEdge.findMany({ select: { id: true, fromNodeId: true, toNodeId: true } }),
-    ])
-
-    const nodeMap = new Map(nodes.map((n) => [n.id, n]))
-    if (!nodeMap.has(fromNodeId) || !nodeMap.has(toNodeId)) {
-      throw new HttpError(404, "One or both Skill Tree nodes were not found.")
-    }
-
-    const dup = edges.some(
-      (e) => e.fromNodeId === fromNodeId && e.toNodeId === toNodeId,
-    )
-    if (dup) {
-      throw new HttpError(409, "This prerequisite connection already exists.")
-    }
-
-    if (
-      wouldCreateCycle(mapSkillEdgesForCycleCheck(edges), toNodeId, fromNodeId)
-    ) {
-      throw new HttpError(
-        400,
-        "Cannot connect prerequisite: this link would create a dependency cycle in the Skill Tree.",
-      )
-    }
-
-    const created = await tx.skillEdge.create({
-      data: { fromNodeId, toNodeId },
-    })
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_EDGE_CREATED",
-        metadata: {
-          edgeId: created.id,
-          fromNodeId,
-          toNodeId,
-        },
-      },
-    })
-  })
-
-  return getAcademySkillTree(params.actor)
-}
-
-/** Remove a prerequisite dependency edge between two Skill Tree nodes. */
-export async function deleteSkillEdge(params: {
-  actor: AuthUser
-  edgeId: string
-}) {
-  assertCurriculumManager(params.actor)
-  const prisma = requirePrismaClient()
-
-  await prisma.$transaction(async (tx) => {
-    const existing = await tx.skillEdge.findUnique({
-      where: { id: params.edgeId },
-      select: { id: true, fromNodeId: true, toNodeId: true },
-    })
-    if (!existing) {
-      throw new HttpError(404, "Prerequisite link not found.")
-    }
-
-    await tx.skillEdge.delete({
-      where: { id: existing.id },
-    })
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_EDGE_DELETED",
-        metadata: {
-          edgeId: existing.id,
-          fromNodeId: existing.fromNodeId,
-          toNodeId: existing.toNodeId,
-        },
-      },
-    })
-  })
-
-  return getAcademySkillTree(params.actor)
-}
-
-/** Persist batch DAG node coordinates (used by Auto-Layout or multi-node canvas arrange). */
-export async function saveSkillTreeLayout(params: {
-  actor: AuthUser
-  input: z.infer<typeof saveSkillTreeLayoutSchema>
-}) {
-  assertCurriculumManager(params.actor)
-  const prisma = requirePrismaClient()
-
-  await prisma.$transaction(async (tx) => {
-    const existing = await tx.skillNode.findMany({ select: { id: true } })
-    const validIds = new Set(existing.map((n) => n.id))
-
-    for (const pos of params.input.positions) {
-      if (!validIds.has(pos.nodeId)) continue
-      await tx.skillNode.update({
-        where: { id: pos.nodeId },
-        data: {
-          posX: pos.posX,
-          posY: pos.posY,
-          ...(pos.tier !== undefined ? { tier: pos.tier } : {}),
-        },
-      })
-    }
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_TREE_LAYOUT_SAVED",
-        metadata: { updatedCount: params.input.positions.length },
-      },
-    })
-  })
-
-  return getAcademySkillTree(params.actor)
-}
-
-/** Restore default Algonauts CP topics either non-destructively (MERGE_MISSING) or cleanly (REPLACE_ALL). */
-export async function resetSkillTreeToDefaults(params: {
-  actor: AuthUser
-  input: z.infer<typeof resetSkillTreeSchema>
-}) {
-  assertCurriculumManager(params.actor)
-  const prisma = requirePrismaClient()
-
-  await prisma.$transaction(async (tx) => {
-    if (params.input.mode === "REPLACE_ALL") {
-      await tx.skillNode.deleteMany({})
-    }
-
-    const existingNodes = await tx.skillNode.findMany({
-      select: { id: true, slug: true },
-    })
-    const nodeIdBySlug = new Map(existingNodes.map((n) => [n.slug, n.id]))
-
-    for (const def of DEFAULT_CP_SKILL_TREE_SEED) {
-      if (nodeIdBySlug.has(def.slug)) continue
-      const created = await tx.skillNode.create({
-        data: {
-          slug: def.slug,
-          title: def.title,
-          category: def.category,
-          summary: def.summary,
-          guideMarkdown: def.guideMarkdown,
-          tier: def.tier,
-          posX: def.posX,
-          posY: def.posY,
-          minRequiredCount: def.minRequiredCount,
-          resources: def.resources as unknown as Prisma.InputJsonValue,
-          isPublished: true,
-          createdByUserId: params.actor.id,
-          problems: {
-            create: def.problems.map((p, idx) => ({
-              title: p.title,
-              platform: p.platform,
-              externalId: p.externalId,
-              url: p.url,
-              difficulty: p.difficulty,
-              required: p.required ?? true,
-              sortOrder: idx,
-            })),
-          },
-        },
-        select: { id: true, slug: true },
-      })
-      nodeIdBySlug.set(created.slug, created.id)
-    }
-
-    const existingEdges = await tx.skillEdge.findMany({
-      select: { fromNodeId: true, toNodeId: true },
-    })
-    const edgePairSet = new Set(
-      existingEdges.map((e) => `${e.fromNodeId}::${e.toNodeId}`),
-    )
-    const mutableEdges = [...existingEdges]
-
-    for (const def of DEFAULT_CP_SKILL_TREE_SEED) {
-      const toId = nodeIdBySlug.get(def.slug)
-      if (!toId) continue
-      for (const prereqSlug of def.prerequisites) {
-        const fromId = nodeIdBySlug.get(prereqSlug)
-        if (!fromId || fromId === toId) continue
-        const key = `${fromId}::${toId}`
-        if (edgePairSet.has(key)) continue
-        if (wouldCreateCycle(mapSkillEdgesForCycleCheck(mutableEdges), toId, fromId)) {
-          continue
-        }
-        await tx.skillEdge.create({
-          data: { fromNodeId: fromId, toNodeId: toId },
-        })
-        edgePairSet.add(key)
-        mutableEdges.push({ fromNodeId: fromId, toNodeId: toId })
-      }
-    }
-
-    await tx.auditLog.create({
-      data: {
-        actorUserId: params.actor.id,
-        action: "SKILL_TREE_DEFAULTS_RESTORED",
-        metadata: { mode: params.input.mode },
-      },
-    })
-  },
-  { maxWait: 10_000, timeout: 30_000 },
-  )
-
-  return getAcademySkillTree(params.actor)
 }
 
 /**

@@ -1318,6 +1318,8 @@ export interface LeaderboardEntry {
   batch: string | null
   cfHandle: string | null
   clubContestsParticipated: number
+  masteredTopicsCount?: number
+  activeTopicsCount?: number
   cfProfile: CodeforcesProfileStats | null
 }
 
@@ -1366,6 +1368,23 @@ export interface ContestParticipationRecord {
   source: ContestParticipationSource
 }
 
+export type ContestProblemSolveState = "UNSOLVED" | "SOLVED_LIVE" | "UPSOLVED"
+
+export interface AcademyContestProblemRecord {
+  id: string
+  indexLabel: string
+  title: string
+  rating: number | null
+  cfContestId: number | null
+  cfProblemIndex: string | null
+  problemUrl: string | null
+  tags: string[]
+  skillNode: { id: string; slug: string; title: string; tier: number } | null
+  liveSolvedCount: number
+  upsolvedCount: number
+  viewerState: ContestProblemSolveState
+}
+
 export interface AcademyContestRecord {
   id: string
   title: string
@@ -1400,6 +1419,7 @@ export interface AcademyContestRecord {
     totalProblemsSolved: number
     totalUpsolved: number
   }
+  problems?: AcademyContestProblemRecord[]
   participations: ContestParticipationRecord[]
 }
 
@@ -1420,6 +1440,45 @@ export interface AcademyOptionsResponse {
     workspaceName: string
     workspaceKind: SlackWorkspaceKind
   }>
+  skillNodes?: Array<{
+    id: string
+    title: string
+    category: string
+    tier: number
+  }>
+}
+
+export interface CoordinatorBottleneckRadarResponse {
+  stalledTopics: Array<{
+    nodeId: string
+    title: string
+    category: string
+    tier: number
+    stalledCount: number
+    sampleMembers: Array<{
+      userId: string
+      name: string
+      status: string
+      daysStuck: number
+    }>
+  }>
+  upsolveLagContests: Array<{
+    contestId: string
+    title: string
+    startsAt: string
+    participantCount: number
+    avgSolveRatePct: number
+    bottleneckProblems: Array<{
+      problemId: string
+      indexLabel: string
+      title: string
+      rating: number | null
+      solvedOrUpsolvedCount: number
+      solveRatePct: number
+      skillNodeId: string | null
+      skillNodeTitle: string | null
+    }>
+  }>
 }
 
 export async function getAcademyLeaderboard(
@@ -1428,6 +1487,7 @@ export async function getAcademyLeaderboard(
     batch?: string | null
     sort?: string
     search?: string
+    unratedOnly?: boolean
   },
   signal?: AbortSignal,
 ): Promise<AcademyLeaderboardResponse> {
@@ -1443,6 +1503,9 @@ export async function getAcademyLeaderboard(
   }
   if (params?.search?.trim()) {
     qs.set("search", params.search.trim())
+  }
+  if (params?.unratedOnly) {
+    qs.set("unratedOnly", "true")
   }
   const suffix = qs.toString() ? `?${qs.toString()}` : ""
   return apiFetch<AcademyLeaderboardResponse>(
@@ -1591,6 +1654,53 @@ export async function announceContestOnSlack(
     method: "POST",
     body: JSON.stringify(input),
   })
+}
+
+export async function verifyMyContestUpsolves(contestId: string): Promise<{
+  contest: AcademyContestRecord
+  newlyUpsolvedCount: number
+  creditedSkillProblems: number
+}> {
+  return apiFetch(`/api/academy/contests/${contestId}/verify-upsolve`, {
+    method: "POST",
+  })
+}
+
+export async function tagContestProblemSkillNode(
+  contestId: string,
+  problemId: string,
+  input: { skillNodeId: string | null; addToWorkbook?: boolean },
+): Promise<{ contest: AcademyContestRecord }> {
+  return apiFetch(`/api/academy/contests/${contestId}/problems/${problemId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function addManualContestProblem(
+  contestId: string,
+  input: {
+    indexLabel: string
+    title: string
+    rating?: number | null
+    problemUrl?: string | null
+    skillNodeId?: string | null
+    tags?: string[]
+  },
+): Promise<{ contest: AcademyContestRecord }> {
+  return apiFetch(`/api/academy/contests/${contestId}/problems`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function getCoordinatorBottleneckRadar(
+  signal?: AbortSignal,
+): Promise<CoordinatorBottleneckRadarResponse> {
+  return apiFetch<CoordinatorBottleneckRadarResponse>(
+    "/api/academy/insights/bottlenecks",
+    { signal },
+  )
 }
 
 export interface InventoryItemRecord {
@@ -3338,6 +3448,7 @@ export interface FormSubmissionRecord {
 export interface FormDetailRecord extends FormSummaryRecord {
   fields: FormFieldRecord[]
   submissions: FormSubmissionRecord[]
+  submissionsNextCursor?: string | null
 }
 
 export interface FormsWorkspaceResponse {
@@ -3469,6 +3580,25 @@ export async function syncFormCheckins(formId: string): Promise<{
 }> {
   return apiFetch(`/api/forms/${formId}/sync-checkins`, {
     method: "POST",
+  })
+}
+
+export async function listFormSubmissions(
+  formId: string,
+  params?: { limit?: number; cursor?: string; signal?: AbortSignal },
+): Promise<{
+  submissions: FormSubmissionRecord[]
+  nextCursor: string | null
+}> {
+  const qs = new URLSearchParams()
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit))
+  if (params?.cursor) qs.set("cursor", params.cursor)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ""
+  return apiFetch<{
+    submissions: FormSubmissionRecord[]
+    nextCursor: string | null
+  }>(`/api/forms/${formId}/submissions${suffix}`, {
+    ...(params?.signal ? { signal: params.signal } : {}),
   })
 }
 
@@ -3803,12 +3933,14 @@ export async function downloadAcademyLeaderboardCsv(params: {
   batch?: string | null
   sort?: string
   search?: string
+  unratedOnly?: boolean
 }): Promise<void> {
   const qs = new URLSearchParams()
   if (params.graduationYear) qs.set("graduationYear", String(params.graduationYear))
   if (params.batch?.trim()) qs.set("batch", params.batch.trim())
   if (params.sort) qs.set("sort", params.sort)
   if (params.search?.trim()) qs.set("search", params.search.trim())
+  if (params.unratedOnly) qs.set("unratedOnly", "true")
   const suffix = qs.toString() ? `?${qs.toString()}` : ""
   return downloadCsvEndpoint(
     `/api/academy/export.csv${suffix}`,
@@ -4380,6 +4512,8 @@ export interface CertificateRecord {
   userId: string | null
   title: string
   roleTitle: string
+  skillTrackKey?: string | null
+  skillTrackLabel?: string | null
   signatoryName: string | null
   signatoryTitle: string | null
   notes: string | null
@@ -4636,6 +4770,30 @@ export interface SkillTreeEdgeRecord {
   toNodeId: string
 }
 
+export interface SkillTrackMilestoneRecord {
+  trackKey: string
+  label: string
+  kind: "CATEGORY" | "TIER"
+  completedNodes: number
+  totalNodes: number
+  eligible: boolean
+  certificate: {
+    id: string
+    certCode: string
+    issuedAt: string
+  } | null
+}
+
+export interface FocusRecommendationRecord {
+  id: string
+  kind: "LINK_CF" | "TOPIC_ALMOST_DONE" | "CONTEST_UPSOLVE" | "FAST_TRACK_TIER1"
+  title: string
+  description: string
+  ctaLabel: string
+  topicId?: string
+  contestId?: string
+}
+
 export interface AcademySkillTreeResponse {
   summary: {
     totalNodes: number
@@ -4659,6 +4817,8 @@ export interface AcademySkillTreeResponse {
   judgeSync?: {
     cfLastSyncedAt: string | null
   }
+  recommendations?: FocusRecommendationRecord[]
+  milestones?: SkillTrackMilestoneRecord[]
   nodes: SkillTreeNodeRecord[]
   edges: SkillTreeEdgeRecord[]
   verification?: {
@@ -4682,6 +4842,16 @@ export async function getAcademySkillTree(
 ): Promise<AcademySkillTreeResponse> {
   return apiFetch<AcademySkillTreeResponse>("/api/academy/skill-tree", {
     signal,
+  })
+}
+
+export async function claimSkillTrackCertificate(trackKey: string): Promise<{
+  certificate: CertificateRecord
+  alreadyIssued: boolean
+}> {
+  return apiFetch("/api/certificates/skill-track/claim", {
+    method: "POST",
+    body: JSON.stringify({ trackKey }),
   })
 }
 

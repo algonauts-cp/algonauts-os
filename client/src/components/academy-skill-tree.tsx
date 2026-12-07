@@ -12,6 +12,7 @@ import {
   Zap,
 } from "lucide-react"
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
+import { SkillMilestonesDialog } from "@/components/skill-milestones-dialog"
 import { SkillNodeCreateDialog } from "@/components/skill-node-create-dialog"
 import { SkillNodeEditorPanel } from "@/components/skill-node-editor-panel"
 import { SkillSkipTestDialog } from "@/components/skill-skip-test-dialog"
@@ -247,6 +248,7 @@ export function AcademySkillTreeView({
   >(null)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
   const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false)
+  const [milestonesOpen, setMilestonesOpen] = useState(false)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const hasAutoFittedRef = useRef(false)
@@ -1037,6 +1039,11 @@ export function AcademySkillTreeView({
         placingFastTrack={placingFastTrack}
         onSyncCfHistory={() => void handleSyncCfHistory()}
         onFastTrackTier1={() => void handleFastTrackTier1()}
+        claimableMilestonesCount={
+          (tree.milestones ?? []).filter((m) => m.eligible && !m.certificate)
+            .length
+        }
+        onOpenMilestones={() => setMilestonesOpen(true)}
       />
 
       {tree.canEditCurriculum && editMode && (
@@ -1796,6 +1803,15 @@ export function AcademySkillTreeView({
         confirmLabel="Restore Seed Topics"
         busy={editorBusy}
         onConfirm={handleRestoreDefaults}
+      />
+
+      <SkillMilestonesDialog
+        open={milestonesOpen}
+        onOpenChange={setMilestonesOpen}
+        milestones={tree.milestones ?? []}
+        onClaimed={() => {
+          triggerReload()
+        }}
       />
     </div>
   )
