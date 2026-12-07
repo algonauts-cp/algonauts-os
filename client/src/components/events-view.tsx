@@ -19,7 +19,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react"
-import { type CampusSlotTemplate } from "@/components/campus-blueprint-map"
+import { type CampusSlotTemplate } from "@/lib/campus-blueprint"
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   EventDeleteDialog,

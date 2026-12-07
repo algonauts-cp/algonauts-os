@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react"
+import { Suspense, lazy, useMemo, useState, type FormEvent } from "react"
 import {
   AlertCircle,
   CalendarRange,
@@ -7,11 +7,14 @@ import {
   UserPlus,
   Users,
 } from "lucide-react"
-import {
-  CampusBlueprintMap,
-  type CampusSlotTemplate,
-} from "@/components/campus-blueprint-map"
+import { type CampusSlotTemplate } from "@/lib/campus-blueprint"
 import { SearchableMemberPicker } from "@/components/searchable-member-picker"
+
+const CampusBlueprintMap = lazy(() =>
+  import("@/components/campus-blueprint-map").then((m) => ({
+    default: m.CampusBlueprintMap,
+  })),
+)
 import { AiAutofillBar } from "@/components/ui/ai-autofill-bar"
 import { Button } from "@/components/ui/button"
 import {
@@ -452,16 +455,24 @@ function EventEditorForm({
               : `${selectedRoomCodes.length} room${selectedRoomCodes.length === 1 ? "" : "s"} queued`}
           </span>
         </div>
-        <CampusBlueprintMap
-          rooms={event?.rooms ?? []}
-          roster={event?.roster ?? []}
-          canManage={true}
-          selectedRoomCodes={selectedRoomCodes}
-          disabledRoomCodes={existingMappedCodes}
-          onToggleRoomCode={handleToggleRoomCode}
-          onBatchSelectRooms={handleBatchSelectRooms}
-          onClearSelectedRooms={() => setSelectedRoomCodes([])}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[180px] items-center justify-center rounded-lg border border-border/60 bg-muted/20 font-mono text-xs text-muted-foreground">
+              Loading floor plan...
+            </div>
+          }
+        >
+          <CampusBlueprintMap
+            rooms={event?.rooms ?? []}
+            roster={event?.roster ?? []}
+            canManage={true}
+            selectedRoomCodes={selectedRoomCodes}
+            disabledRoomCodes={existingMappedCodes}
+            onToggleRoomCode={handleToggleRoomCode}
+            onBatchSelectRooms={handleBatchSelectRooms}
+            onClearSelectedRooms={() => setSelectedRoomCodes([])}
+          />
+        </Suspense>
       </div>
 
       <DialogFooter>

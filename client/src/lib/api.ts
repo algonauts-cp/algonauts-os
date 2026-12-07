@@ -145,6 +145,7 @@ export interface AuthUser {
   cfHandle: string | null
   leetcodeHandle: string | null
   codechefHandle: string | null
+  atcoderHandle?: string | null
   githubHandle: string | null
   linkedinUrl: string | null
   lastLoginAt: string | null
@@ -185,6 +186,7 @@ export interface MemberRecord {
   cfHandle: string | null
   leetcodeHandle: string | null
   codechefHandle: string | null
+  atcoderHandle?: string | null
   githubHandle: string | null
   linkedinUrl: string | null
   lastLoginAt: string | null
@@ -196,6 +198,7 @@ export interface MemberRecord {
 
 export interface DirectoryResponse {
   members: MemberRecord[]
+  nextCursor?: string | null
   stats: {
     activeCount: number
     inactiveCount: number
@@ -501,6 +504,8 @@ export async function listMembers(
     graduationYear?: string
     baseRole?: string
     status?: string
+    limit?: number
+    cursor?: string | null
   },
   signal?: AbortSignal,
 ): Promise<DirectoryResponse> {
@@ -517,6 +522,12 @@ export async function listMembers(
   if (params.status && params.status !== "active") {
     query.set("status", params.status)
   }
+  if (params.limit) {
+    query.set("limit", String(params.limit))
+  }
+  if (params.cursor) {
+    query.set("cursor", params.cursor)
+  }
   const qs = query.toString()
   return apiFetch<DirectoryResponse>(`/api/members${qs ? `?${qs}` : ""}`, {
     signal,
@@ -527,6 +538,7 @@ export async function updateSelfProfile(input: {
   cfHandle: string | null
   leetcodeHandle: string | null
   codechefHandle: string | null
+  atcoderHandle?: string | null
   githubHandle: string | null
   linkedinUrl: string | null
 }): Promise<MemberRecord> {
@@ -659,9 +671,14 @@ export async function deleteRole(id: string): Promise<void> {
 }
 
 export async function listAuditLogs(
-  params: { category?: string; search?: string; limit?: number },
+  params: {
+    category?: string
+    search?: string
+    limit?: number
+    cursor?: string | null
+  },
   signal?: AbortSignal,
-): Promise<{ logs: AuditLogRecord[] }> {
+): Promise<{ logs: AuditLogRecord[]; nextCursor?: string | null }> {
   const query = new URLSearchParams()
   if (params.category && params.category !== "all") {
     query.set("category", params.category)
@@ -672,8 +689,11 @@ export async function listAuditLogs(
   if (params.limit) {
     query.set("limit", String(params.limit))
   }
+  if (params.cursor) {
+    query.set("cursor", params.cursor)
+  }
   const qs = query.toString()
-  return apiFetch<{ logs: AuditLogRecord[] }>(
+  return apiFetch<{ logs: AuditLogRecord[]; nextCursor?: string | null }>(
     `/api/audit-logs${qs ? `?${qs}` : ""}`,
     { signal },
   )
@@ -4533,7 +4553,12 @@ export async function revokeCertificate(
   )
 }
 
-export type SkillProblemPlatform = "CODEFORCES" | "LEETCODE" | "CSES" | "OTHER"
+export type SkillProblemPlatform =
+  | "CODEFORCES"
+  | "LEETCODE"
+  | "CSES"
+  | "ATCODER"
+  | "OTHER"
 
 export type SkillNodeProgressStatus =
   | "LOCKED"
@@ -4555,6 +4580,8 @@ export interface SkillTreeProblemRecord {
   externalId: string
   url: string
   difficulty: string | null
+  difficultyTag?: "WARMUP" | "CORE" | "STRETCH" | string | null
+  hintMarkdown?: string | null
   required: boolean
   solved: boolean
   source: string | null
@@ -4583,6 +4610,10 @@ export interface SkillTreeNodeRecord {
   unlocksNodeIds: string[]
   completedAt: string | null
   skippedAt: string | null
+  peerStats?: {
+    masteredCount: number
+    activeCount: number
+  }
   problems: SkillTreeProblemRecord[]
   skipTest?: {
     questionCount: number
@@ -4622,6 +4653,7 @@ export interface AcademySkillTreeResponse {
     cfHandle: string | null
     leetcodeHandle: string | null
     codechefHandle?: string | null
+    atcoderHandle?: string | null
     githubHandle?: string | null
   }
   judgeSync?: {
@@ -4633,6 +4665,15 @@ export interface AcademySkillTreeResponse {
     verifiedCount: number
     verifiedTitles: string[]
     message: string
+  }
+  sweep?: {
+    verifiedCount: number
+    newlyMasteredTitles: string[]
+    message: string
+  }
+  placement?: {
+    verifiedMaxRating: number
+    skippedTitles: string[]
   }
 }
 
@@ -4679,6 +4720,24 @@ export async function unlockSkillNode(
   )
 }
 
+export async function syncSkillTreeFromCfHistory(): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    "/api/academy/skill-tree/sync-cf-history",
+    {
+      method: "POST",
+    },
+  )
+}
+
+export async function fastTrackFoundationsPlacement(): Promise<AcademySkillTreeResponse> {
+  return apiFetch<AcademySkillTreeResponse>(
+    "/api/academy/skill-tree/placement",
+    {
+      method: "POST",
+    },
+  )
+}
+
 export interface SkillProblemDraftInput {
   id?: string
   title: string
@@ -4686,6 +4745,8 @@ export interface SkillProblemDraftInput {
   externalId: string
   url?: string | null
   difficulty?: string | null
+  difficultyTag?: "WARMUP" | "CORE" | "STRETCH" | null
+  hintMarkdown?: string | null
   required?: boolean
 }
 

@@ -364,6 +364,7 @@ enum SkillProblemPlatform {
   CODEFORCES
   LEETCODE
   CSES
+  ATCODER
   OTHER
 }
 
@@ -395,6 +396,7 @@ model User {
   cfHandle           String?
   leetcodeHandle     String?
   codechefHandle     String?
+  atcoderHandle      String?
   githubHandle       String?
   linkedinUrl        String?
   lastLoginAt        DateTime?
@@ -1484,15 +1486,17 @@ model SkillEdge {
 }
 
 model SkillNodeProblem {
-  id         String               @id @default(cuid())
-  nodeId     String
-  node       SkillNode            @relation(fields: [nodeId], references: [id], onDelete: Cascade)
-  title      String
-  platform   SkillProblemPlatform @default(CODEFORCES)
-  externalId String
-  url        String
-  difficulty String?
-  required   Boolean              @default(true)
+  id            String               @id @default(cuid())
+  nodeId        String
+  node          SkillNode            @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  title         String
+  platform      SkillProblemPlatform @default(CODEFORCES)
+  externalId    String
+  url           String
+  difficulty    String?
+  difficultyTag String?
+  hintMarkdown  String?
+  required      Boolean              @default(true)
   sortOrder  Int                  @default(0)
   createdAt  DateTime             @default(now())
 

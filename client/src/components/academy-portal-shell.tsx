@@ -27,6 +27,7 @@ import {
   type AuthUser,
   getAcademySkillTree,
   type MemberRecord,
+  syncSkillTreeFromCfHistory,
 } from "@/lib/api"
 import { getInitials } from "@/lib/roles"
 
@@ -599,9 +600,15 @@ export function AcademyPortalShell({
         open={judgeDialogOpen}
         onOpenChange={setJudgeDialogOpen}
         user={user}
-        onSaved={(member) => {
+        onSaved={(member, opts) => {
           onUserSynced?.(member)
-          setReloadSeq((s) => s + 1)
+          if (opts?.cascadeSync && member.cfHandle) {
+            void syncSkillTreeFromCfHistory()
+              .then((nextTree) => setSkillTree(nextTree))
+              .catch(() => setReloadSeq((s) => s + 1))
+          } else {
+            setReloadSeq((s) => s + 1)
+          }
         }}
       />
     </div>

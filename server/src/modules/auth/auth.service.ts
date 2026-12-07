@@ -57,6 +57,7 @@ export interface AuthUser {
   cfHandle: string | null
   leetcodeHandle: string | null
   codechefHandle: string | null
+  atcoderHandle: string | null
   githubHandle: string | null
   linkedinUrl: string | null
   lastLoginAt: string | null
@@ -171,6 +172,7 @@ export function serializeAuthUser(user: UserWithRoles): AuthUser {
     cfHandle: user.cfHandle,
     leetcodeHandle: user.leetcodeHandle,
     codechefHandle: user.codechefHandle,
+    atcoderHandle: user.atcoderHandle,
     githubHandle: user.githubHandle,
     linkedinUrl: user.linkedinUrl,
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,

@@ -9,7 +9,12 @@ import { HttpError } from "../../lib/http-error.js"
 import { requirePrismaClient } from "../../lib/prisma.js"
 import type { AuthUser } from "../auth/auth.service.js"
 import { fetchLeetCodeRecentAcceptedSlugs } from "../insights/cp-profile-fetcher.js"
-import { fetchCodeforcesAcceptedSubmissions } from "./codeforces-client.js"
+import {
+  fetchAtCoderAcceptedProblems,
+  fetchCodeforcesAcceptedSubmissions,
+  fetchCodeforcesUserInfos,
+  normalizeAtCoderProblemCode,
+} from "./codeforces-client.js"
 import { DEFAULT_SKIP_TEST_SEED_BY_SLUG } from "./skill-skip-seed.js"
 import {
   DEFAULT_CP_SKILL_TREE_SEED,
@@ -78,6 +83,72 @@ function parseResourcesJson(raw: unknown): SeedSkillResource[] {
 
 let seedPromise: Promise<void> | null = null
 
+let workbookBackfilled = false
+const LEGACY_GUIDE_STUBS: Record<string, string> = {
+  "arrays-complexity":
+    "Master time limits (~10^8 ops/sec), static range sums in O(1), and subarray parity/frequency tricks before moving to two pointers or recursion.",
+  "sorting-greedy":
+    "Learn when sorting simplifies an order-independent problem and how exchange arguments prove greedy optimality.",
+}
+
+async function backfillDefaultWorkbookContent(): Promise<void> {
+  if (workbookBackfilled) return
+  workbookBackfilled = true
+  const prisma = requirePrismaClient()
+  if (
+    typeof prisma.skillNode?.findMany !== "function" ||
+    typeof prisma.skillNode?.update !== "function" ||
+    typeof prisma.skillNodeProblem?.update !== "function"
+  ) {
+    return
+  }
+
+  try {
+    const seedSlugs = Object.keys(LEGACY_GUIDE_STUBS)
+    const nodes = await prisma.skillNode.findMany({
+      where: { slug: { in: seedSlugs } },
+      include: { problems: true },
+    })
+    for (const node of nodes) {
+      const def = DEFAULT_CP_SKILL_TREE_SEED.find((s) => s.slug === node.slug)
+      if (!def) continue
+      const currentGuide = (node.guideMarkdown ?? "").trim()
+      if (!currentGuide || currentGuide === LEGACY_GUIDE_STUBS[node.slug]) {
+        await prisma.skillNode.update({
+          where: { id: node.id },
+          data: { guideMarkdown: def.guideMarkdown },
+        })
+      }
+      for (const prob of node.problems) {
+        const defProb = def.problems.find(
+          (p) =>
+            p.platform === prob.platform && p.externalId === prob.externalId,
+        )
+        if (!defProb) continue
+        const pRecord = prob as {
+          difficultyTag?: string | null
+          hintMarkdown?: string | null
+        }
+        const patch: { difficultyTag?: string; hintMarkdown?: string } = {}
+        if (!pRecord.difficultyTag && defProb.difficultyTag) {
+          patch.difficultyTag = defProb.difficultyTag
+        }
+        if (!pRecord.hintMarkdown && defProb.hintMarkdown) {
+          patch.hintMarkdown = defProb.hintMarkdown
+        }
+        if (Object.keys(patch).length > 0) {
+          await prisma.skillNodeProblem.update({
+            where: { id: prob.id },
+            data: patch,
+          })
+        }
+      }
+    }
+  } catch {
+    // Non-blocking enrichment; allow boot/reads cleanly even on partial mocks
+  }
+}
+
 export async function ensureDefaultSkillTreeSeeded(): Promise<void> {
   const prisma = requirePrismaClient()
   if (typeof prisma.skillNode?.count !== "function") {
@@ -86,6 +157,7 @@ export async function ensureDefaultSkillTreeSeeded(): Promise<void> {
 
   const existingCount = await prisma.skillNode.count()
   if (existingCount > 0) {
+    await backfillDefaultWorkbookContent()
     return
   }
 
@@ -118,6 +190,8 @@ export async function ensureDefaultSkillTreeSeeded(): Promise<void> {
                   externalId: p.externalId,
                   url: p.url,
                   difficulty: p.difficulty,
+                  difficultyTag: p.difficultyTag ?? null,
+                  hintMarkdown: p.hintMarkdown ?? null,
                   required: p.required ?? true,
                   sortOrder: idx,
                 })),
@@ -260,6 +334,8 @@ export async function getAcademySkillTree(actor: AuthUser) {
 
   const hasCfProfileModel =
     typeof prisma.codeforcesProfile?.findMany === "function"
+  const hasProgressGroupBy =
+    typeof prisma.memberSkillNodeProgress?.groupBy === "function"
 
   const [
     nodesRaw,
@@ -270,6 +346,7 @@ export async function getAcademySkillTree(actor: AuthUser) {
     skipChallengeRows,
     skipAttemptRows,
     cfProfileRows,
+    peerGroupRows,
   ] = await Promise.all([
     prisma.skillNode.findMany({
       where: editor ? undefined : { isPublished: true },
@@ -326,7 +403,39 @@ export async function getAcademySkillTree(actor: AuthUser) {
             ratingsSyncedAt?: Date | null
           }>,
         ),
+    hasProgressGroupBy
+      ? prisma.memberSkillNodeProgress.groupBy({
+          by: ["nodeId", "status"],
+          _count: { _all: true },
+        })
+      : Promise.resolve(
+          [] as Array<{
+            nodeId: string
+            status: SkillNodeProgressStatus
+            _count: { _all: number }
+          }>,
+        ),
   ])
+
+  const peerStatsByNodeId = new Map<
+    string,
+    { masteredCount: number; activeCount: number }
+  >()
+  for (const grp of peerGroupRows) {
+    const entry = peerStatsByNodeId.get(grp.nodeId) ?? {
+      masteredCount: 0,
+      activeCount: 0,
+    }
+    if (
+      grp.status === SkillNodeProgressStatus.COMPLETED ||
+      grp.status === SkillNodeProgressStatus.SKIPPED_BY_TEST
+    ) {
+      entry.masteredCount += grp._count._all
+    } else if (grp.status === SkillNodeProgressStatus.IN_PROGRESS) {
+      entry.activeCount += grp._count._all
+    }
+    peerStatsByNodeId.set(grp.nodeId, entry)
+  }
 
   const skipQCountByNodeId = new Map<string, number>()
   for (const row of skipQuestionRows) {
@@ -479,6 +588,8 @@ export async function getAcademySkillTree(actor: AuthUser) {
         externalId: p.externalId,
         url: p.url,
         difficulty: p.difficulty,
+        difficultyTag: (p as { difficultyTag?: string | null }).difficultyTag ?? null,
+        hintMarkdown: (p as { hintMarkdown?: string | null }).hintMarkdown ?? null,
         required: p.required,
         solved: Boolean(comp),
         source: comp?.source ?? null,
@@ -546,6 +657,10 @@ export async function getAcademySkillTree(actor: AuthUser) {
       unlocksNodeIds: outgoingByNodeId.get(node.id) ?? [],
       completedAt: stored?.completedAt ? stored.completedAt.toISOString() : null,
       skippedAt: stored?.skippedAt ? stored.skippedAt.toISOString() : null,
+      peerStats: peerStatsByNodeId.get(node.id) ?? {
+        masteredCount: 0,
+        activeCount: 0,
+      },
       problems,
       skipTest: {
         questionCount: qCount,
@@ -595,6 +710,7 @@ export async function getAcademySkillTree(actor: AuthUser) {
       cfHandle: actor.cfHandle,
       leetcodeHandle: actor.leetcodeHandle,
       codechefHandle: actor.codechefHandle,
+      atcoderHandle: actor.atcoderHandle,
       githubHandle: actor.githubHandle,
     },
     judgeSync: {
@@ -764,6 +880,12 @@ export async function toggleSkillProblemCompletion(params: {
       "Codeforces problems are verified automatically from your Codeforces handle. Click Verify ACs instead.",
     )
   }
+  if (problem.platform === SkillProblemPlatform.ATCODER) {
+    throw new HttpError(
+      400,
+      "AtCoder problems are verified automatically from your AtCoder handle. Click Verify ACs instead.",
+    )
+  }
 
   const treeBefore = await getAcademySkillTree(params.actor)
   const nodeState = treeBefore.nodes.find((n) => n.id === problem.nodeId)
@@ -844,33 +966,43 @@ export async function verifySkillNodeProblems(params: {
   const unsolvedLc = nodeState.problems.filter(
     (p) => !p.solved && p.platform === SkillProblemPlatform.LEETCODE,
   )
+  const unsolvedAt = nodeState.problems.filter(
+    (p) => !p.solved && p.platform === SkillProblemPlatform.ATCODER,
+  )
 
   const cfHandle = params.actor.cfHandle?.trim() || ""
   const lcHandle = params.actor.leetcodeHandle?.trim() || ""
+  const atHandle = params.actor.atcoderHandle?.trim() || ""
 
-  if (unsolvedCf.length === 0 && unsolvedLc.length === 0) {
+  if (
+    unsolvedCf.length === 0 &&
+    unsolvedLc.length === 0 &&
+    unsolvedAt.length === 0
+  ) {
     return {
       ...treeBefore,
       verification: {
         verifiedCount: 0,
         verifiedTitles: [] as string[],
-        message: "All auto-verifiable Codeforces/LeetCode problems in this topic are already completed.",
+        message:
+          "All auto-verifiable Codeforces, LeetCode, and AtCoder problems in this topic are already completed.",
       },
     }
   }
 
   if (
-    (unsolvedCf.length > 0 && !cfHandle && unsolvedLc.length === 0) ||
-    (unsolvedLc.length > 0 && !lcHandle && unsolvedCf.length === 0) ||
-    (!cfHandle && !lcHandle)
+    (unsolvedCf.length > 0 && !cfHandle && unsolvedLc.length === 0 && unsolvedAt.length === 0) ||
+    (unsolvedLc.length > 0 && !lcHandle && unsolvedCf.length === 0 && unsolvedAt.length === 0) ||
+    (unsolvedAt.length > 0 && !atHandle && unsolvedCf.length === 0 && unsolvedLc.length === 0) ||
+    (!cfHandle && !lcHandle && !atHandle)
   ) {
     throw new HttpError(
       400,
-      "Link your Codeforces or LeetCode handle under My Profile before verifying accepted submissions.",
+      "Link your Codeforces, LeetCode, or AtCoder handle before verifying accepted submissions.",
     )
   }
 
-  const [cfResult, lcResult] = await Promise.all([
+  const [cfResult, lcResult, atResult] = await Promise.all([
     unsolvedCf.length > 0 && cfHandle
       ? fetchCodeforcesAcceptedSubmissions(cfHandle).catch((err) => ({
           error:
@@ -881,12 +1013,15 @@ export async function verifySkillNodeProblems(params: {
     unsolvedLc.length > 0 && lcHandle
       ? fetchLeetCodeRecentAcceptedSlugs(lcHandle)
       : Promise.resolve({ ok: true, slugs: new Set<string>(), error: undefined }),
+    unsolvedAt.length > 0 && atHandle
+      ? fetchAtCoderAcceptedProblems(atHandle)
+      : Promise.resolve({ solvedCodes: new Set<string>(), error: undefined }),
   ])
 
   const matched: Array<{
     problemId: string
     title: string
-    source: "CODEFORCES_API" | "LEETCODE_API"
+    source: "CODEFORCES_API" | "LEETCODE_API" | "ATCODER_API"
   }> = []
 
   for (const p of unsolvedCf) {
@@ -905,6 +1040,16 @@ export async function verifySkillNodeProblems(params: {
         problemId: p.id,
         title: p.title,
         source: "LEETCODE_API",
+      })
+    }
+  }
+
+  for (const p of unsolvedAt) {
+    if (atResult.solvedCodes.has(normalizeAtCoderProblemCode(p.externalId))) {
+      matched.push({
+        problemId: p.id,
+        title: p.title,
+        source: "ATCODER_API",
       })
     }
   }
@@ -956,6 +1101,7 @@ export async function verifySkillNodeProblems(params: {
   const notices: string[] = []
   if ("error" in cfResult && cfResult.error) notices.push(`CF: ${cfResult.error}`)
   if ("error" in lcResult && lcResult.error) notices.push(`LC: ${lcResult.error}`)
+  if ("error" in atResult && atResult.error) notices.push(`AtCoder: ${atResult.error}`)
 
   return {
     ...nextTree,
@@ -1001,6 +1147,8 @@ export const skillProblemInputSchema = z.object({
   externalId: z.string().trim().min(1).max(120),
   url: z.string().trim().max(500).optional().nullable(),
   difficulty: z.string().trim().max(40).optional().nullable(),
+  difficultyTag: z.enum(["WARMUP", "CORE", "STRETCH"]).optional().nullable(),
+  hintMarkdown: z.string().trim().max(1500).optional().nullable(),
   required: z.boolean().default(true),
 })
 
@@ -1126,6 +1274,12 @@ function normalizeProblemInput(
     resolvedUrl = `https://leetcode.com/problems/${encodeURIComponent(externalId.toLowerCase())}/`
   } else if (problem.platform === SkillProblemPlatform.CSES) {
     resolvedUrl = `https://cses.fi/problemset/task/${encodeURIComponent(externalId)}`
+  } else if (problem.platform === SkillProblemPlatform.ATCODER) {
+    const cleanAt = normalizeAtCoderProblemCode(externalId)
+    const contestSlug = cleanAt.split("_")[0] || ""
+    resolvedUrl = contestSlug
+      ? `https://atcoder.jp/contests/${encodeURIComponent(contestSlug)}/tasks/${encodeURIComponent(cleanAt)}`
+      : "https://atcoder.jp"
   } else {
     throw new HttpError(
       400,
@@ -1137,9 +1291,14 @@ function normalizeProblemInput(
     id: problem.id,
     title: problem.title.trim(),
     platform: problem.platform,
-    externalId,
+    externalId:
+      problem.platform === SkillProblemPlatform.ATCODER
+        ? normalizeAtCoderProblemCode(externalId)
+        : externalId,
     url: resolvedUrl,
     difficulty: problem.difficulty?.trim() || null,
+    difficultyTag: problem.difficultyTag ?? null,
+    hintMarkdown: problem.hintMarkdown?.trim() || null,
     required: problem.required,
     sortOrder,
   }
@@ -1207,6 +1366,8 @@ export async function createSkillNode(params: {
             externalId: p.externalId,
             url: p.url,
             difficulty: p.difficulty,
+            difficultyTag: p.difficultyTag,
+            hintMarkdown: p.hintMarkdown,
             required: p.required,
             sortOrder: p.sortOrder,
           })),
@@ -1322,6 +1483,8 @@ export async function updateSkillNode(params: {
               externalId: prob.externalId,
               url: prob.url,
               difficulty: prob.difficulty,
+              difficultyTag: prob.difficultyTag,
+              hintMarkdown: prob.hintMarkdown,
               required: prob.required,
               sortOrder: prob.sortOrder,
             },
@@ -1335,6 +1498,8 @@ export async function updateSkillNode(params: {
               externalId: prob.externalId,
               url: prob.url,
               difficulty: prob.difficulty,
+              difficultyTag: prob.difficultyTag,
+              hintMarkdown: prob.hintMarkdown,
               required: prob.required,
               sortOrder: prob.sortOrder,
             },
@@ -1615,4 +1780,305 @@ export async function resetSkillTreeToDefaults(params: {
   )
 
   return getAcademySkillTree(params.actor)
+}
+
+/**
+ * Fetch the actor's full Codeforces AC history once and cascade completions
+ * iteratively across all unlocked Skill Tree frontiers until convergence.
+ */
+export async function syncSkillTreeFromCfHistory(actor: AuthUser) {
+  await ensureDefaultSkillTreeSeeded()
+  const cfHandle = actor.cfHandle?.trim() || ""
+  if (!cfHandle) {
+    throw new HttpError(
+      400,
+      "Link your Codeforces handle before importing prior solved problems.",
+    )
+  }
+
+  const cfResult = await fetchCodeforcesAcceptedSubmissions(cfHandle)
+  const prisma = requirePrismaClient()
+  const editor = canManageCurriculum(actor)
+
+  let verifiedCount = 0
+  const newlyMasteredTitles: string[] = []
+
+  await prisma.$transaction(
+    async (tx) => {
+      const [nodes, edges, progressRows, completionRows] = await Promise.all([
+        tx.skillNode.findMany({
+          where: editor ? undefined : { isPublished: true },
+          include: { problems: true },
+        }),
+        tx.skillEdge.findMany(),
+        tx.memberSkillNodeProgress.findMany({
+          where: { userId: actor.id },
+        }),
+        tx.memberSkillProblemCompletion.findMany({
+          where: { userId: actor.id },
+        }),
+      ])
+
+      const visibleIds = new Set(nodes.map((n) => n.id))
+      const prereqsByNodeId = new Map<string, string[]>()
+      for (const n of nodes) prereqsByNodeId.set(n.id, [])
+      for (const e of edges) {
+        if (visibleIds.has(e.fromNodeId) && visibleIds.has(e.toNodeId)) {
+          prereqsByNodeId.get(e.toNodeId)?.push(e.fromNodeId)
+        }
+      }
+
+      const progressByNodeId = new Map(progressRows.map((p) => [p.nodeId, p]))
+      const masteredSet = new Set<string>()
+      for (const row of progressRows) {
+        if (
+          row.status === SkillNodeProgressStatus.COMPLETED ||
+          row.status === SkillNodeProgressStatus.SKIPPED_BY_TEST
+        ) {
+          masteredSet.add(row.nodeId)
+        }
+      }
+      const solvedProblemIds = new Set(completionRows.map((c) => c.problemId))
+      const touchedInProgress = new Set<string>()
+      const now = new Date()
+
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const node of nodes) {
+          const prereqs = prereqsByNodeId.get(node.id) ?? []
+          const unlocked = prereqs.every((pid) => masteredSet.has(pid))
+          if (!unlocked) continue
+
+          for (const prob of node.problems) {
+            if (
+              prob.platform === SkillProblemPlatform.CODEFORCES &&
+              !solvedProblemIds.has(prob.id) &&
+              cfResult.solvedCodes.has(normalizeCfProblemCode(prob.externalId))
+            ) {
+              await tx.memberSkillProblemCompletion.upsert({
+                where: {
+                  userId_problemId: { userId: actor.id, problemId: prob.id },
+                },
+                create: {
+                  userId: actor.id,
+                  problemId: prob.id,
+                  source: "CODEFORCES_API",
+                },
+                update: {
+                  source: "CODEFORCES_API",
+                  verifiedAt: now,
+                },
+              })
+              solvedProblemIds.add(prob.id)
+              verifiedCount += 1
+              changed = true
+            }
+          }
+
+          if (!masteredSet.has(node.id) && node.problems.length > 0) {
+            const solvedCount = node.problems.filter((p) =>
+              solvedProblemIds.has(p.id),
+            ).length
+            const requiredProblems = node.problems.filter((p) => p.required)
+            const requiredSolved = requiredProblems.filter((p) =>
+              solvedProblemIds.has(p.id),
+            ).length
+            const satisfied =
+              node.minRequiredCount !== null
+                ? solvedCount >=
+                  Math.min(node.minRequiredCount, node.problems.length)
+                : requiredSolved >= requiredProblems.length
+
+            if (satisfied) {
+              await tx.memberSkillNodeProgress.upsert({
+                where: {
+                  userId_nodeId: { userId: actor.id, nodeId: node.id },
+                },
+                create: {
+                  userId: actor.id,
+                  nodeId: node.id,
+                  status: SkillNodeProgressStatus.COMPLETED,
+                  completedAt: now,
+                },
+                update: {
+                  status: SkillNodeProgressStatus.COMPLETED,
+                  completedAt: now,
+                },
+              })
+              masteredSet.add(node.id)
+              newlyMasteredTitles.push(node.title)
+              changed = true
+            } else if (
+              solvedCount > 0 &&
+              progressByNodeId.get(node.id)?.status !==
+                SkillNodeProgressStatus.IN_PROGRESS &&
+              !touchedInProgress.has(node.id)
+            ) {
+              await tx.memberSkillNodeProgress.upsert({
+                where: {
+                  userId_nodeId: { userId: actor.id, nodeId: node.id },
+                },
+                create: {
+                  userId: actor.id,
+                  nodeId: node.id,
+                  status: SkillNodeProgressStatus.IN_PROGRESS,
+                },
+                update: {
+                  status: SkillNodeProgressStatus.IN_PROGRESS,
+                },
+              })
+              touchedInProgress.add(node.id)
+            }
+          }
+        }
+      }
+
+      if (verifiedCount > 0 || newlyMasteredTitles.length > 0) {
+        await tx.auditLog.create({
+          data: {
+            actorUserId: actor.id,
+            action: "SKILL_TREE_CF_CASCADE_SYNC",
+            metadata: {
+              cfHandle,
+              verifiedCount,
+              newlyMasteredCount: newlyMasteredTitles.length,
+            },
+          },
+        })
+      }
+    },
+    { maxWait: 10_000, timeout: 30_000 },
+  )
+
+  const tree = await getAcademySkillTree(actor)
+  const message =
+    verifiedCount > 0
+      ? `Synced ${verifiedCount} Codeforces solve(s)${
+          newlyMasteredTitles.length > 0
+            ? ` and mastered ${newlyMasteredTitles.join(", ")}`
+            : ""
+        }.`
+      : "No new matching Codeforces solves found on unlocked Skill Tree topics."
+
+  return {
+    ...tree,
+    sweep: {
+      verifiedCount,
+      newlyMasteredTitles,
+      message,
+    },
+  }
+}
+
+const FAST_TRACK_MIN_CF_MAX_RATING = 1300
+
+/**
+ * Fast-Track Tier 1 Foundations for experienced members whose verified
+ * Codeforces maxRating meets the threshold (>= 1300).
+ */
+export async function fastTrackFoundationsPlacement(actor: AuthUser) {
+  await ensureDefaultSkillTreeSeeded()
+  const cfHandle = actor.cfHandle?.trim() || ""
+  if (!cfHandle) {
+    throw new HttpError(
+      400,
+      "Link your Codeforces handle before running Fast-Track Foundations Placement.",
+    )
+  }
+
+  const prisma = requirePrismaClient()
+  let verifiedMaxRating: number | null = null
+
+  try {
+    const { profilesByLowerHandle } = await fetchCodeforcesUserInfos([cfHandle])
+    const info = profilesByLowerHandle.get(cfHandle.toLowerCase())
+    if (info) {
+      verifiedMaxRating = info.maxRating ?? info.rating ?? null
+    }
+  } catch {
+    // Fallback to synced profile row if CF API is temporarily unreachable
+    if (typeof prisma.codeforcesProfile?.findMany === "function") {
+      const profiles = await prisma.codeforcesProfile.findMany({
+        where: { userId: actor.id },
+        take: 1,
+      })
+      verifiedMaxRating =
+        profiles[0]?.maxRating ?? profiles[0]?.rating ?? null
+    }
+  }
+
+  if (
+    verifiedMaxRating === null ||
+    verifiedMaxRating < FAST_TRACK_MIN_CF_MAX_RATING
+  ) {
+    throw new HttpError(
+      409,
+      `Fast-Track Foundations requires a verified Codeforces max rating >= ${FAST_TRACK_MIN_CF_MAX_RATING} (found ${verifiedMaxRating ?? "unrated"}). Use individual Skip Tests to bypass specific topics.`,
+    )
+  }
+
+  const skippedTitles: string[] = []
+  const now = new Date()
+
+  await prisma.$transaction(async (tx) => {
+    const tier1Nodes = await tx.skillNode.findMany({
+      where: { isPublished: true, tier: 1 },
+      select: { id: true, title: true },
+    })
+
+    const existing = await tx.memberSkillNodeProgress.findMany({
+      where: {
+        userId: actor.id,
+        nodeId: { in: tier1Nodes.map((n) => n.id) },
+      },
+    })
+    const statusByNodeId = new Map(existing.map((e) => [e.nodeId, e.status]))
+
+    for (const node of tier1Nodes) {
+      const st = statusByNodeId.get(node.id)
+      if (
+        st !== SkillNodeProgressStatus.COMPLETED &&
+        st !== SkillNodeProgressStatus.SKIPPED_BY_TEST
+      ) {
+        await tx.memberSkillNodeProgress.upsert({
+          where: { userId_nodeId: { userId: actor.id, nodeId: node.id } },
+          create: {
+            userId: actor.id,
+            nodeId: node.id,
+            status: SkillNodeProgressStatus.SKIPPED_BY_TEST,
+            skippedAt: now,
+          },
+          update: {
+            status: SkillNodeProgressStatus.SKIPPED_BY_TEST,
+            skippedAt: now,
+          },
+        })
+        skippedTitles.push(node.title)
+      }
+    }
+
+    if (skippedTitles.length > 0) {
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor.id,
+          action: "SKILL_PLACEMENT_FAST_TRACK",
+          metadata: {
+            cfHandle,
+            verifiedMaxRating,
+            skippedCount: skippedTitles.length,
+          },
+        },
+      })
+    }
+  })
+
+  const tree = await getAcademySkillTree(actor)
+  return {
+    ...tree,
+    placement: {
+      verifiedMaxRating,
+      skippedTitles,
+    },
+  }
 }

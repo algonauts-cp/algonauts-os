@@ -12,6 +12,8 @@ export interface SeedSkillProblem {
   externalId: string
   url: string
   difficulty: string
+  difficultyTag?: "WARMUP" | "CORE" | "STRETCH"
+  hintMarkdown?: string
   required?: boolean
 }
 
@@ -38,8 +40,20 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     category: "Foundations",
     summary:
       "Asymptotic analysis, 1D/2D prefix sums, difference arrays, and O(N) vs O(N^2) constraints.",
-    guideMarkdown:
-      "Master time limits (~10^8 ops/sec), static range sums in O(1), and subarray parity/frequency tricks before moving to two pointers or recursion.",
+    guideMarkdown: `### Key Patterns
+- **1D Prefix Sums:** Precompute \`pref[i + 1] = pref[i] + a[i]\` in \`O(N)\` so any range sum \`[l, r]\` answers in \`O(1)\`: \`pref[r + 1] - pref[l]\`.
+- **Time Budget:** Keep operations around \`<= 10^8\` per second in C++ (\`O(N log N)\` safely handles \`N <= 2 * 10^5\`).
+
+### C++ Starter Template
+\`\`\`cpp
+vector<long long> pref(n + 1, 0);
+for (int i = 0; i < n; i++) {
+    pref[i + 1] = pref[i] + a[i];
+}
+auto range_sum = [&](int l, int r) {
+    return pref[r + 1] - pref[l];
+};
+\`\`\``,
     tier: 1,
     posX: 314,
     posY: 702,
@@ -59,6 +73,9 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
         externalId: "1352A",
         url: "https://codeforces.com/problemset/problem/1352/A",
         difficulty: "800",
+        difficultyTag: "WARMUP",
+        hintMarkdown:
+          "Extract digits from right to left using `n % 10` while multiplying a power-of-10 place value by `10` at each step.",
       },
       {
         title: "Subarray Sum Equals K",
@@ -66,6 +83,9 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
         externalId: "subarray-sum-equals-k",
         url: "https://leetcode.com/problems/subarray-sum-equals-k/",
         difficulty: "Medium",
+        difficultyTag: "CORE",
+        hintMarkdown:
+          "Track running prefix sum `cur` and store frequencies in a hash map; add `freq[cur - k]` before incrementing `freq[cur]`.",
       },
       {
         title: "Static Range Sum Queries",
@@ -73,6 +93,9 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
         externalId: "1646",
         url: "https://cses.fi/problemset/task/1646",
         difficulty: "Intro",
+        difficultyTag: "WARMUP",
+        hintMarkdown:
+          "Use 64-bit integers (`long long`) because array values up to `10^9` overflow 32-bit `int`.",
       },
     ],
   },
@@ -82,8 +105,20 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
     category: "Foundations",
     summary:
       "Custom comparators, interval scheduling, exchange arguments, and greedy invariants.",
-    guideMarkdown:
-      "Learn when sorting simplifies an order-independent problem and how exchange arguments prove greedy optimality.",
+    guideMarkdown: `### Key Patterns
+- **Custom Comparators:** Sort intervals by \`end\` time for max non-overlapping scheduling, or by \`start\` time for sweep-line merging.
+- **Exchange Argument:** Prove greedy choice optimality by showing swapping two adjacent out-of-order elements never worsens the answer.
+
+### Python Starter Template
+\`\`\`python
+intervals.sort(key=lambda x: (x[1], x[0]))
+end_time = -10**18
+count = 0
+for l, r in intervals:
+    if l >= end_time:
+        count += 1
+        end_time = r
+\`\`\``,
     tier: 1,
     posX: 492,
     posY: 806,
@@ -103,6 +138,9 @@ export const DEFAULT_CP_SKILL_TREE_SEED: SeedSkillNodeDef[] = [
         externalId: "158B",
         url: "https://codeforces.com/problemset/problem/158/B",
         difficulty: "1100",
+        difficultyTag: "WARMUP",
+        hintMarkdown:
+          "Count groups of sizes `1..4`. Pair `3`s with `1`s first, pair `2`s together, then pack leftover `2` and `1` groups.",
       },
       {
         title: "Restaurant Customers",

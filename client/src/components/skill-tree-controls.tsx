@@ -6,6 +6,8 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react"
@@ -51,6 +53,11 @@ export interface SkillTreeControlsProps {
   leetcodeHandle: string | null
   cfLastSyncedAt: string | null
   onOpenJudgeSetup?: () => void
+  canFastTrackTier1?: boolean
+  syncingCascade?: boolean
+  placingFastTrack?: boolean
+  onSyncCfHistory?: () => void
+  onFastTrackTier1?: () => void
 }
 
 export function SkillTreeControls({
@@ -80,6 +87,11 @@ export function SkillTreeControls({
   leetcodeHandle,
   cfLastSyncedAt,
   onOpenJudgeSetup,
+  canFastTrackTier1 = false,
+  syncingCascade = false,
+  placingFastTrack = false,
+  onSyncCfHistory,
+  onFastTrackTier1,
 }: SkillTreeControlsProps) {
   const hasAnyJudge = Boolean(cfHandle || leetcodeHandle)
 
@@ -174,6 +186,40 @@ export function SkillTreeControls({
                 · {formatRelativeSyncTime(cfLastSyncedAt)}
               </span>
             )}
+          </Button>
+        )}
+
+        {cfHandle && onSyncCfHistory && !editMode && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={syncingCascade}
+            onClick={onSyncCfHistory}
+            title="Import prior Codeforces ACs across unlocked Skill Tree frontiers"
+            className="h-7 gap-1 px-2 text-xs"
+          >
+            <Sparkles className={`size-3 ${syncingCascade ? "animate-pulse" : ""}`} />
+            <span className="hidden md:inline">
+              {syncingCascade ? "Syncing ACs..." : "Sync CF History"}
+            </span>
+          </Button>
+        )}
+
+        {cfHandle && canFastTrackTier1 && onFastTrackTier1 && !editMode && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={placingFastTrack}
+            onClick={onFastTrackTier1}
+            title="Bypass Tier 1 Foundations if your verified Codeforces max rating >= 1300"
+            className="h-7 gap-1 border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-300 hover:bg-amber-500/20"
+          >
+            <Zap className="size-3" />
+            <span className="hidden md:inline">
+              {placingFastTrack ? "Checking..." : "Fast-Track Tier 1"}
+            </span>
           </Button>
         )}
 

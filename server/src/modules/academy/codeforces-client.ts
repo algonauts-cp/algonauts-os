@@ -403,3 +403,66 @@ export async function fetchCodeforcesAcceptedSubmissions(
 
   return { solvedCodes, latestAcceptedAtSecByCode }
 }
+
+export function normalizeAtCoderProblemCode(raw: string): string {
+  const clean = raw.trim().toLowerCase()
+  const urlMatch = clean.match(/atcoder\.jp\/contests\/[^/]+\/tasks\/([a-z0-9_]+)/i)
+  if (urlMatch) {
+    return urlMatch[1].toLowerCase()
+  }
+  return clean.replace(/[^a-z0-9_]/g, "")
+}
+
+interface KenkooooSubmissionRaw {
+  problem_id?: string
+  result?: string
+}
+
+/**
+ * Fetch accepted problem IDs from the public AtCoder Problems (kenkoooo) submissions API.
+ */
+export async function fetchAtCoderAcceptedProblems(handle: string): Promise<{
+  solvedCodes: Set<string>
+  error?: string
+}> {
+  const cleanHandle = handle.trim()
+  if (!cleanHandle) {
+    return { solvedCodes: new Set() }
+  }
+  try {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), CF_TIMEOUT_MS)
+    try {
+      const url = `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(cleanHandle)}&from_second=0`
+      const res = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "AlgonautsOS/1.0",
+        },
+        signal: controller.signal,
+      })
+      if (!res.ok) {
+        return {
+          solvedCodes: new Set(),
+          error: `AtCoder API returned HTTP ${res.status}`,
+        }
+      }
+      const rows = (await res.json()) as KenkooooSubmissionRaw[]
+      const solvedCodes = new Set<string>()
+      for (const row of rows) {
+        if (row.result === "AC" && row.problem_id) {
+          solvedCodes.add(row.problem_id.trim().toLowerCase())
+        }
+      }
+      return { solvedCodes }
+    } finally {
+      clearTimeout(timeout)
+    }
+  } catch (err) {
+    return {
+      solvedCodes: new Set(),
+      error:
+        err instanceof Error ? err.message : "AtCoder verification timed out.",
+    }
+  }
+}

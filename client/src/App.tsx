@@ -233,6 +233,7 @@ function App() {
           cfHandle: member.cfHandle,
           leetcodeHandle: member.leetcodeHandle,
           codechefHandle: member.codechefHandle,
+          atcoderHandle: member.atcoderHandle ?? null,
           githubHandle: member.githubHandle,
           linkedinUrl: member.linkedinUrl,
           roles: member.roles,

@@ -22,7 +22,7 @@ interface JudgeHandlesDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   user: AuthUser
-  onSaved: (member: MemberRecord) => void
+  onSaved: (member: MemberRecord, options?: { cascadeSync?: boolean }) => void
 }
 
 function JudgeHandlesForm({
@@ -32,16 +32,18 @@ function JudgeHandlesForm({
 }: {
   user: AuthUser
   onOpenChange: (open: boolean) => void
-  onSaved: (member: MemberRecord) => void
+  onSaved: (member: MemberRecord, options?: { cascadeSync?: boolean }) => void
 }) {
   const [cfHandle, setCfHandle] = useState(user.cfHandle ?? "")
   const [leetcodeHandle, setLeetcodeHandle] = useState(
     user.leetcodeHandle ?? "",
   )
+  const [atcoderHandle, setAtcoderHandle] = useState(user.atcoderHandle ?? "")
   const [codechefHandle, setCodechefHandle] = useState(
     user.codechefHandle ?? "",
   )
   const [githubHandle, setGithubHandle] = useState(user.githubHandle ?? "")
+  const [cascadeSync, setCascadeSync] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -50,14 +52,16 @@ function JudgeHandlesForm({
     setSaving(true)
     setError(null)
     try {
+      const cleanCf = cfHandle.trim() || null
       const updated = await updateSelfProfile({
-        cfHandle: cfHandle.trim() || null,
+        cfHandle: cleanCf,
         leetcodeHandle: leetcodeHandle.trim() || null,
+        atcoderHandle: atcoderHandle.trim() || null,
         codechefHandle: codechefHandle.trim() || null,
         githubHandle: githubHandle.trim() || null,
         linkedinUrl: user.linkedinUrl ?? null,
       })
-      onSaved(updated)
+      onSaved(updated, { cascadeSync: Boolean(cleanCf && cascadeSync) })
       onOpenChange(false)
     } catch (err) {
       setError(
@@ -94,18 +98,33 @@ function JudgeHandlesForm({
         />
       </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="judge-lc" className="text-xs">
-          LeetCode Username
-        </Label>
-        <Input
-          id="judge-lc"
-          value={leetcodeHandle}
-          onChange={(e) => setLeetcodeHandle(e.target.value)}
-          placeholder="e.g. neal_wu"
-          className="h-8 font-mono text-xs"
-        />
-      </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="judge-lc" className="text-xs">
+                LeetCode Username
+              </Label>
+              <Input
+                id="judge-lc"
+                value={leetcodeHandle}
+                onChange={(e) => setLeetcodeHandle(e.target.value)}
+                placeholder="e.g. neal_wu"
+                className="h-8 font-mono text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="judge-at" className="text-xs">
+                AtCoder Handle
+              </Label>
+              <Input
+                id="judge-at"
+                value={atcoderHandle}
+                onChange={(e) => setAtcoderHandle(e.target.value)}
+                placeholder="e.g. tourist"
+                className="h-8 font-mono text-xs"
+              />
+            </div>
+          </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -134,6 +153,18 @@ function JudgeHandlesForm({
           />
         </div>
       </div>
+
+      <label className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs">
+        <input
+          type="checkbox"
+          checked={cascadeSync}
+          onChange={(e) => setCascadeSync(e.target.checked)}
+          className="size-3.5 rounded border-border"
+        />
+        <span className="text-muted-foreground">
+          Auto-import prior Codeforces solved problems across unlocked topics
+        </span>
+      </label>
 
       <DialogFooter className="pt-1">
         <Button
@@ -175,7 +206,7 @@ export function JudgeHandlesDialog({
 
         {open && (
           <JudgeHandlesForm
-            key={`${user.id}-${user.cfHandle ?? ""}-${user.leetcodeHandle ?? ""}-${user.codechefHandle ?? ""}-${user.githubHandle ?? ""}`}
+            key={`${user.id}-${user.cfHandle ?? ""}-${user.leetcodeHandle ?? ""}-${user.atcoderHandle ?? ""}-${user.codechefHandle ?? ""}-${user.githubHandle ?? ""}`}
             user={user}
             onOpenChange={onOpenChange}
             onSaved={onSaved}
