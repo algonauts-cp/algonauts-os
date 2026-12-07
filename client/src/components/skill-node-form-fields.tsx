@@ -345,6 +345,8 @@ export function SkillNodeFormFields({
                     externalId: "",
                     url: "",
                     difficulty: "",
+                    difficultyTag: "",
+                    hintMarkdown: "",
                     required: true,
                   },
                 ],
@@ -475,8 +477,63 @@ export function SkillNodeFormFields({
                         ),
                       }))
                     }
-                    placeholder="Optional custom URL (auto-filled for CF/LC/CSES)"
+                    placeholder="Optional custom URL (auto-filled for CF/LC/CSES/AtCoder)"
                     className="h-7 text-xs sm:col-span-6"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-12">
+                  <Select
+                    value={prob.difficultyTag || "NONE"}
+                    onValueChange={(val) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        problems: prev.problems.map((p, pIdx) =>
+                          pIdx === idx
+                            ? {
+                                ...p,
+                                difficultyTag:
+                                  val === "NONE"
+                                    ? ""
+                                    : (val as "WARMUP" | "CORE" | "STRETCH"),
+                              }
+                            : p,
+                        ),
+                      }))
+                    }
+                  >
+                    <SelectTrigger className="h-7 font-mono text-[10px] sm:col-span-4">
+                      <SelectValue placeholder="Tier tag" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE" className="text-xs">
+                        No tier tag
+                      </SelectItem>
+                      <SelectItem value="WARMUP" className="text-xs">
+                        WARMUP
+                      </SelectItem>
+                      <SelectItem value="CORE" className="text-xs">
+                        CORE
+                      </SelectItem>
+                      <SelectItem value="STRETCH" className="text-xs">
+                        STRETCH
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    value={prob.hintMarkdown}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        problems: prev.problems.map((p, pIdx) =>
+                          pIdx === idx
+                            ? { ...p, hintMarkdown: e.target.value }
+                            : p,
+                        ),
+                      }))
+                    }
+                    placeholder="Optional collapsed mentor hint (supports markdown)"
+                    className="h-7 text-xs sm:col-span-8"
                   />
                 </div>
               </div>

@@ -94,6 +94,7 @@ export const updateMemberSchema = z.object({
   cfHandle: optionalHandleSchema,
   leetcodeHandle: optionalHandleSchema,
   codechefHandle: optionalHandleSchema,
+  atcoderHandle: optionalHandleSchema,
   githubHandle: optionalHandleSchema,
   linkedinUrl: optionalLinkedinSchema,
 })
@@ -102,6 +103,7 @@ export const updateSelfProfileSchema = z.object({
   cfHandle: optionalHandleSchema,
   leetcodeHandle: optionalHandleSchema,
   codechefHandle: optionalHandleSchema,
+  atcoderHandle: optionalHandleSchema,
   githubHandle: optionalHandleSchema,
   linkedinUrl: optionalLinkedinSchema,
 })
@@ -128,6 +130,7 @@ export interface MemberRecord {
   cfHandle: string | null
   leetcodeHandle: string | null
   codechefHandle: string | null
+  atcoderHandle: string | null
   githubHandle: string | null
   linkedinUrl: string | null
   lastLoginAt: string | null
@@ -211,6 +214,7 @@ export function serializeMember(user: UserWithRoles): MemberRecord {
     cfHandle: user.cfHandle,
     leetcodeHandle: user.leetcodeHandle,
     codechefHandle: user.codechefHandle,
+    atcoderHandle: user.atcoderHandle,
     githubHandle: user.githubHandle,
     linkedinUrl: user.linkedinUrl,
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
@@ -430,6 +434,9 @@ export async function updateSelfProfile(params: {
         ...(params.input.codechefHandle !== undefined
           ? { codechefHandle: normalizeHandle(params.input.codechefHandle) }
           : {}),
+        ...(params.input.atcoderHandle !== undefined
+          ? { atcoderHandle: normalizeHandle(params.input.atcoderHandle) }
+          : {}),
         ...(params.input.githubHandle !== undefined
           ? { githubHandle: normalizeHandle(params.input.githubHandle) }
           : {}),
@@ -579,6 +586,9 @@ export async function updateMember(params: {
           : {}),
         ...(params.input.codechefHandle !== undefined
           ? { codechefHandle: normalizeHandle(params.input.codechefHandle) }
+          : {}),
+        ...(params.input.atcoderHandle !== undefined
+          ? { atcoderHandle: normalizeHandle(params.input.atcoderHandle) }
           : {}),
         ...(params.input.githubHandle !== undefined
           ? { githubHandle: normalizeHandle(params.input.githubHandle) }

@@ -89,6 +89,7 @@ export function MembersView({
   const [refreshTick, setRefreshTick] = useState(0)
 
   const [data, setData] = useState<DirectoryResponse | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [availableRoles, setAvailableRoles] = useState<RoleRecord[]>([])
   const [slackWorkspaces, setSlackWorkspaces] = useState<SlackWorkspaceRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -130,6 +131,7 @@ export function MembersView({
           graduationYear,
           baseRole,
           status: canManageMembers ? status : "active",
+          limit: 120,
         },
         controller.signal,
       ),
@@ -566,6 +568,51 @@ export function MembersView({
                 })}
               </TableBody>
             </Table>
+          )}
+
+          {data?.nextCursor && (
+            <div className="flex justify-center border-t border-border/60 p-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingMore}
+                onClick={() => {
+                  const cursor = data.nextCursor
+                  if (!cursor || loadingMore) return
+                  setLoadingMore(true)
+                  void listMembers({
+                    search: debouncedSearch,
+                    graduationYear,
+                    baseRole,
+                    status: canManageMembers ? status : "active",
+                    limit: 120,
+                    cursor,
+                  })
+                    .then((nextPage) => {
+                      setData((prev) =>
+                        prev
+                          ? {
+                              ...nextPage,
+                              members: [...prev.members, ...nextPage.members],
+                            }
+                          : nextPage,
+                      )
+                    })
+                    .catch((err) => {
+                      setError(
+                        err instanceof ApiError
+                          ? err.message
+                          : "Failed to load more members.",
+                      )
+                    })
+                    .finally(() => setLoadingMore(false))
+                }}
+                className="h-7 text-xs"
+              >
+                {loadingMore ? "Loading..." : "Load more members"}
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>

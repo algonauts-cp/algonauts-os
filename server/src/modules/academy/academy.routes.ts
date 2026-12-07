@@ -56,11 +56,13 @@ import {
   createSkillNodeSchema,
   deleteSkillEdge,
   deleteSkillNode,
+  fastTrackFoundationsPlacement,
   getAcademySkillTree,
   resetSkillTreeSchema,
   resetSkillTreeToDefaults,
   saveSkillTreeLayout,
   saveSkillTreeLayoutSchema,
+  syncSkillTreeFromCfHistory,
   toggleProblemSchema,
   toggleSkillProblemCompletion,
   unlockSkillNode,
@@ -406,6 +408,30 @@ academyRouter.post(
           nodeId: getParam(req, "nodeId"),
         }),
       )
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/sync-cf-history",
+  academyCfTriggerLimiter,
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(await syncSkillTreeFromCfHistory(req.authUser!))
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+academyRouter.post(
+  "/skill-tree/placement",
+  academyCfTriggerLimiter,
+  async (req: Request, res: Response, next) => {
+    try {
+      res.json(await fastTrackFoundationsPlacement(req.authUser!))
     } catch (error) {
       handleRouteError(error, res, next)
     }

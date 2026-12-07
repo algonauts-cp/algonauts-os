@@ -128,6 +128,8 @@ const testState = vi.hoisted(() => ({
   cfSolvedCodes: new Set<string>(),
   cfLatestAcceptedAtSecByCode: new Map<string, number>(),
   lcSolvedSlugs: new Set<string>(),
+  atSolvedCodes: new Set<string>(),
+  cfPlacementMaxRating: 1620 as number | null,
   academyContests: [] as Array<Record<string, unknown>>,
   codeforcesProfiles: [] as Array<Record<string, unknown>>,
   eventAssets: [] as Array<Record<string, unknown>>,
@@ -267,8 +269,8 @@ vi.mock("../modules/academy/codeforces-client.js", async (importOriginal) => {
           handle.toLowerCase(),
           {
             handle,
-            rating: 1550,
-            maxRating: 1620,
+            rating: testState.cfPlacementMaxRating ?? 1550,
+            maxRating: testState.cfPlacementMaxRating,
             rankTitle: "specialist",
             maxRankTitle: "expert",
             lastOnlineAt: new Date(),
@@ -276,6 +278,9 @@ vi.mock("../modules/academy/codeforces-client.js", async (importOriginal) => {
         ]),
       ),
       errorsByLowerHandle: new Map<string, string>(),
+    })),
+    fetchAtCoderAcceptedProblems: vi.fn(async () => ({
+      solvedCodes: new Set(testState.atSolvedCodes),
     })),
     fetchCodeforcesHandleActivity: vi.fn(async (handle: string) => ({
       handle,
@@ -2288,6 +2293,7 @@ function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
     cfHandle: overrides.cfHandle ?? null,
     leetcodeHandle: overrides.leetcodeHandle ?? null,
     codechefHandle: overrides.codechefHandle ?? null,
+    atcoderHandle: overrides.atcoderHandle ?? null,
     githubHandle: overrides.githubHandle ?? null,
     linkedinUrl: overrides.linkedinUrl ?? null,
     lastLoginAt: null,
@@ -2343,6 +2349,8 @@ describe("Workspace RBAC & Hardening", () => {
     testState.cfSolvedCodes = new Set()
     testState.cfLatestAcceptedAtSecByCode = new Map()
     testState.lcSolvedSlugs = new Set()
+    testState.atSolvedCodes = new Set()
+    testState.cfPlacementMaxRating = 1620
     testState.academyContests = []
     testState.codeforcesProfiles = []
     testState.eventAssets = []
@@ -5906,5 +5914,137 @@ describe("Workspace RBAC & Hardening", () => {
     expect(auditPage.status).toBe(200)
     expect((auditPage.data?.["logs"] as Array<unknown>)?.length).toBe(1)
     expect(auditPage.data?.["nextCursor"]).toBe("audit-1")
+  })
+
+  it("supports Phase 2 cascading CF DAG sweep, >=1300 fast-track placement, and AtCoder auto-verification", async () => {
+    const learner = makeUser({
+      id: "u-phase2-learner",
+      name: "Phase 2 Learner",
+      email: "phase2@adypu.edu.in",
+      cfHandle: "phase2_cf",
+      atcoderHandle: "phase2_at",
+    })
+    testState.sessions.set("tok-phase2", learner)
+
+    const now = new Date()
+    testState.skillNodes = [
+      {
+        id: "p2-t1",
+        slug: "p2-t1",
+        title: "Tier 1 Entry",
+        category: "Foundations",
+        summary: "Entry",
+        guideMarkdown: "Guide",
+        tier: 1,
+        posX: 100,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "p2-t2",
+        slug: "p2-t2",
+        title: "Tier 2 Unlocked",
+        category: "Core Techniques",
+        summary: "Second",
+        guideMarkdown: "Guide 2",
+        tier: 2,
+        posX: 300,
+        posY: 100,
+        minRequiredCount: 1,
+        resources: [],
+        isPublished: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]
+    testState.skillEdges = [
+      { id: "p2-e1", fromNodeId: "p2-t1", toNodeId: "p2-t2" },
+    ]
+    testState.skillNodeProblems = [
+      {
+        id: "p2-prob-1",
+        nodeId: "p2-t1",
+        title: "CF Tier 1",
+        platform: SkillProblemPlatform.CODEFORCES,
+        externalId: "1352A",
+        url: "https://codeforces.com/problemset/problem/1352/A",
+        difficulty: "800",
+        required: true,
+        sortOrder: 0,
+      },
+      {
+        id: "p2-prob-2",
+        nodeId: "p2-t2",
+        title: "CF Tier 2",
+        platform: SkillProblemPlatform.CODEFORCES,
+        externalId: "1399A",
+        url: "https://codeforces.com/problemset/problem/1399/A",
+        difficulty: "800",
+        required: true,
+        sortOrder: 0,
+      },
+      {
+        id: "p2-prob-3",
+        nodeId: "p2-t2",
+        title: "AtCoder Task",
+        platform: SkillProblemPlatform.ATCODER,
+        externalId: "abc350_c",
+        url: "https://atcoder.jp/contests/abc350/tasks/abc350_c",
+        difficulty: "Easy",
+        required: false,
+        sortOrder: 1,
+      },
+    ]
+
+    // 1. Cascading CF sweep unlocks and completes Tier 1 + Tier 2 in one pass
+    testState.cfSolvedCodes = new Set(["1352A", "1399A"])
+    const sweepRes = await apiRequest("/api/academy/skill-tree/sync-cf-history", {
+      method: "POST",
+      token: "tok-phase2",
+    })
+    expect(sweepRes.status).toBe(200)
+    expect((sweepRes.data?.["sweep"] as { verifiedCount: number })?.verifiedCount).toBe(2)
+
+    // 2. Manual toggle of ATCODER problem is rejected (400), while verify succeeds
+    const manualAtToggle = await apiRequest(
+      "/api/academy/skill-tree/problems/p2-prob-3/toggle",
+      { method: "POST", token: "tok-phase2", body: { completed: true } },
+    )
+    expect(manualAtToggle.status).toBe(400)
+
+    testState.atSolvedCodes = new Set(["abc350_c"])
+    const verifyAtRes = await apiRequest(
+      "/api/academy/skill-tree/nodes/p2-t2/verify",
+      { method: "POST", token: "tok-phase2" },
+    )
+    expect(verifyAtRes.status).toBe(200)
+    expect(
+      (verifyAtRes.data?.["verification"] as { verifiedCount: number })
+        ?.verifiedCount,
+    ).toBe(1)
+
+    // 3. Placement rejects < 1300 rating (409) and grants SKIPPED_BY_TEST when >= 1300
+    testState.skillNodeProgresses = []
+    testState.cfPlacementMaxRating = 1150
+    const lowPlacement = await apiRequest("/api/academy/skill-tree/placement", {
+      method: "POST",
+      token: "tok-phase2",
+    })
+    expect(lowPlacement.status).toBe(409)
+
+    testState.cfPlacementMaxRating = 1480
+    const okPlacement = await apiRequest("/api/academy/skill-tree/placement", {
+      method: "POST",
+      token: "tok-phase2",
+    })
+    expect(okPlacement.status).toBe(200)
+    expect(
+      (okPlacement.data?.["placement"] as { skippedTitles: string[] })
+        ?.skippedTitles,
+    ).toContain("Tier 1 Entry")
   })
 })

@@ -28,6 +28,7 @@ import {
   type CreateSkillNodeInput,
   deleteSkillEdge,
   deleteSkillNode,
+  fastTrackFoundationsPlacement,
   getAcademySkillTree,
   resetSkillTreeToDefaults,
   saveSkillTreeLayout,
@@ -35,6 +36,7 @@ import {
   type SkillTreeEdgeRecord,
   type SkillTreeNodeRecord,
   type SkillTreeProblemRecord,
+  syncSkillTreeFromCfHistory,
   toggleSkillProblemCompletion,
   unlockSkillNode,
   updateSkillNode,
@@ -225,6 +227,8 @@ export function AcademySkillTreeView({
   const [togglingProblemId, setTogglingProblemId] = useState<string | null>(
     null,
   )
+  const [syncingCascade, setSyncingCascade] = useState(false)
+  const [placingFastTrack, setPlacingFastTrack] = useState(false)
 
   const [banner, setBanner] = useState<{
     type: "success" | "warning" | "error"
@@ -904,6 +908,64 @@ export function AcademySkillTreeView({
   }
 
   const hasPersonalCustomization = Object.keys(personalLayout).length > 0
+  const canFastTrackTier1 = tree.nodes.some(
+    (n) =>
+      n.tier === 1 &&
+      n.isPublished &&
+      n.status !== "COMPLETED" &&
+      n.status !== "SKIPPED_BY_TEST",
+  )
+
+  const handleSyncCfHistory = async () => {
+    setSyncingCascade(true)
+    setBanner(null)
+    try {
+      const next = await syncSkillTreeFromCfHistory()
+      applyTreeUpdate(next)
+      setBanner({
+        type: next.sweep && next.sweep.verifiedCount > 0 ? "success" : "warning",
+        message:
+          next.sweep?.message ?? "Completed Codeforces history cascade check.",
+      })
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Could not sync prior Codeforces solves.",
+      })
+    } finally {
+      setSyncingCascade(false)
+    }
+  }
+
+  const handleFastTrackTier1 = async () => {
+    setPlacingFastTrack(true)
+    setBanner(null)
+    try {
+      const next = await fastTrackFoundationsPlacement()
+      applyTreeUpdate(next)
+      const count = next.placement?.skippedTitles.length ?? 0
+      setBanner({
+        type: "success",
+        message:
+          count > 0
+            ? `Fast-Tracked ${count} Tier 1 topic(s) using verified CF maxRating ${next.placement?.verifiedMaxRating}.`
+            : "Tier 1 Foundations are already mastered.",
+      })
+    } catch (err) {
+      setBanner({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Could not complete Fast-Track placement.",
+      })
+    } finally {
+      setPlacingFastTrack(false)
+    }
+  }
 
   return (
     <div
@@ -970,6 +1032,11 @@ export function AcademySkillTreeView({
         leetcodeHandle={tree.viewerHandles.leetcodeHandle}
         cfLastSyncedAt={tree.judgeSync?.cfLastSyncedAt ?? null}
         onOpenJudgeSetup={onOpenJudgeSetup}
+        canFastTrackTier1={canFastTrackTier1}
+        syncingCascade={syncingCascade}
+        placingFastTrack={placingFastTrack}
+        onSyncCfHistory={() => void handleSyncCfHistory()}
+        onFastTrackTier1={() => void handleFastTrackTier1()}
       />
 
       {tree.canEditCurriculum && editMode && (

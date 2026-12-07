@@ -18,6 +18,8 @@ export interface SkillNodeDraftProblem {
   externalId: string
   url: string
   difficulty: string
+  difficultyTag: "WARMUP" | "CORE" | "STRETCH" | ""
+  hintMarkdown: string
   required: boolean
 }
 
@@ -50,6 +52,7 @@ export const SKILL_PLATFORMS: SkillProblemPlatform[] = [
   "CODEFORCES",
   "LEETCODE",
   "CSES",
+  "ATCODER",
   "OTHER",
 ]
 
@@ -78,6 +81,8 @@ export function createEmptySkillNodeDraft(): SkillNodeDraft {
         externalId: "",
         url: "",
         difficulty: "",
+        difficultyTag: "",
+        hintMarkdown: "",
         required: true,
       },
     ],
@@ -104,6 +109,13 @@ export function draftFromSkillNode(node: SkillTreeNodeRecord): SkillNodeDraft {
       externalId: p.externalId,
       url: p.url,
       difficulty: p.difficulty ?? "",
+      difficultyTag:
+        p.difficultyTag === "WARMUP" ||
+        p.difficultyTag === "CORE" ||
+        p.difficultyTag === "STRETCH"
+          ? p.difficultyTag
+          : "",
+      hintMarkdown: p.hintMarkdown ?? "",
       required: p.required,
     })),
   }
@@ -121,6 +133,8 @@ export function serializeDraftProblems(
       externalId: p.externalId.trim(),
       url: p.url.trim() || null,
       difficulty: p.difficulty.trim() || null,
+      difficultyTag: p.difficultyTag || null,
+      hintMarkdown: p.hintMarkdown.trim() || null,
       required: p.required,
     }))
 }
@@ -192,6 +206,7 @@ export function applyAiFieldsToSkillNodeDraft(
       const platform: SkillProblemPlatform =
         rawPlatform === "LEETCODE" ||
         rawPlatform === "CSES" ||
+        rawPlatform === "ATCODER" ||
         rawPlatform === "OTHER"
           ? rawPlatform
           : "CODEFORCES"
@@ -202,6 +217,8 @@ export function applyAiFieldsToSkillNodeDraft(
         externalId,
         url: String(item["url"] ?? "").trim(),
         difficulty: String(item["difficulty"] ?? "").trim(),
+        difficultyTag: "",
+        hintMarkdown: "",
         required: item["required"] !== false,
       })
     }

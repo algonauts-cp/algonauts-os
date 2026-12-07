@@ -23,6 +23,11 @@ import {
 } from "../lib/google-oauth.js"
 import { PostgresRateLimitStore } from "../lib/rate-limit-store.js"
 import { startSkipTest, submitSkipTest } from "../modules/academy/skill-skip.service.js"
+import {
+  fastTrackFoundationsPlacement,
+  getAcademySkillTree,
+  syncSkillTreeFromCfHistory,
+} from "../modules/academy/skill-tree.service.js"
 import type { AuthUser } from "../modules/auth/auth.service.js"
 import {
   approveReimbursementClaim,
@@ -72,6 +77,7 @@ function makeActor(params: {
     cfHandle: params.cfHandle ?? "tourist",
     leetcodeHandle: null,
     codechefHandle: null,
+    atcoderHandle: null,
     githubHandle: null,
     linkedinUrl: null,
     lastLoginAt: null,
@@ -644,6 +650,70 @@ describe.skipIf(!TEST_DB_URL)(
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }
+    })
+
+    it("cascades prior Codeforces solves across unlocked DAG tiers in Postgres and computes peerStats", async () => {
+      const prisma = requirePrismaClient()
+      const user = await prisma.user.create({
+        data: {
+          name: "Cascade Learner",
+          email: "cascade-pg@adypu.edu.in",
+          cfHandle: "tourist",
+        },
+      })
+      const t1 = await prisma.skillNode.create({
+        data: {
+          slug: "pg-cascade-t1",
+          title: "PG Tier 1",
+          tier: 1,
+          posX: 100,
+          posY: 100,
+          minRequiredCount: 1,
+          isPublished: true,
+        },
+      })
+      const t2 = await prisma.skillNode.create({
+        data: {
+          slug: "pg-cascade-t2",
+          title: "PG Tier 2",
+          tier: 2,
+          posX: 250,
+          posY: 100,
+          minRequiredCount: 1,
+          isPublished: true,
+        },
+      })
+      await prisma.skillEdge.create({
+        data: { fromNodeId: t1.id, toNodeId: t2.id },
+      })
+      await prisma.skillNodeProblem.create({
+        data: {
+          nodeId: t1.id,
+          title: "Watermelon",
+          platform: "CODEFORCES",
+          externalId: "4A",
+          url: "https://codeforces.com/problemset/problem/4/A",
+          required: true,
+        },
+      })
+
+      const actor = makeActor({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        cfHandle: "tourist",
+      })
+      const swept = await syncSkillTreeFromCfHistory(actor)
+      expect(swept.sweep?.verifiedCount).toBe(1)
+      expect(swept.sweep?.newlyMasteredTitles).toContain("PG Tier 1")
+
+      const refreshed = await getAcademySkillTree(actor)
+      const tier1Node = refreshed.nodes.find((n) => n.id === t1.id)
+      const tier2Node = refreshed.nodes.find((n) => n.id === t2.id)
+      expect(tier1Node?.status).toBe("COMPLETED")
+      expect(tier1Node?.peerStats?.masteredCount).toBeGreaterThanOrEqual(1)
+      expect(tier2Node?.status).toBe("UNLOCKED")
+      void fastTrackFoundationsPlacement
     })
   },
 )

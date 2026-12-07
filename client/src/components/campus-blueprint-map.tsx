@@ -5,23 +5,13 @@ import { Button } from "@/components/ui/button"
 import type {
   EventRoomRecord,
   EventRosterMemberRecord,
-  RoomZoneKind,
 } from "@/lib/api"
+import type {
+  CampusFloorName,
+  CampusSlotTemplate,
+} from "@/lib/campus-blueprint"
 
-export type CampusFloorName = "Third Floor" | "Fourth Floor" | "Fifth Floor"
-
-export interface CampusSlotTemplate {
-  roomCode: string
-  name: string
-  subtitle: string
-  building: string
-  floorLabel: CampusFloorName
-  zoneKind: RoomZoneKind
-  defaultCapacity: number
-  gridRow: number
-  gridCol: number
-  facilities: string[]
-}
+export type { CampusFloorName, CampusSlotTemplate }
 
 interface BlueprintGeometrySlot {
   key: string

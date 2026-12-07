@@ -69,6 +69,8 @@ export function AuditLogsView() {
   const [search, setSearch] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [logs, setLogs] = useState<AuditLogRecord[]>([])
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -88,6 +90,7 @@ export function AuditLogsView() {
         limit: 80,
       })
       setLogs(res.logs)
+      setNextCursor(res.nextCursor ?? null)
       setError(null)
     } catch (err) {
       setError(
@@ -108,6 +111,7 @@ export function AuditLogsView() {
       .then((res) => {
         if (!controller.signal.aborted) {
           setLogs(res.logs)
+          setNextCursor(res.nextCursor ?? null)
           setError(null)
           setLoading(false)
         }
@@ -329,6 +333,42 @@ export function AuditLogsView() {
                 ))}
               </TableBody>
             </Table>
+          )}
+
+          {nextCursor && (
+            <div className="flex justify-center border-t border-border/60 p-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingMore}
+                onClick={() => {
+                  if (!nextCursor || loadingMore) return
+                  setLoadingMore(true)
+                  void listAuditLogs({
+                    category,
+                    search: debouncedSearch,
+                    limit: 80,
+                    cursor: nextCursor,
+                  })
+                    .then((res) => {
+                      setLogs((prev) => [...prev, ...res.logs])
+                      setNextCursor(res.nextCursor ?? null)
+                    })
+                    .catch((err) => {
+                      setError(
+                        err instanceof ApiError
+                          ? err.message
+                          : "Failed to load more audit logs.",
+                      )
+                    })
+                    .finally(() => setLoadingMore(false))
+                }}
+                className="h-7 text-xs"
+              >
+                {loadingMore ? "Loading..." : "Load older entries"}
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>

@@ -5,10 +5,12 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  Lightbulb,
   Link2,
   Lock,
   RefreshCw,
   Unlock,
+  Users,
   Zap,
 } from "lucide-react"
 import { formatRelativeSyncTime } from "@/lib/skill-tree-routing"
@@ -22,6 +24,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { MarkdownContent } from "@/components/ui/markdown-content"
 import type { SkillTreeNodeRecord, SkillTreeProblemRecord } from "@/lib/api"
 import { sanitizeHttpUrl } from "@/lib/safe-format"
 
@@ -66,6 +69,9 @@ export function SkillTopicStudyView({
     Record<string, string>
   >({})
   const [expandedProofProblemId, setExpandedProofProblemId] = useState<
+    string | null
+  >(null)
+  const [expandedHintProblemId, setExpandedHintProblemId] = useState<
     string | null
   >(null)
 
@@ -152,6 +158,18 @@ export function SkillTopicStudyView({
               <Badge variant="outline" className="font-mono text-[10px]">
                 Tier {node.tier} · {node.category}
               </Badge>
+              {node.peerStats && (
+                <Badge
+                  variant="outline"
+                  className="gap-1 font-mono text-[10px] text-muted-foreground"
+                >
+                  <Users className="size-3" />
+                  <span>
+                    {node.peerStats.masteredCount} mastered ·{" "}
+                    {node.peerStats.activeCount} active
+                  </span>
+                </Badge>
+              )}
             </div>
             <span className="font-mono text-xs text-muted-foreground">
               {node.solvedCount}/
@@ -259,19 +277,7 @@ export function SkillTopicStudyView({
                 <span>Concept Guide &amp; References</span>
               </div>
               {node.guideMarkdown && (
-                <div className="space-y-2">
-                  {node.guideMarkdown
-                    .split(/\n\n+/)
-                    .filter((para) => para.trim().length > 0)
-                    .map((para, idx) => (
-                      <p
-                        key={idx}
-                        className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground"
-                      >
-                        {para.trim()}
-                      </p>
-                    ))}
-                </div>
+                <MarkdownContent content={node.guideMarkdown} />
               )}
               {node.resources.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1">
@@ -311,8 +317,8 @@ export function SkillTopicStudyView({
                   {node.requiredTarget || node.problems.length} target)
                 </h3>
                 <p className="font-mono text-[10px] text-muted-foreground">
-                  CF verifies automatically · LC checks recent 25 ACs · CSES
-                  uses honor check · {formatRelativeSyncTime(cfLastSyncedAt)}
+                  CF &amp; AtCoder verify automatically · LC checks recent 25 ACs ·
+                  CSES uses honor check · {formatRelativeSyncTime(cfLastSyncedAt)}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -361,8 +367,10 @@ export function SkillTopicStudyView({
 
             <div className="space-y-2">
               {node.problems.map((problem) => {
-                const isCf = problem.platform === "CODEFORCES"
-                const canToggle = !isLocked && !isCf
+                const isAutoVerifyOnly =
+                  problem.platform === "CODEFORCES" ||
+                  problem.platform === "ATCODER"
+                const canToggle = !isLocked && !isAutoVerifyOnly
                 const busy = togglingProblemId === problem.id
 
                 return (
@@ -376,12 +384,12 @@ export function SkillTopicStudyView({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-2.5">
-                        {isCf ? (
+                        {isAutoVerifyOnly ? (
                           <span
                             title={
                               problem.solved
-                                ? "Auto-verified via Codeforces API"
-                                : "Solve on Codeforces, then click Verify CF & LC ACs"
+                                ? `Auto-verified via ${problem.platform} API`
+                                : `Solve on ${problem.platform}, then click Verify CF & LC ACs`
                             }
                             className={`mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border font-mono text-[10px] ${
                               problem.solved
@@ -391,6 +399,8 @@ export function SkillTopicStudyView({
                           >
                             {problem.solved ? (
                               <Check className="size-3" />
+                            ) : problem.platform === "ATCODER" ? (
+                              "AT"
                             ) : (
                               "CF"
                             )}
@@ -436,6 +446,20 @@ export function SkillTopicStudyView({
                                 {problem.difficulty}
                               </span>
                             )}
+                            {problem.difficultyTag && (
+                              <Badge
+                                variant={
+                                  problem.difficultyTag === "STRETCH"
+                                    ? "amber"
+                                    : problem.difficultyTag === "CORE"
+                                      ? "indigo"
+                                      : "emerald"
+                                }
+                                className="font-mono text-[9px] uppercase"
+                              >
+                                {problem.difficultyTag}
+                              </Badge>
+                            )}
                           </div>
                           {(() => {
                             const safeProblemUrl = sanitizeHttpUrl(problem.url)
@@ -458,22 +482,52 @@ export function SkillTopicStudyView({
                         </div>
                       </div>
 
-                      {!isCf && !isLocked && (
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          title="Attach submission proof link"
-                          onClick={() =>
-                            setExpandedProofProblemId((prev) =>
-                              prev === problem.id ? null : problem.id,
-                            )
-                          }
-                        >
-                          <Link2 className="size-3.5" />
-                        </Button>
-                      )}
+                      <div className="flex items-center gap-1">
+                        {problem.hintMarkdown && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            title="Toggle mentor hint"
+                            onClick={() =>
+                              setExpandedHintProblemId((prev) =>
+                                prev === problem.id ? null : problem.id,
+                              )
+                            }
+                            className="h-7 gap-1 px-2 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                          >
+                            <Lightbulb className="size-3 text-amber-400" />
+                            <span>
+                              {expandedHintProblemId === problem.id
+                                ? "Hide Hint"
+                                : "Hint"}
+                            </span>
+                          </Button>
+                        )}
+                        {!isAutoVerifyOnly && !isLocked && (
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            title="Attach submission proof link"
+                            onClick={() =>
+                              setExpandedProofProblemId((prev) =>
+                                prev === problem.id ? null : problem.id,
+                              )
+                            }
+                          >
+                            <Link2 className="size-3.5" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
+
+                    {problem.hintMarkdown &&
+                      expandedHintProblemId === problem.id && (
+                        <div className="rounded-md border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2">
+                          <MarkdownContent content={problem.hintMarkdown} />
+                        </div>
+                      )}
 
                     {expandedProofProblemId === problem.id && (
                       <div className="flex items-center gap-2 pt-1">

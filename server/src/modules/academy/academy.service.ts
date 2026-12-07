@@ -790,8 +790,15 @@ export async function runCodeforcesCronSync(actor?: AuthUser | null) {
     actor: actor ?? null,
     input: { limit: 12 },
   })
+  const prisma = requirePrismaClient()
+  const now = new Date()
+  await Promise.allSettled([
+    prisma.session.deleteMany({ where: { expiresAt: { lt: now } } }),
+    prisma.oAuthConsumedNonce.deleteMany({ where: { expiresAt: { lt: now } } }),
+    prisma.rateLimitBucket.deleteMany({ where: { resetTime: { lt: now } } }),
+  ])
   return {
-    checkedAt: new Date().toISOString(),
+    checkedAt: now.toISOString(),
     ratings,
     activity,
   }
