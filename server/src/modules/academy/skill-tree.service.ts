@@ -258,6 +258,9 @@ export async function getAcademySkillTree(actor: AuthUser) {
     typeof prisma.skillSkipChallengeProblem?.findMany === "function" &&
     typeof prisma.skillSkipAttempt?.findMany === "function"
 
+  const hasCfProfileModel =
+    typeof prisma.codeforcesProfile?.findMany === "function"
+
   const [
     nodesRaw,
     edgesRaw,
@@ -266,6 +269,7 @@ export async function getAcademySkillTree(actor: AuthUser) {
     skipQuestionRows,
     skipChallengeRows,
     skipAttemptRows,
+    cfProfileRows,
   ] = await Promise.all([
     prisma.skillNode.findMany({
       where: editor ? undefined : { isPublished: true },
@@ -309,6 +313,17 @@ export async function getAcademySkillTree(actor: AuthUser) {
             expiresAt: Date
             cooldownUntil: Date | null
             durationMinutes: number
+          }>,
+        ),
+    hasCfProfileModel
+      ? prisma.codeforcesProfile.findMany({
+          where: { userId: actor.id },
+          take: 1,
+        })
+      : Promise.resolve(
+          [] as Array<{
+            activitySyncedAt?: Date | null
+            ratingsSyncedAt?: Date | null
           }>,
         ),
   ])
@@ -550,6 +565,16 @@ export async function getAcademySkillTree(actor: AuthUser) {
     }
   })
 
+  const cfProfile = cfProfileRows[0] ?? null
+  const cfSyncCandidates = [
+    cfProfile?.activitySyncedAt ?? null,
+    cfProfile?.ratingsSyncedAt ?? null,
+  ].filter((d): d is Date => d instanceof Date)
+  const cfLastSyncedAt =
+    cfSyncCandidates.length > 0
+      ? new Date(Math.max(...cfSyncCandidates.map((d) => d.getTime())))
+      : null
+
   return {
     summary: {
       totalNodes: nodes.length,
@@ -569,6 +594,11 @@ export async function getAcademySkillTree(actor: AuthUser) {
     viewerHandles: {
       cfHandle: actor.cfHandle,
       leetcodeHandle: actor.leetcodeHandle,
+      codechefHandle: actor.codechefHandle,
+      githubHandle: actor.githubHandle,
+    },
+    judgeSync: {
+      cfLastSyncedAt: cfLastSyncedAt ? cfLastSyncedAt.toISOString() : null,
     },
     nodes,
     edges: edges.map((e) => ({

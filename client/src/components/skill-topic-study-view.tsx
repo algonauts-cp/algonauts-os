@@ -11,6 +11,7 @@ import {
   Unlock,
   Zap,
 } from "lucide-react"
+import { formatRelativeSyncTime } from "@/lib/skill-tree-routing"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -30,6 +31,9 @@ interface SkillTopicStudyViewProps {
   verifyingNodeId: string | null
   togglingProblemId: string | null
   unlockingNodeId: string | null
+  hasLinkedJudge?: boolean
+  cfLastSyncedAt?: string | null
+  onOpenJudgeSetup?: () => void
   onBackToMap: () => void
   onSelectTopic: (nodeId: string) => void
   onUnlockNode: (nodeId: string) => Promise<void>
@@ -48,6 +52,9 @@ export function SkillTopicStudyView({
   verifyingNodeId,
   togglingProblemId,
   unlockingNodeId,
+  hasLinkedJudge = true,
+  cfLastSyncedAt = null,
+  onOpenJudgeSetup,
   onBackToMap,
   onSelectTopic,
   onUnlockNode,
@@ -305,27 +312,41 @@ export function SkillTopicStudyView({
                 </h3>
                 <p className="font-mono text-[10px] text-muted-foreground">
                   CF verifies automatically · LC checks recent 25 ACs · CSES
-                  uses honor check
+                  uses honor check · {formatRelativeSyncTime(cfLastSyncedAt)}
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isLocked || verifyingNodeId === node.id}
-                onClick={() => void onVerifyNode(node.id)}
-                className="h-8 gap-1.5 px-3 text-xs"
-              >
-                <RefreshCw
-                  className={`size-3.5 ${
-                    verifyingNodeId === node.id ? "animate-spin" : ""
-                  }`}
-                />
-                <span>
-                  {verifyingNodeId === node.id
-                    ? "Verifying..."
-                    : "Verify CF & LC ACs"}
-                </span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!hasLinkedJudge && onOpenJudgeSetup && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onOpenJudgeSetup}
+                    className="h-8 gap-1.5 px-3 text-xs"
+                  >
+                    <Link2 className="size-3.5" />
+                    <span>Link Judge Handle</span>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isLocked || verifyingNodeId === node.id}
+                  onClick={() => void onVerifyNode(node.id)}
+                  className="h-8 gap-1.5 px-3 text-xs"
+                >
+                  <RefreshCw
+                    className={`size-3.5 ${
+                      verifyingNodeId === node.id ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>
+                    {verifyingNodeId === node.id
+                      ? "Verifying..."
+                      : "Verify CF & LC ACs"}
+                  </span>
+                </Button>
+              </div>
             </div>
 
             {isMastered && (

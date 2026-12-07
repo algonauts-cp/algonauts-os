@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { Suspense, lazy, useCallback, useEffect, useState } from "react"
 import {
   AlertCircle,
   Award,
@@ -24,7 +24,11 @@ import {
   ContestEditorDialog,
   ContestParticipationDialog,
 } from "@/components/academy-dialogs"
-import { AcademySkillTreeView } from "@/components/academy-skill-tree"
+const AcademySkillTreeView = lazy(() =>
+  import("@/components/academy-skill-tree").then((m) => ({
+    default: m.AcademySkillTreeView,
+  })),
+)
 import { IssueCertificatesDialog } from "@/components/issue-certificates-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -596,7 +600,17 @@ export function AcademyView({
         </>
       )}
 
-      {activeSubTab === "skill-tree" && <AcademySkillTreeView />}
+      {activeSubTab === "skill-tree" && (
+        <Suspense
+          fallback={
+            <div className="flex min-h-[280px] items-center justify-center rounded-xl border border-border/60 bg-card/40 font-mono text-xs text-muted-foreground">
+              Loading Skill Tree...
+            </div>
+          }
+        >
+          <AcademySkillTreeView />
+        </Suspense>
+      )}
 
       {activeSubTab === "leaderboard" && (
         <div className="space-y-4">

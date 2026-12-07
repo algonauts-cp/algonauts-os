@@ -2204,6 +2204,27 @@ vi.mock("../lib/prisma.js", () => {
         ),
       },
       auditLog: {
+        findMany: vi.fn(async (args?: { take?: number }) => {
+          const all = [
+            {
+              id: "audit-1",
+              action: "AUTH_LOGIN_SUCCESS",
+              actor: { id: "u-1", name: "User One", email: "u1@adypu.edu.in" },
+              target: null,
+              metadata: null,
+              createdAt: new Date(Date.now() - 1000),
+            },
+            {
+              id: "audit-2",
+              action: "AUTH_LOGOUT",
+              actor: { id: "u-1", name: "User One", email: "u1@adypu.edu.in" },
+              target: null,
+              metadata: null,
+              createdAt: new Date(Date.now() - 2000),
+            },
+          ]
+          return typeof args?.take === "number" ? all.slice(0, args.take) : all
+        }),
         create: vi.fn(async () => ({ id: "audit-1" })),
       },
       $executeRaw: vi.fn(async () => 0),
@@ -5853,5 +5874,37 @@ describe("Workspace RBAC & Hardening", () => {
     await expect(rlStore.increment("127.0.0.1")).rejects.toThrow(
       "PostgreSQL client unavailable",
     )
+
+    // 5. Skill Tree includes judgeSync.cfLastSyncedAt from CodeforcesProfile and /api/audit supports cursor pagination
+    const syncedAt = new Date("2026-12-06T18:00:00.000Z")
+    testState.codeforcesProfiles.push({
+      id: "cfp-sync-1",
+      userId: member.id,
+      handle: "tourist",
+      activitySyncedAt: syncedAt,
+      ratingsSyncedAt: null,
+    })
+    const treeRes = await apiRequest("/api/academy/skill-tree", {
+      token: "tok-form-self",
+    })
+    expect(treeRes.status).toBe(200)
+    expect(
+      (treeRes.data?.["judgeSync"] as { cfLastSyncedAt?: string | null })
+        ?.cfLastSyncedAt,
+    ).toBe(syncedAt.toISOString())
+
+    const auditAdmin = makeUser({
+      id: "u-audit-admin",
+      name: "Audit Admin",
+      email: "audit-admin@adypu.edu.in",
+      baseRole: BaseRole.SUPER_ADMIN,
+    })
+    testState.sessions.set("tok-audit-admin", auditAdmin)
+    const auditPage = await apiRequest("/api/audit-logs?limit=1", {
+      token: "tok-audit-admin",
+    })
+    expect(auditPage.status).toBe(200)
+    expect((auditPage.data?.["logs"] as Array<unknown>)?.length).toBe(1)
+    expect(auditPage.data?.["nextCursor"]).toBe("audit-1")
   })
 })

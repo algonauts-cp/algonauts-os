@@ -309,7 +309,9 @@ export async function listMembers(params: {
   batch?: string
   baseRole?: BaseRole
   status?: "active" | "inactive" | "all"
-}): Promise<DirectoryResponse> {
+  limit?: number
+  cursor?: string
+}): Promise<DirectoryResponse & { nextCursor: string | null }> {
   const prisma = requirePrismaClient()
   const canManageRoster =
     params.actor.isAdmin || params.actor.permissions.includes("members:manage")
@@ -349,12 +351,15 @@ export async function listMembers(params: {
     }
   }
 
-  const [members, activeCount, inactiveCount, adminCount, filterRows] =
+  const effectiveLimit = params.limit
+  const [membersRaw, activeCount, inactiveCount, adminCount, filterRows] =
     await Promise.all([
       prisma.user.findMany({
         where,
         include: userWithRolesInclude,
-        orderBy: [{ isActive: "desc" }, { name: "asc" }],
+        orderBy: [{ isActive: "desc" }, { name: "asc" }, { id: "asc" }],
+        ...(effectiveLimit !== undefined ? { take: effectiveLimit + 1 } : {}),
+        ...(params.cursor ? { cursor: { id: params.cursor }, skip: 1 } : {}),
       }),
       prisma.user.count({ where: { isActive: true } }),
       canManageRoster
@@ -366,8 +371,14 @@ export async function listMembers(params: {
       prisma.user.findMany({
         where: canManageRoster ? {} : { isActive: true },
         select: { graduationYear: true, batch: true },
+        distinct: ["graduationYear", "batch"],
       }),
     ])
+
+  const hasMore =
+    effectiveLimit !== undefined && membersRaw.length > effectiveLimit
+  const members = hasMore ? membersRaw.slice(0, effectiveLimit) : membersRaw
+  const nextCursor = hasMore ? members[members.length - 1]?.id ?? null : null
 
   const graduationYears = Array.from(
     new Set(
@@ -387,6 +398,7 @@ export async function listMembers(params: {
 
   return {
     members: members.map(serializeMember),
+    nextCursor,
     stats: {
       activeCount,
       inactiveCount,

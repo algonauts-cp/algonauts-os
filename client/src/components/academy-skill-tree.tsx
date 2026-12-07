@@ -2,46 +2,24 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   ArrowRight,
-  Binary,
-  Check,
-  Compass,
-  Cpu,
-  Database,
-  GitBranch,
-  Hash,
-  Layers,
-  ListTree,
   Lock,
-  Maximize2,
   Network,
-  Orbit,
-  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
-  Search,
-  Sparkles,
   Unlock,
   X,
   Zap,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react"
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { SkillNodeCreateDialog } from "@/components/skill-node-create-dialog"
 import { SkillNodeEditorPanel } from "@/components/skill-node-editor-panel"
 import { SkillSkipTestDialog } from "@/components/skill-skip-test-dialog"
 import { SkillTopicStudyView } from "@/components/skill-topic-study-view"
+import { SkillTreeControls } from "@/components/skill-tree-controls"
+import { SkillTreeMedallion } from "@/components/skill-tree-node"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import {
   type AcademySkillTreeResponse,
   ApiError,
@@ -67,9 +45,12 @@ import { computeAutoDagLayout } from "@/lib/skill-tree-editor"
 import {
   buildConstellationEdgePaths,
   computeConstellationLayout,
+  computeFocusCone,
   computeGraphMetrics,
+  computeNodeProximity,
+  type GoalLensId,
   isRigidGridLayout,
-  MEDALLION_R,
+  matchesGoalLens,
   type PhysicsNodeState,
   type Point2D,
   stepConstellationPhysics,
@@ -83,6 +64,7 @@ interface AcademySkillTreeViewProps {
   onExternalReload?: () => void
   activeStudyNodeId?: string | null
   onActiveStudyNodeChange?: (nodeId: string | null) => void
+  onOpenJudgeSetup?: () => void
 }
 
 interface SavedNodeLayoutEntry {
@@ -189,59 +171,8 @@ function computeCameraForCenters(
   return { panX, panY, zoom }
 }
 
-function wrapMedallionLabel(
-  title: string,
-  maxChars = 22,
-): [string, string | null] {
-  const clean = title.trim()
-  if (clean.length <= maxChars) return [clean, null]
-  const words = clean.split(/\s+/)
-  let line1 = ""
-  let idx = 0
-  while (idx < words.length) {
-    const next = line1 ? `${line1} ${words[idx]}` : words[idx]
-    if (next.length <= maxChars) {
-      line1 = next
-      idx += 1
-    } else {
-      break
-    }
-  }
-  if (!line1) return [`${clean.slice(0, maxChars - 1)}…`, null]
-  const rest = words.slice(idx).join(" ")
-  if (!rest) return [line1, null]
-  return [
-    line1,
-    rest.length <= maxChars ? rest : `${rest.slice(0, maxChars - 1)}…`,
-  ]
-}
-
 function isNodeMastered(status: SkillNodeProgressStatus): boolean {
   return status === "COMPLETED" || status === "SKIPPED_BY_TEST"
-}
-
-function renderCategoryIcon(
-  category: string,
-  status: SkillNodeProgressStatus,
-  className: string,
-) {
-  if (status === "LOCKED") return <Lock className={className} />
-  if (status === "COMPLETED") return <Check className={className} />
-  if (status === "SKIPPED_BY_TEST") return <Zap className={className} />
-
-  const lower = category.toLowerCase()
-  if (lower.includes("foundation")) return <Layers className={className} />
-  if (lower.includes("core")) return <Compass className={className} />
-  if (lower.includes("linear")) return <ListTree className={className} />
-  if (lower.includes("advanced")) return <Network className={className} />
-  if (lower.includes("tree") || lower.includes("graph")) {
-    return <GitBranch className={className} />
-  }
-  if (lower.includes("dynamic")) return <Cpu className={className} />
-  if (lower.includes("range")) return <Database className={className} />
-  if (lower.includes("math")) return <Binary className={className} />
-  if (lower.includes("string")) return <Hash className={className} />
-  return <Sparkles className={className} />
 }
 
 export function AcademySkillTreeView({
@@ -252,6 +183,7 @@ export function AcademySkillTreeView({
   onExternalReload,
   activeStudyNodeId,
   onActiveStudyNodeChange,
+  onOpenJudgeSetup,
 }: AcademySkillTreeViewProps) {
   const isControlled = externalTree !== undefined
 
@@ -267,6 +199,7 @@ export function AcademySkillTreeView({
   const [localStudyNodeId, setLocalStudyNodeId] = useState<string | null>(null)
 
   const [search, setSearch] = useState("")
+  const [goalLens, setGoalLens] = useState<GoalLensId>("ALL")
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL")
 
   const [physicsEnabled, setPhysicsEnabled] = useState(true)
@@ -425,18 +358,6 @@ export function AcademySkillTreeView({
     [tree?.nodes, tree?.edges],
   )
 
-  const connectedNeighborIdsMap = useMemo(() => {
-    const map = new Map<string, Set<string>>()
-    for (const node of tree?.nodes ?? []) {
-      map.set(node.id, new Set())
-    }
-    for (const edge of tree?.edges ?? []) {
-      map.get(edge.fromNodeId)?.add(edge.toNodeId)
-      map.get(edge.toNodeId)?.add(edge.fromNodeId)
-    }
-    return map
-  }, [tree?.nodes, tree?.edges])
-
   const canonicalCenters = useMemo(() => {
     const nodes = tree?.nodes ?? []
     const edges = tree?.edges ?? []
@@ -496,6 +417,7 @@ export function AcademySkillTreeView({
     const q = search.trim().toLowerCase()
     const set = new Set<string>()
     for (const node of tree?.nodes ?? []) {
+      const lensOk = matchesGoalLens(node, goalLens)
       const catOk =
         categoryFilter === "ALL" || node.category === categoryFilter
       const queryOk =
@@ -503,10 +425,16 @@ export function AcademySkillTreeView({
         node.title.toLowerCase().includes(q) ||
         (node.summary ?? "").toLowerCase().includes(q) ||
         node.problems.some((p) => p.title.toLowerCase().includes(q))
-      if (catOk && queryOk) set.add(node.id)
+      if (lensOk && catOk && queryOk) set.add(node.id)
     }
     return set
-  }, [tree?.nodes, search, categoryFilter])
+  }, [tree?.nodes, search, categoryFilter, goalLens])
+
+  const focusNodeId = hoveredNodeId ?? selectedNodeId
+  const focusCone = useMemo(() => {
+    const edges = tree?.edges ?? []
+    return computeFocusCone(focusNodeId, edges)
+  }, [focusNodeId, tree?.edges])
 
   // Auto-center & fit constellation cleanly whenever canvas mounts with a loaded tree
   useEffect(() => {
@@ -931,6 +859,11 @@ export function AcademySkillTreeView({
           verifyingNodeId={verifyingNodeId}
           togglingProblemId={togglingProblemId}
           unlockingNodeId={unlockingNodeId}
+          hasLinkedJudge={Boolean(
+            tree.viewerHandles.cfHandle || tree.viewerHandles.leetcodeHandle,
+          )}
+          cfLastSyncedAt={tree.judgeSync?.cfLastSyncedAt ?? null}
+          onOpenJudgeSetup={onOpenJudgeSetup}
           onBackToMap={() => openStudyNode(null)}
           onSelectTopic={(id) => {
             openStudyNode(id)
@@ -970,10 +903,6 @@ export function AcademySkillTreeView({
     )
   }
 
-  const focusNodeId = hoveredNodeId ?? selectedNodeId
-  const focusNeighbors = focusNodeId
-    ? connectedNeighborIdsMap.get(focusNodeId)
-    : undefined
   const hasPersonalCustomization = Object.keys(personalLayout).length > 0
 
   return (
@@ -1008,153 +937,40 @@ export function AcademySkillTreeView({
         </div>
       )}
 
-      {/* Slim Constellation HUD & Controls */}
-      <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/90 px-3.5 py-2.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-2.5 py-1">
-            <span className="font-mono text-[11px] font-semibold">
-              {tree.summary.masteredCount}/{tree.summary.totalNodes} Mastered
-            </span>
-            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-emerald-500 transition-[width]"
-                style={{ width: `${tree.summary.completionPct}%` }}
-              />
-            </div>
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {tree.summary.completionPct}%
-            </span>
-          </div>
-
-          <div className="relative w-44 sm:w-52">
-            <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Find topic..."
-              className="h-7 pl-8 text-xs"
-            />
-          </div>
-
-          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger
-              aria-label="Filter topics by category"
-              className="h-7 w-36 font-mono text-[11px]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {categories.map((cat) => (
-                <SelectItem key={cat} value={cat} className="text-xs">
-                  {cat === "ALL" ? "All Tracks" : cat}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!editMode && (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant={physicsEnabled ? "secondary" : "outline"}
-                onClick={() => setPhysicsEnabled((v) => !v)}
-                title={
-                  physicsEnabled
-                    ? "Live spring physics active while dragging nodes"
-                    : "Fixed drag mode (neighbors stay stationary)"
-                }
-                className="h-7 gap-1 px-2 text-xs"
-              >
-                <Orbit className="size-3" />
-                <span>{physicsEnabled ? "Physics On" : "Fixed Drag"}</span>
-              </Button>
-
-              {hasPersonalCustomization && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={handleResetPersonalLayout}
-                  title="Reset custom node arrangement back to constellation"
-                  className="h-7 gap-1 px-2 text-xs"
-                >
-                  <RotateCcw className="size-3" />
-                  <span>Reset Layout</span>
-                </Button>
-              )}
-            </>
-          )}
-
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="outline"
-            title="Zoom out"
-            onClick={() => handleZoomBy(-0.1)}
-          >
-            <ZoomOut className="size-3.5" />
-          </Button>
-          <span className="w-10 text-center font-mono text-[11px] tabular-nums text-muted-foreground">
-            {Math.round(camera.zoom * 100)}%
-          </span>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="outline"
-            title="Zoom in"
-            onClick={() => handleZoomBy(0.1)}
-          >
-            <ZoomIn className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => handleFitView()}
-          >
-            <Maximize2 className="size-3" />
-            <span>Fit Map</span>
-          </Button>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="outline"
-            disabled={refreshing}
-            onClick={triggerReload}
-            title="Refresh Skill Map"
-          >
-            <RefreshCw
-              className={`size-3.5 ${refreshing ? "animate-spin" : ""}`}
-            />
-          </Button>
-
-          {tree.canEditCurriculum && (
-            <>
-              <div className="mx-0.5 h-4 w-px bg-border" />
-              <Button
-                type="button"
-                size="sm"
-                variant={editMode ? "default" : "outline"}
-                className="h-7 gap-1 px-2.5 text-xs"
-                onClick={() => {
-                  stopPhysicsLoop()
-                  setPhysicsCenters(null)
-                  setEditMode((v) => !v)
-                  setConnectingFromNodeId(null)
-                  setHoveredEdgeId(null)
-                }}
-              >
-                <Pencil className="size-3" />
-                <span>{editMode ? "Done Editing" : "Edit Map"}</span>
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
+      <SkillTreeControls
+        masteredCount={tree.summary.masteredCount}
+        totalNodes={tree.summary.totalNodes}
+        completionPct={tree.summary.completionPct}
+        search={search}
+        onSearchChange={setSearch}
+        goalLens={goalLens}
+        onGoalLensChange={setGoalLens}
+        categoryFilter={categoryFilter}
+        onCategoryFilterChange={setCategoryFilter}
+        categories={categories}
+        editMode={editMode}
+        canEditCurriculum={tree.canEditCurriculum}
+        physicsEnabled={physicsEnabled}
+        onTogglePhysics={() => setPhysicsEnabled((v) => !v)}
+        hasPersonalCustomization={hasPersonalCustomization}
+        onResetPersonalLayout={handleResetPersonalLayout}
+        zoom={camera.zoom}
+        onZoomBy={handleZoomBy}
+        onFitView={() => handleFitView()}
+        refreshing={refreshing}
+        onRefresh={triggerReload}
+        onToggleEditMode={() => {
+          stopPhysicsLoop()
+          setPhysicsCenters(null)
+          setEditMode((v) => !v)
+          setConnectingFromNodeId(null)
+          setHoveredEdgeId(null)
+        }}
+        cfHandle={tree.viewerHandles.cfHandle}
+        leetcodeHandle={tree.viewerHandles.leetcodeHandle}
+        cfLastSyncedAt={tree.judgeSync?.cfLastSyncedAt ?? null}
+        onOpenJudgeSetup={onOpenJudgeSetup}
+      />
 
       {tree.canEditCurriculum && editMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/35 bg-indigo-500/[0.06] px-3 py-2 text-xs">
@@ -1473,13 +1289,22 @@ export function AcademySkillTreeView({
                 const toNode = nodeMap.get(edge.toNodeId)
                 if (!routed || !fromNode || !toNode) return null
 
-                const isIncomingFocus = focusNodeId === toNode.id
-                const isOutgoingFocus = focusNodeId === fromNode.id
-                const touchesFocus = isIncomingFocus || isOutgoingFocus
+                const isAncestorFocus = Boolean(
+                  focusCone?.ancestorEdgeIds.has(edge.id),
+                )
+                const isUnlockFocus = Boolean(
+                  focusCone?.unlockEdgeIds.has(edge.id),
+                )
+                const touchesFocus = isAncestorFocus || isUnlockFocus
                 const isEdgeHovered = editMode && hoveredEdgeId === edge.id
                 const parentMastered = isNodeMastered(fromNode.status)
                 const bothMastered =
                   parentMastered && isNodeMastered(toNode.status)
+                const frontierEdge =
+                  fromNode.status === "UNLOCKED" ||
+                  fromNode.status === "IN_PROGRESS" ||
+                  toNode.status === "UNLOCKED" ||
+                  toNode.status === "IN_PROGRESS"
 
                 const opacity = isEdgeHovered
                   ? 1
@@ -1490,17 +1315,17 @@ export function AcademySkillTreeView({
                     : editMode
                       ? 0.42
                       : bothMastered
-                        ? 0.45
-                        : parentMastered
+                        ? 0.46
+                        : frontierEdge || parentMastered
                           ? 0.34
-                          : 0.16
+                          : 0.14
 
                 const strokeClass = isEdgeHovered
                   ? "stroke-destructive"
                   : touchesFocus
                     ? parentMastered
                       ? "stroke-emerald-400"
-                      : isIncomingFocus
+                      : isAncestorFocus
                         ? "stroke-cyan-400"
                         : "stroke-indigo-400"
                     : bothMastered
@@ -1512,7 +1337,7 @@ export function AcademySkillTreeView({
                 const markerEnd = touchesFocus
                   ? parentMastered
                     ? "url(#gm-arrow-mastered)"
-                    : isIncomingFocus
+                    : isAncestorFocus
                       ? "url(#gm-arrow-cyan)"
                       : "url(#gm-arrow-focus)"
                   : bothMastered
@@ -1606,87 +1431,38 @@ export function AcademySkillTreeView({
                 const isHovered = hoveredNodeId === node.id
                 const isWiringSource =
                   editMode && connectingFromNodeId === node.id
-                const isNeighborOfFocus =
-                  focusNodeId !== null &&
-                  (focusNodeId === node.id ||
-                    Boolean(focusNeighbors?.has(node.id)))
-                const isFilteredOut = !matchingNodeIds.has(node.id)
-                const [line1, line2] = wrapMedallionLabel(node.title)
-
-                const target = Math.max(
-                  1,
-                  node.requiredTarget || node.problems.length,
+                const isInFocusCone = Boolean(
+                  focusCone?.focusedNodeIds.has(node.id),
                 )
-                const pct =
-                  node.status === "COMPLETED" ||
-                  node.status === "SKIPPED_BY_TEST"
-                    ? 1
-                    : node.problems.length > 0
-                      ? Math.min(1, node.solvedCount / target)
-                      : node.status === "IN_PROGRESS"
-                        ? 0.25
-                        : 0
-
-                const circumference = 2 * Math.PI * (MEDALLION_R + 4)
-                const dashOffset = circumference * (1 - pct)
-
-                const discClass = isWiringSource
-                  ? "fill-indigo-600/30 stroke-indigo-400"
-                  : node.status === "COMPLETED"
-                    ? "fill-emerald-500/20 stroke-emerald-500"
-                    : node.status === "SKIPPED_BY_TEST"
-                      ? "fill-amber-500/20 stroke-amber-400"
-                      : node.status === "IN_PROGRESS"
-                        ? "fill-indigo-500/25 stroke-indigo-400"
-                        : node.status === "UNLOCKED"
-                          ? "fill-card stroke-cyan-400"
-                          : "fill-card/85 stroke-border"
-
-                const iconColorClass =
-                  node.status === "COMPLETED"
-                    ? "text-emerald-400"
-                    : node.status === "SKIPPED_BY_TEST"
-                      ? "text-amber-400"
-                      : node.status === "IN_PROGRESS"
-                        ? "text-indigo-400"
-                        : node.status === "UNLOCKED"
-                          ? "text-cyan-400"
-                          : "text-muted-foreground/65"
-
-                const ringStrokeClass =
-                  node.status === "COMPLETED"
-                    ? "stroke-emerald-400"
-                    : node.status === "SKIPPED_BY_TEST"
-                      ? "stroke-amber-400"
-                      : "stroke-indigo-400"
+                const isFilteredOut = !matchingNodeIds.has(node.id)
+                const proximity = computeNodeProximity(node, nodeMap)
 
                 const nodeOpacity = isFilteredOut
                   ? 0.18
-                  : focusNodeId && !isNeighborOfFocus
-                    ? 0.34
+                  : focusNodeId && !isInFocusCone
+                    ? 0.2
                     : node.status === "LOCKED" &&
                         !isSelected &&
                         !isHovered &&
-                        !isNeighborOfFocus
-                      ? 0.68
+                        !isInFocusCone
+                      ? proximity?.kind === "almost_ready"
+                        ? 0.88
+                        : 0.68
                       : 1
 
                 return (
-                  <g
+                  <SkillTreeMedallion
                     key={node.id}
-                    transform={`translate(${cx}, ${cy})`}
-                    data-skill-node="true"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${node.title} — ${node.status.toLowerCase().replaceAll("_", " ")} (${node.solvedCount}/${Math.max(1, node.requiredTarget || node.problems.length)} solved)`}
-                    aria-pressed={isSelected}
-                    opacity={nodeOpacity}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        handleSelectNode(node.id)
-                      }
-                    }}
+                    node={node}
+                    cx={cx}
+                    cy={cy}
+                    isSelected={isSelected}
+                    isHovered={isHovered}
+                    isWiringSource={isWiringSource}
+                    isWiringActive={Boolean(editMode && connectingFromNodeId)}
+                    nodeOpacity={nodeOpacity}
+                    proximity={proximity}
+                    editMode={editMode}
                     onMouseEnter={() => setHoveredNodeId(node.id)}
                     onMouseLeave={() => {
                       if (hoveredNodeId === node.id) setHoveredNodeId(null)
@@ -1705,177 +1481,13 @@ export function AcademySkillTreeView({
                         moved: false,
                       }
                     }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleSelectNode(node.id)
+                    onClick={() => handleSelectNode(node.id)}
+                    onStartConnect={() => {
+                      setConnectingFromNodeId((prev) =>
+                        prev === node.id ? null : node.id,
+                      )
                     }}
-                    className={
-                      editMode && connectingFromNodeId
-                        ? "cursor-crosshair"
-                        : "cursor-grab active:cursor-grabbing"
-                    }
-                  >
-                    {/* Soft Frontier / Selection Glow Halo */}
-                    {(isSelected ||
-                      isHovered ||
-                      isWiringSource ||
-                      node.status === "UNLOCKED" ||
-                      node.status === "IN_PROGRESS") && (
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={MEDALLION_R + 10}
-                        fill="none"
-                        strokeWidth={isSelected ? 2 : 1.15}
-                        strokeDasharray={
-                          node.status === "UNLOCKED" && !isSelected
-                            ? "3.5 3.5"
-                            : undefined
-                        }
-                        className={
-                          isSelected
-                            ? "stroke-indigo-400/85"
-                            : node.status === "UNLOCKED"
-                              ? "stroke-cyan-400/60"
-                              : node.status === "IN_PROGRESS"
-                                ? "stroke-indigo-400/50"
-                                : "stroke-foreground/25"
-                        }
-                      />
-                    )}
-
-                    {/* Outer Progress Ring */}
-                    {pct > 0 && (
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={MEDALLION_R + 4}
-                        fill="none"
-                        strokeWidth={2.4}
-                        strokeDasharray={circumference}
-                        strokeDashoffset={dashOffset}
-                        strokeLinecap="round"
-                        transform="rotate(-90)"
-                        className={ringStrokeClass}
-                      />
-                    )}
-
-                    {/* Main Game Medallion Disc */}
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={MEDALLION_R}
-                      strokeWidth={isSelected ? 2.4 : 1.65}
-                      className={discClass}
-                    />
-
-                    {/* Centered Icon inside Medallion */}
-                    <foreignObject
-                      x={-11}
-                      y={-11}
-                      width={22}
-                      height={22}
-                      className="pointer-events-none"
-                    >
-                      <div className="flex size-[22px] items-center justify-center">
-                        {renderCategoryIcon(
-                          node.category,
-                          node.status,
-                          `size-[18px] ${iconColorClass}`,
-                        )}
-                      </div>
-                    </foreignObject>
-
-                    {/* Compact Corner Status Chip */}
-                    {(node.status === "UNLOCKED" ||
-                      node.status === "IN_PROGRESS" ||
-                      !node.isPublished) && (
-                      <g>
-                        <circle
-                          cx={MEDALLION_R - 3}
-                          cy={-MEDALLION_R + 4}
-                          r={7.5}
-                          className={
-                            !node.isPublished
-                              ? "fill-amber-500 stroke-background"
-                              : node.status === "IN_PROGRESS"
-                                ? "fill-indigo-500 stroke-background"
-                                : "fill-cyan-500 stroke-background"
-                          }
-                          strokeWidth={1.75}
-                        />
-                        <text
-                          x={MEDALLION_R - 3}
-                          y={-MEDALLION_R + 7.2}
-                          textAnchor="middle"
-                          className="fill-white font-mono text-[8.5px] font-bold"
-                        >
-                          {!node.isPublished
-                            ? "D"
-                            : node.status === "IN_PROGRESS"
-                              ? node.solvedCount
-                              : "+"}
-                        </text>
-                      </g>
-                    )}
-
-                    {/* Clean Label Underneath with Background Halo */}
-                    <text
-                      x={0}
-                      y={MEDALLION_R + 17}
-                      textAnchor="middle"
-                      style={{ paintOrder: "stroke" }}
-                      strokeWidth={4.5}
-                      strokeLinejoin="round"
-                      className={`stroke-background text-[11px] font-semibold dark:stroke-[#07080d] ${
-                        isSelected ? "fill-indigo-400" : "fill-foreground"
-                      }`}
-                    >
-                      {line1}
-                    </text>
-                    {line2 && (
-                      <text
-                        x={0}
-                        y={MEDALLION_R + 30}
-                        textAnchor="middle"
-                        style={{ paintOrder: "stroke" }}
-                        strokeWidth={4.5}
-                        strokeLinejoin="round"
-                        className={`stroke-background text-[11px] font-semibold dark:stroke-[#07080d] ${
-                          isSelected ? "fill-indigo-400" : "fill-foreground"
-                        }`}
-                      >
-                        {line2}
-                      </text>
-                    )}
-
-                    {/* Edit Mode Output Connection Port */}
-                    {editMode && (
-                      <g
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setConnectingFromNodeId((prev) =>
-                            prev === node.id ? null : node.id,
-                          )
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <circle
-                          cx={MEDALLION_R + 4}
-                          cy={0}
-                          r={6.5}
-                          strokeWidth={2}
-                          className={
-                            isWiringSource
-                              ? "fill-indigo-500 stroke-background"
-                              : "fill-background stroke-indigo-500 hover:fill-indigo-500"
-                          }
-                        />
-                        <title>Connect prerequisite edge from {node.title}</title>
-                      </g>
-                    )}
-                  </g>
+                  />
                 )
               })}
             </g>

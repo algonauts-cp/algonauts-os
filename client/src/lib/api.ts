@@ -4621,6 +4621,11 @@ export interface AcademySkillTreeResponse {
   viewerHandles: {
     cfHandle: string | null
     leetcodeHandle: string | null
+    codechefHandle?: string | null
+    githubHandle?: string | null
+  }
+  judgeSync?: {
+    cfLastSyncedAt: string | null
   }
   nodes: SkillTreeNodeRecord[]
   edges: SkillTreeEdgeRecord[]
