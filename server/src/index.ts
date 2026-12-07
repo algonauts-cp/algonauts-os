@@ -2,6 +2,7 @@ import { createApp } from "./app.js"
 import { env } from "./config/env.js"
 import { disconnectDatabase } from "./lib/prisma.js"
 import { purgeExpiredSessions } from "./modules/auth/auth.service.js"
+import { stopRealtimeHeartbeat } from "./modules/realtime/realtime.service.js"
 
 const app = createApp()
 
@@ -33,6 +34,7 @@ async function shutdown(signal: string) {
   shuttingDown = true
   console.log(`[algonauts-os] received ${signal}, shutting down...`)
   clearInterval(sessionSweepTimer)
+  stopRealtimeHeartbeat()
 
   await new Promise<void>((resolve) => {
     server.close(() => resolve())

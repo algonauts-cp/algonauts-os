@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { RefreshCw } from "lucide-react"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { Button } from "@/components/ui/button"
+import { useRealtimeStream } from "@/hooks/use-realtime-stream"
 import {
   type AuthConfig,
   type AuthUser,
@@ -85,7 +87,18 @@ function RouteLoadingFallback({ label = "Loading view..." }: { label?: string })
   )
 }
 
-function App() {
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: true,
+      retry: 1,
+    },
+  },
+})
+
+function AppShell() {
   const [publicFormSlug, setPublicFormSlug] = useState<string | null>(
     readPublicFormSlug,
   )
@@ -97,6 +110,8 @@ function App() {
   const [session, setSession] = useState<SessionState>({ kind: "loading" })
   const [authConfigCache, setAuthConfigCache] = useState<AuthConfig | null>(null)
   const [bootSeq, setBootSeq] = useState(0)
+
+  useRealtimeStream(session.kind === "authenticated")
 
   useEffect(() => {
     const handlePopState = () => {
@@ -299,6 +314,14 @@ function App() {
         )}
       </Suspense>
     </ErrorBoundary>
+  )
+}
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AppShell />
+    </QueryClientProvider>
   )
 }
 

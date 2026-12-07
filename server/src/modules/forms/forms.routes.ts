@@ -10,6 +10,7 @@ import {
   requireAuth,
 } from "../../middleware/require-auth.js"
 import { WORKSPACE_PERMISSIONS } from "../roles/permissions.js"
+import { publishRealtimeEvent } from "../realtime/realtime.service.js"
 import {
   buildFormSubmissionsCsv,
   createForm,
@@ -207,6 +208,12 @@ formsRouter.post(
         actor: req.authUser!,
         formId: getParam(req, "id"),
       })
+      publishRealtimeEvent({
+        channel: "forms",
+        type: "form:updated",
+        payload: { formId: getParam(req, "id") },
+        requiredPermission: "forms:manage",
+      })
       res.json(data)
     } catch (error) {
       handleRouteError(error, res, next)
@@ -222,6 +229,12 @@ formsRouter.post(
         actor: req.authUser!,
         formId: getParam(req, "id"),
         submissionId: getParam(req, "submissionId"),
+      })
+      publishRealtimeEvent({
+        channel: "forms",
+        type: "form:updated",
+        payload: { formId: getParam(req, "id") },
+        requiredPermission: "forms:manage",
       })
       res.json(data)
     } catch (error) {

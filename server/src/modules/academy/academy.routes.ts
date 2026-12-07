@@ -18,6 +18,7 @@ import {
   requireAuth,
   requirePermission,
 } from "../../middleware/require-auth.js"
+import { publishRealtimeEvent } from "../realtime/realtime.service.js"
 import {
   addManualContestProblem,
   addManualContestProblemSchema,
@@ -184,6 +185,7 @@ academyRouter.post(
   async (req: Request, res: Response, next) => {
     try {
       const result = await syncCodeforcesRatings({ actor: req.authUser! })
+      publishRealtimeEvent({ channel: "academy", type: "leaderboard:updated" })
       res.json(result)
     } catch (error) {
       handleRouteError(error, res, next)
@@ -343,6 +345,11 @@ academyRouter.post(
       const result = await syncContestFromCodeforces({
         actor: req.authUser!,
         contestId: getParam(req, "id"),
+      })
+      publishRealtimeEvent({
+        channel: "academy",
+        type: "contest:updated",
+        payload: { contestId: getParam(req, "id") },
       })
       res.json(result)
     } catch (error) {
