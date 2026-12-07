@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import compression from "compression"
 import cookieParser from "cookie-parser"
 import cors from "cors"
 import express, {
@@ -31,6 +32,7 @@ import { logisticsRouter } from "./modules/logistics/logistics.routes.js"
 import { mailRouter } from "./modules/mail/mail.routes.js"
 import { meetingsRouter } from "./modules/meetings/meetings.routes.js"
 import { membersRouter } from "./modules/members/members.routes.js"
+import { realtimeRouter } from "./modules/realtime/realtime.routes.js"
 import { rolesRouter } from "./modules/roles/roles.routes.js"
 import { slackRouter } from "./modules/slack/slack.routes.js"
 import { workflowsRouter } from "./modules/workflows/workflows.routes.js"
@@ -78,6 +80,19 @@ export function createApp() {
   )
 
   app.use(cookieParser())
+  app.use(
+    compression({
+      filter: (req, res) => {
+        if (
+          req.path === "/api/realtime/stream" ||
+          req.headers.accept?.includes("text/event-stream")
+        ) {
+          return false
+        }
+        return compression.filter(req, res)
+      },
+    }),
+  )
   app.use(express.json({ limit: "1mb" }))
 
   const apiLimiter = rateLimit({
@@ -85,9 +100,7 @@ export function createApp() {
     limit: 600,
     standardHeaders: "draft-8",
     legacyHeaders: false,
-    passOnStoreError: true,
-    store: new PostgresRateLimitStore({ prefix: "rl:api" }),
-    skip: () => env.NODE_ENV === "test",
+    skip: (req) => env.NODE_ENV === "test" || req.path === "/realtime/stream",
     message: { error: "Too many requests. Please wait a moment and try again." },
   })
 
@@ -177,6 +190,7 @@ export function createApp() {
   app.use("/api/mail", mailRouter)
   app.use("/api/finance", financeRouter)
   app.use("/api/audit-logs", auditRouter)
+  app.use("/api/realtime", realtimeRouter)
 
   if (env.NODE_ENV === "production" && fs.existsSync(clientDistDir)) {
     const indexHtmlPath = path.join(clientDistDir, "index.html")

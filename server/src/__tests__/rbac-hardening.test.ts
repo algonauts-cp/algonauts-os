@@ -6215,4 +6215,39 @@ describe("Workspace RBAC & Hardening", () => {
     expect(repeatClaim.status).toBe(201)
     expect(repeatClaim.data?.["alreadyIssued"]).toBe(true)
   })
+
+  it("gates GET /api/realtime/stream behind auth and scopes SSE broadcasts by permission", async () => {
+    const unauth = await apiRequest("/api/realtime/stream")
+    expect(unauth.status).toBe(401)
+
+    const {
+      publishRealtimeEvent,
+      registerRealtimeSubscriber,
+      unregisterRealtimeSubscriber,
+    } = await import("../modules/realtime/realtime.service.js")
+
+    const memberWrites: string[] = []
+    const managerWrites: string[] = []
+
+    const subMember = registerRealtimeSubscriber({
+      user: makeUser({ id: "sse-m1", permissions: [] }),
+      res: { write: (chunk: string) => { memberWrites.push(chunk); return true } } as never,
+    })
+    const subManager = registerRealtimeSubscriber({
+      user: makeUser({ id: "sse-m2", permissions: ["forms:manage"] }),
+      res: { write: (chunk: string) => { managerWrites.push(chunk); return true } } as never,
+    })
+
+    const delivered = publishRealtimeEvent({
+      channel: "forms",
+      type: "form:updated",
+      requiredPermission: "forms:manage",
+    })
+    expect(delivered).toBe(1)
+    expect(memberWrites.length).toBe(0)
+    expect(managerWrites.length).toBe(1)
+
+    unregisterRealtimeSubscriber(subMember)
+    unregisterRealtimeSubscriber(subManager)
+  })
 })
