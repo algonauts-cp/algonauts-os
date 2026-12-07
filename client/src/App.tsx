@@ -283,6 +283,7 @@ function App() {
         ) : isAcademyPortal ? (
           <AcademyPortalShell
             user={session.user}
+            onUserSynced={handleUserSynced}
             onExitPortal={exitAcademyPortal}
             onLogout={handleLogout}
           />

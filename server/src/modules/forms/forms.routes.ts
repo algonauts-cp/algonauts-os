@@ -16,6 +16,7 @@ import {
   deleteForm,
   getFormDetail,
   getPublicFormBySlug,
+  listFormSubmissions,
   listFormsWorkspace,
   patchFormSchema,
   promoteWaitlistedSubmission,
@@ -156,6 +157,40 @@ formsRouter.delete(
       const data = await deleteForm({
         actor: req.authUser!,
         formId: getParam(req, "id"),
+      })
+      res.json(data)
+    } catch (error) {
+      handleRouteError(error, res, next)
+    }
+  },
+)
+
+formsRouter.get(
+  "/:id/submissions",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rawLimit =
+        typeof req.query["limit"] === "string"
+          ? Number(req.query["limit"])
+          : undefined
+      const limit =
+        rawLimit !== undefined &&
+        Number.isInteger(rawLimit) &&
+        rawLimit >= 1 &&
+        rawLimit <= 250
+          ? rawLimit
+          : undefined
+      const cursor =
+        typeof req.query["cursor"] === "string" &&
+        req.query["cursor"].trim().length > 0
+          ? req.query["cursor"].trim()
+          : undefined
+
+      const data = await listFormSubmissions({
+        actor: req.authUser!,
+        formId: getParam(req, "id"),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(cursor ? { cursor } : {}),
       })
       res.json(data)
     } catch (error) {

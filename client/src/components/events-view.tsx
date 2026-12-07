@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertCircle,
   Boxes,
@@ -19,10 +19,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react"
-import {
-  CampusBlueprintMap,
-  type CampusSlotTemplate,
-} from "@/components/campus-blueprint-map"
+import { type CampusSlotTemplate } from "@/components/campus-blueprint-map"
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   EventDeleteDialog,
@@ -31,10 +28,36 @@ import {
   EventRosterAddDialog,
   EventRosterRoleDialog,
 } from "@/components/event-dialogs"
-import { EventExecutionPanel } from "@/components/event-execution-panel"
-import { EventLogisticsPanel } from "@/components/event-logistics-panel"
-import { EventWorkflowPanel } from "@/components/event-workflow-panel"
 import { SlackPingDialog } from "@/components/slack-ping-dialog"
+
+const CampusBlueprintMap = lazy(() =>
+  import("@/components/campus-blueprint-map").then((m) => ({
+    default: m.CampusBlueprintMap,
+  })),
+)
+const EventExecutionPanel = lazy(() =>
+  import("@/components/event-execution-panel").then((m) => ({
+    default: m.EventExecutionPanel,
+  })),
+)
+const EventLogisticsPanel = lazy(() =>
+  import("@/components/event-logistics-panel").then((m) => ({
+    default: m.EventLogisticsPanel,
+  })),
+)
+const EventWorkflowPanel = lazy(() =>
+  import("@/components/event-workflow-panel").then((m) => ({
+    default: m.EventWorkflowPanel,
+  })),
+)
+
+function EventPanelFallback({ label = "Loading module..." }: { label?: string }) {
+  return (
+    <div className="flex min-h-[200px] items-center justify-center rounded-xl border border-border/60 bg-card/40 font-mono text-xs text-muted-foreground">
+      {label}
+    </div>
+  )
+}
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -577,12 +600,14 @@ export function EventsView({
             </CardContent>
           </Card>
 
-          <CampusBlueprintMap
-            rooms={[]}
-            roster={[]}
-            canManage={false}
-            previewOnly
-          />
+          <Suspense fallback={<EventPanelFallback label="Loading floor map..." />}>
+            <CampusBlueprintMap
+              rooms={[]}
+              roster={[]}
+              canManage={false}
+              previewOnly
+            />
+          </Suspense>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -980,24 +1005,26 @@ export function EventsView({
                   </div>
 
                   {floorDisplayMode === "blueprint" ? (
-                    <CampusBlueprintMap
-                      rooms={selectedEvent.rooms}
-                      roster={selectedEvent.roster}
-                      canManage={selectedEvent.capabilities.canManageWorkspace}
-                      onEditRoom={(room) => {
-                        setPresetSlot(null)
-                        setEditingRoom(room)
-                        setRoomDialogOpen(true)
-                      }}
-                      onAddFromSlot={(slot) => {
-                        setEditingRoom(null)
-                        setPresetSlot(slot)
-                        setRoomDialogOpen(true)
-                      }}
-                      onAdjustSeats={(room, delta) =>
-                        void handleQuickSeatAdjust(selectedEvent, room, delta)
-                      }
-                    />
+                    <Suspense fallback={<EventPanelFallback label="Loading floor map..." />}>
+                      <CampusBlueprintMap
+                        rooms={selectedEvent.rooms}
+                        roster={selectedEvent.roster}
+                        canManage={selectedEvent.capabilities.canManageWorkspace}
+                        onEditRoom={(room) => {
+                          setPresetSlot(null)
+                          setEditingRoom(room)
+                          setRoomDialogOpen(true)
+                        }}
+                        onAddFromSlot={(slot) => {
+                          setEditingRoom(null)
+                          setPresetSlot(slot)
+                          setRoomDialogOpen(true)
+                        }}
+                        onAdjustSeats={(room, delta) =>
+                          void handleQuickSeatAdjust(selectedEvent, room, delta)
+                        }
+                      />
+                    </Suspense>
                   ) : visibleRooms.length === 0 ? (
                     <Card>
                       <CardContent className="p-8 text-center font-mono text-xs text-muted-foreground">
@@ -1185,28 +1212,34 @@ export function EventsView({
                   )}
                 </div>
               ) : detailTab === "logistics" ? (
-                <EventLogisticsPanel
-                  key={selectedEvent.id}
-                  actor={actor}
-                  event={selectedEvent}
-                  candidates={candidates}
-                  onLogisticsCountChange={handleLogisticsCountChange}
-                />
+                <Suspense fallback={<EventPanelFallback label="Loading logistics..." />}>
+                  <EventLogisticsPanel
+                    key={selectedEvent.id}
+                    actor={actor}
+                    event={selectedEvent}
+                    candidates={candidates}
+                    onLogisticsCountChange={handleLogisticsCountChange}
+                  />
+                </Suspense>
               ) : detailTab === "workflow" || detailTab === "assets" ? (
-                <EventWorkflowPanel
-                  key={selectedEvent.id}
-                  actor={actor}
-                  event={selectedEvent}
-                  section={detailTab}
-                  onWorkspaceCountsChange={handleWorkspaceCountsChange}
-                />
+                <Suspense fallback={<EventPanelFallback label="Loading workflow..." />}>
+                  <EventWorkflowPanel
+                    key={selectedEvent.id}
+                    actor={actor}
+                    event={selectedEvent}
+                    section={detailTab}
+                    onWorkspaceCountsChange={handleWorkspaceCountsChange}
+                  />
+                </Suspense>
               ) : detailTab === "execution" ? (
-                <EventExecutionPanel
-                  key={selectedEvent.id}
-                  actor={actor}
-                  event={selectedEvent}
-                  onSyncEventFromServer={() => void silentSyncEvents()}
-                />
+                <Suspense fallback={<EventPanelFallback label="Loading execution console..." />}>
+                  <EventExecutionPanel
+                    key={selectedEvent.id}
+                    actor={actor}
+                    event={selectedEvent}
+                    onSyncEventFromServer={() => void silentSyncEvents()}
+                  />
+                </Suspense>
               ) : (
                 <Card>
                   <CardContent className="p-0">

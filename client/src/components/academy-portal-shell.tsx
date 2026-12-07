@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import { AlgonautsLogo } from "@/components/algonauts-logo"
 import { ErrorBoundary } from "@/components/error-boundary"
+import { JudgeHandlesDialog } from "@/components/judge-handles-dialog"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -25,6 +26,7 @@ import {
   ApiError,
   type AuthUser,
   getAcademySkillTree,
+  type MemberRecord,
 } from "@/lib/api"
 import { getInitials } from "@/lib/roles"
 
@@ -77,10 +79,12 @@ function buildAcademyUrl(tab: AcademyPortalTab, topicId: string | null): string 
 
 export function AcademyPortalShell({
   user,
+  onUserSynced,
   onExitPortal,
   onLogout,
 }: {
   user: AuthUser
+  onUserSynced?: (member: MemberRecord) => void
   onExitPortal: () => void
   onLogout: () => Promise<void>
 }) {
@@ -95,6 +99,7 @@ export function AcademyPortalShell({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [masteredOpen, setMasteredOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+  const [judgeDialogOpen, setJudgeDialogOpen] = useState(false)
 
   const navigatePortal = useCallback(
     (nextTab: AcademyPortalTab, nextTopicId: string | null) => {
@@ -429,8 +434,11 @@ export function AcademyPortalShell({
 
       {/* Player Card Footer */}
       <div className="shrink-0 space-y-2 border-t border-sidebar-border p-3">
-        <div
-          className={`flex items-center gap-2.5 rounded-lg border border-sidebar-border/80 bg-card/60 p-2 ${
+        <button
+          type="button"
+          onClick={() => setJudgeDialogOpen(true)}
+          title="Configure Codeforces & LeetCode handles"
+          className={`flex w-full items-center gap-2.5 rounded-lg border border-sidebar-border/80 bg-card/60 p-2 text-left transition-colors hover:border-border hover:bg-muted/40 ${
             collapsed ? "justify-center" : ""
           }`}
         >
@@ -450,12 +458,16 @@ export function AcademyPortalShell({
           {!collapsed && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium">{user.name}</p>
-              <p className="truncate font-mono text-[10px] text-muted-foreground">
-                {user.cfHandle ? `CF: ${user.cfHandle}` : "Link CF in OS Profile"}
+              <p className="truncate font-mono text-[10px] text-primary">
+                {user.cfHandle
+                  ? `CF: ${user.cfHandle}`
+                  : user.leetcodeHandle
+                    ? `LC: ${user.leetcodeHandle}`
+                    : "Link Judge Handles"}
               </p>
             </div>
           )}
-        </div>
+        </button>
 
         <Button
           type="button"
@@ -569,6 +581,7 @@ export function AcademyPortalShell({
                   onActiveStudyNodeChange={(nextId) => {
                     navigatePortal("skill-tree", nextId)
                   }}
+                  onOpenJudgeSetup={() => setJudgeDialogOpen(true)}
                 />
               ) : (
                 <AcademyView
@@ -581,6 +594,16 @@ export function AcademyPortalShell({
           </ErrorBoundary>
         </main>
       </div>
+
+      <JudgeHandlesDialog
+        open={judgeDialogOpen}
+        onOpenChange={setJudgeDialogOpen}
+        user={user}
+        onSaved={(member) => {
+          onUserSynced?.(member)
+          setReloadSeq((s) => s + 1)
+        }}
+      />
     </div>
   )
 }

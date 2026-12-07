@@ -559,3 +559,162 @@ export function buildConstellationEdgePaths(
 
   return result
 }
+
+export type GoalLensId = "ALL" | "FOUNDATIONS" | "DIV2_CORE" | "INTERVIEW_CORE"
+
+export interface GoalLensOption {
+  id: GoalLensId
+  label: string
+}
+
+export const GOAL_LENSES: GoalLensOption[] = [
+  { id: "ALL", label: "Full Constellation" },
+  { id: "FOUNDATIONS", label: "Foundations Path" },
+  { id: "DIV2_CORE", label: "Div 2 Core" },
+  { id: "INTERVIEW_CORE", label: "Interview Core" },
+]
+
+const INTERVIEW_CORE_SLUGS = new Set([
+  "arrays-prefix-sums",
+  "sorting-greedy",
+  "two-pointers-sliding-window",
+  "binary-search-answer",
+  "recursion-backtracking",
+  "stacks-queues-monotonic",
+  "trees-bst",
+  "graphs-bfs-dfs",
+  "shortest-paths",
+  "dp-foundations",
+  "tries-hashing",
+])
+
+export function matchesGoalLens(
+  node: SkillTreeNodeRecord,
+  lensId: GoalLensId,
+): boolean {
+  if (lensId === "ALL") return true
+  if (lensId === "FOUNDATIONS") return node.tier <= 2
+  if (lensId === "DIV2_CORE") return node.tier <= 4
+  if (lensId === "INTERVIEW_CORE") {
+    return INTERVIEW_CORE_SLUGS.has(node.slug) || node.tier <= 2
+  }
+  return true
+}
+
+export interface FocusCone {
+  focusedNodeIds: Set<string>
+  ancestorEdgeIds: Set<string>
+  unlockEdgeIds: Set<string>
+}
+
+/**
+ * Compute full upstream prerequisite ancestor chain + 1-hop downstream unlocks
+ * for a hovered/selected topic node so dense DAG edges stay effortless to read.
+ */
+export function computeFocusCone(
+  focusNodeId: string | null,
+  edges: SkillTreeEdgeRecord[],
+): FocusCone | null {
+  if (!focusNodeId) return null
+
+  const incomingEdgesByTarget = new Map<string, SkillTreeEdgeRecord[]>()
+  const outgoingEdgesBySource = new Map<string, SkillTreeEdgeRecord[]>()
+  for (const edge of edges) {
+    const inc = incomingEdgesByTarget.get(edge.toNodeId) ?? []
+    inc.push(edge)
+    incomingEdgesByTarget.set(edge.toNodeId, inc)
+
+    const out = outgoingEdgesBySource.get(edge.fromNodeId) ?? []
+    out.push(edge)
+    outgoingEdgesBySource.set(edge.fromNodeId, out)
+  }
+
+  const focusedNodeIds = new Set<string>([focusNodeId])
+  const ancestorEdgeIds = new Set<string>()
+  const unlockEdgeIds = new Set<string>()
+
+  const queue: string[] = [focusNodeId]
+  while (queue.length > 0) {
+    const curr = queue.shift()!
+    for (const edge of incomingEdgesByTarget.get(curr) ?? []) {
+      ancestorEdgeIds.add(edge.id)
+      if (!focusedNodeIds.has(edge.fromNodeId)) {
+        focusedNodeIds.add(edge.fromNodeId)
+        queue.push(edge.fromNodeId)
+      }
+    }
+  }
+
+  for (const edge of outgoingEdgesBySource.get(focusNodeId) ?? []) {
+    unlockEdgeIds.add(edge.id)
+    focusedNodeIds.add(edge.toNodeId)
+  }
+
+  return {
+    focusedNodeIds,
+    ancestorEdgeIds,
+    unlockEdgeIds,
+  }
+}
+
+export interface NodeProximityInfo {
+  kind: "almost_ready" | "locked"
+  label: string
+}
+
+/** Compute proximity hint for LOCKED nodes so members see how close they are to unlocking. */
+export function computeNodeProximity(
+  node: SkillTreeNodeRecord,
+  nodeMap: Map<string, SkillTreeNodeRecord>,
+): NodeProximityInfo | null {
+  if (node.status !== "LOCKED" || node.prerequisiteIds.length === 0) {
+    return null
+  }
+
+  const unmetParents = node.prerequisiteIds
+    .map((pid) => nodeMap.get(pid))
+    .filter((parent): parent is SkillTreeNodeRecord => {
+      if (!parent) return false
+      return (
+        parent.status !== "COMPLETED" && parent.status !== "SKIPPED_BY_TEST"
+      )
+    })
+
+  if (unmetParents.length === 0) {
+    return null
+  }
+
+  if (unmetParents.length === 1) {
+    const p = unmetParents[0]
+    const target = Math.max(1, p.requiredTarget || p.problems.length)
+    if (p.problems.length > 0 && p.solvedCount >= target - 1) {
+      return {
+        kind: "almost_ready",
+        label: "1 solve away",
+      }
+    }
+    return {
+      kind: "locked",
+      label: "1 prereq left",
+    }
+  }
+
+  return {
+    kind: "locked",
+    label: `${unmetParents.length} prereqs`,
+  }
+}
+
+export function formatRelativeSyncTime(
+  iso: string | null | undefined,
+): string {
+  if (!iso) return "Not synced yet"
+  const ms = new Date(iso).getTime()
+  if (Number.isNaN(ms)) return "Not synced yet"
+  const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60_000))
+  if (diffMin < 1) return "Synced just now"
+  if (diffMin < 60) return `Synced ${diffMin}m ago`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return `Synced ${diffHr}h ago`
+  return `Synced ${Math.floor(diffHr / 24)}d ago`
+}

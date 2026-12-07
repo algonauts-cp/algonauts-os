@@ -779,6 +779,78 @@ export async function getFormDetail(params: {
   }
 }
 
+export async function listFormSubmissions(params: {
+  actor: AuthUser
+  formId: string
+  limit?: number
+  cursor?: string
+}) {
+  if (!canManageForms(params.actor)) {
+    throw new HttpError(
+      403,
+      "Form builder and response management access required.",
+    )
+  }
+
+  const prisma = requirePrismaClient()
+  const form = await prisma.clubForm.findUnique({
+    where: { id: params.formId },
+    select: { id: true },
+  })
+  if (!form) {
+    throw new HttpError(404, "Form not found.")
+  }
+
+  const take = Math.min(250, Math.max(1, params.limit ?? 100))
+  const [rows, waitlistedOrder] = await Promise.all([
+    prisma.clubFormSubmission.findMany({
+      where: { formId: form.id },
+      include: {
+        submittedBy: { select: { id: true, name: true, email: true } },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: take + 1,
+      ...(params.cursor ? { cursor: { id: params.cursor }, skip: 1 } : {}),
+    }),
+    prisma.clubFormSubmission.findMany({
+      where: {
+        formId: form.id,
+        status: FormSubmissionStatus.WAITLISTED,
+      },
+      select: { id: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }),
+  ])
+
+  const waitlistPosMap = new Map<string, number>()
+  waitlistedOrder.forEach((row, index) => {
+    waitlistPosMap.set(row.id, index + 1)
+  })
+
+  const hasMore = rows.length > take
+  const pageRows = hasMore ? rows.slice(0, take) : rows
+  const nextCursor = hasMore ? pageRows[pageRows.length - 1]?.id ?? null : null
+
+  return {
+    submissions: pageRows.map((sub) => ({
+      id: sub.id,
+      submitterName: sub.submitterName,
+      submitterEmail: sub.submitterEmail,
+      submittedBy: sub.submittedBy,
+      answers: sub.answers as Record<string, unknown>,
+      status: sub.status,
+      waitlistPosition:
+        sub.status === FormSubmissionStatus.WAITLISTED
+          ? (waitlistPosMap.get(sub.id) ?? null)
+          : null,
+      syncedCheckinId: sub.syncedCheckinId,
+      passCode: sub.passCode,
+      createdAt: sub.createdAt.toISOString(),
+    })),
+    nextCursor,
+  }
+}
+
 export async function createForm(params: {
   actor: AuthUser
   input: z.infer<typeof upsertFormSchema>

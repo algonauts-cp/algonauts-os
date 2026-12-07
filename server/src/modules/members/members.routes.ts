@@ -83,6 +83,17 @@ membersRouter.get(
         ? rawStatus
         : undefined
 
+    const rawLimit =
+      typeof req.query["limit"] === "string" ? Number(req.query["limit"]) : undefined
+    const limit =
+      rawLimit !== undefined && Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 500
+        ? rawLimit
+        : undefined
+    const cursor =
+      typeof req.query["cursor"] === "string" && req.query["cursor"].trim().length > 0
+        ? req.query["cursor"].trim()
+        : undefined
+
     const result = await listMembers({
       actor: req.authUser!,
       ...(search ? { search } : {}),
@@ -90,6 +101,8 @@ membersRouter.get(
       ...(batch ? { batch } : {}),
       ...(baseRole ? { baseRole } : {}),
       ...(status ? { status } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(cursor ? { cursor } : {}),
     })
 
     res.json(result)

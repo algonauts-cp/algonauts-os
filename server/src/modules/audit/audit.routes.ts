@@ -63,20 +63,29 @@ auditRouter.get("/", async (req: Request, res: Response, next) => {
       Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 100
         ? rawLimit
         : 60
+    const cursor =
+      typeof req.query["cursor"] === "string" && req.query["cursor"].trim().length > 0
+        ? req.query["cursor"].trim()
+        : undefined
 
     const prisma = requirePrismaClient()
     const rows = await prisma.auditLog.findMany({
       where: buildAuditWhereClause(req.query),
-      take: limit,
-      orderBy: { createdAt: "desc" },
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: {
         actor: { select: { id: true, name: true, email: true } },
         target: { select: { id: true, name: true, email: true } },
       },
     })
 
+    const hasMore = rows.length > limit
+    const pageRows = hasMore ? rows.slice(0, limit) : rows
+    const nextCursor = hasMore ? pageRows[pageRows.length - 1]?.id ?? null : null
+
     res.json({
-      logs: rows.map((row) => ({
+      logs: pageRows.map((row) => ({
         id: row.id,
         action: row.action,
         actor: row.actor,
@@ -84,6 +93,7 @@ auditRouter.get("/", async (req: Request, res: Response, next) => {
         metadata: row.metadata,
         createdAt: row.createdAt.toISOString(),
       })),
+      nextCursor,
     })
   } catch (error) {
     next(error)
